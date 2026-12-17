@@ -1,0 +1,1364 @@
+import React, { useEffect, useState } from 'react';
+import {
+  ArrowLeft,
+  ArrowRight,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
+  Loader2,
+  Save,
+  ShieldCheck,
+} from 'lucide-react';
+import { api, ApiError, type AuthResponse } from '../lib/apiClient';
+import {
+  DISCIPLINE_SKILL_SUGGESTIONS,
+  EMPLOYMENT_STATUS_OPTIONS,
+  LANGUAGE_OPTIONS,
+  PRACTICAL_SKILL_SUGGESTIONS,
+  SABAH_LOCATIONS,
+  SOFT_SKILL_SUGGESTIONS,
+  containsSensitiveIdData,
+  validatePortfolioUrl,
+} from '../shared/logic';
+import type { EmploymentStatus, QualificationLevel, TranscriptStatus } from '../shared/types';
+import {
+  TRANSLATIONS,
+  getAvailabilityLabel,
+  getDisciplineLabel,
+  getEmploymentStatusLabel,
+  getEmploymentStatusOptionCopy,
+  getExperienceLabel,
+  getLocationLabel,
+  getQualificationLabel,
+  getTranscriptStatusLabel,
+  interpolate,
+  localizeErrorMessage,
+  type Locale,
+} from '../shared/i18n';
+import {
+  ConfirmDialog,
+  DemoModeBanner,
+  ErrorAlert,
+  LanguageToggle,
+  SaharaBrandMark,
+  SkillTagInput,
+  SuccessBanner,
+  TermHint,
+} from './SharedUI';
+
+const DRAFT_STORAGE_KEY = 'sahara_grad_wizard_draft_v2';
+
+interface WizardFormState {
+  // Step 1
+  full_name: string;
+  email: string;
+  password: string;
+  phone: string;
+  // Step 2
+  institution: string;
+  faculty: string;
+  qualification_level: QualificationLevel;
+  programme: string;
+  graduation_year: string;
+  transcript_status: TranscriptStatus;
+  // Step 3
+  discipline_preset: string;
+  technical_skills: string[];
+  practical_skills: string[];
+  soft_skills: string[];
+  fyp_title: string;
+  fyp_summary: string;
+  fyp_not_applicable: boolean;
+  internship_org: string;
+  internship_role: string;
+  internship_summary: string;
+  internship_not_applicable: boolean;
+  certifications: string[];
+  // Step 4
+  employment_status: EmploymentStatus;
+  preferred_field: string;
+  preferred_location: string;
+  availability: string;
+  experience_years: string;
+  expected_salary_rm: string;
+  languages: string[];
+  portfolio_url: string;
+  career_summary: string;
+  // Step 5 (never pre-select employer_preview_consent!)
+  account_consent: boolean;
+  employer_preview_consent: boolean;
+}
+
+const INITIAL_FORM: WizardFormState = {
+  full_name: '',
+  email: '',
+  password: '',
+  phone: '',
+  institution: 'Universiti Malaysia Sabah (UMS)',
+  faculty: '',
+  qualification_level: '',
+  programme: '',
+  graduation_year: '',
+  transcript_status: '',
+  discipline_preset: 'Software Engineering',
+  technical_skills: [],
+  practical_skills: [],
+  soft_skills: [],
+  fyp_title: '',
+  fyp_summary: '',
+  fyp_not_applicable: false,
+  internship_org: '',
+  internship_role: '',
+  internship_summary: '',
+  internship_not_applicable: false,
+  certifications: [],
+  employment_status: '',
+  preferred_field: '',
+  preferred_location: '',
+  availability: '',
+  experience_years: '',
+  expected_salary_rm: '',
+  languages: [],
+  portfolio_url: '',
+  career_summary: '',
+  account_consent: false,
+  employer_preview_consent: false,
+};
+
+interface GraduateWizardProps {
+  locale: Locale;
+  onLocaleChange: (loc: Locale) => void;
+  isDemoMode: boolean;
+  onCancel: () => void;
+  onComplete: (auth: AuthResponse) => void;
+}
+
+export function GraduateWizard({
+  locale,
+  onLocaleChange,
+  isDemoMode,
+  onCancel,
+  onComplete,
+}: GraduateWizardProps) {
+  const t = TRANSLATIONS[locale];
+  const w = t.wizard;
+  const stepLabels = [w.step1, w.step2, w.step3, w.step4, w.step5];
+
+  const [step, setStep] = useState(1);
+  const [form, setForm] = useState<WizardFormState>(() => {
+    try {
+      const saved = window.localStorage.getItem(DRAFT_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved) as Partial<WizardFormState>;
+        // Never restore password or explicit consent checkboxes from local storage
+        return {
+          ...INITIAL_FORM,
+          ...parsed,
+          password: '',
+          account_consent: false,
+          employer_preview_consent: false,
+        };
+      }
+    } catch {
+      // ignore local storage issues
+    }
+    return INITIAL_FORM;
+  });
+
+  const [showPassword, setShowPassword] = useState(false);
+  const [maxStepReached, setMaxStepReached] = useState(1);
+  const [showExtraSkills, setShowExtraSkills] = useState(false);
+  const [showOptionalPrefs, setShowOptionalPrefs] = useState(false);
+  const [error, setError] = useState('');
+  const [draftSavedNotice, setDraftSavedNotice] = useState('');
+  const [isDirty, setIsDirty] = useState(false);
+  const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+  const [completedAuth, setCompletedAuth] = useState<AuthResponse | null>(null);
+
+  useEffect(() => {
+    const beforeUnload = (e: BeforeUnloadEvent) => {
+      if (isDirty && !completedAuth) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', beforeUnload);
+    return () => window.removeEventListener('beforeunload', beforeUnload);
+  }, [isDirty, completedAuth]);
+
+  const updateField = <K extends keyof WizardFormState>(key: K, value: WizardFormState[K]) => {
+    setForm((prev) => ({ ...prev, [key]: value }));
+    setIsDirty(true);
+    setError('');
+    setDraftSavedNotice('');
+  };
+
+  const toggleLanguage = (lang: string) => {
+    const exists = form.languages.includes(lang);
+    updateField(
+      'languages',
+      exists ? form.languages.filter((l) => l !== lang) : [...form.languages, lang]
+    );
+  };
+
+  const handleSaveDraft = () => {
+    try {
+      const {
+        password: _omittedPassword,
+        account_consent: _omittedAccountConsent,
+        employer_preview_consent: _omittedPreviewConsent,
+        ...safeDraft
+      } = form;
+      window.localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(safeDraft));
+      setDraftSavedNotice(w.draftSavedMsg);
+      setIsDirty(false);
+    } catch {
+      setError(w.draftSaveErr);
+    }
+  };
+
+  const validateCurrentStep = (targetStep: number): boolean => {
+    setError('');
+    const pdpa = containsSensitiveIdData(form);
+    if (pdpa.blocked) {
+      setError(localizeErrorMessage(pdpa.reason || w.errMyKad, locale));
+      return false;
+    }
+
+    if (targetStep === 1) {
+      if (form.full_name.trim().length < 2) {
+        setError(w.errName);
+        return false;
+      }
+      if (!form.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
+        setError(w.errEmail);
+        return false;
+      }
+      if (form.password.length < 8 || !/[A-Za-z]/.test(form.password) || !/\d/.test(form.password)) {
+        setError(w.errPassword);
+        return false;
+      }
+    }
+
+    if (targetStep === 2) {
+      if (!form.institution.trim()) {
+        setError(w.errInstitution);
+        return false;
+      }
+      if (!form.qualification_level) {
+        setError(w.errQualification);
+        return false;
+      }
+      if (!form.programme.trim()) {
+        setError(w.errProgramme);
+        return false;
+      }
+      if (!form.graduation_year) {
+        setError(w.errGradYear);
+        return false;
+      }
+    }
+
+    if (targetStep === 4 && form.portfolio_url.trim()) {
+      const check = validatePortfolioUrl(form.portfolio_url);
+      if (!check.valid) {
+        setError(localizeErrorMessage(check.error || w.errPortfolio, locale));
+        return false;
+      }
+    }
+
+    return true;
+  };
+
+  const goNext = () => {
+    if (!validateCurrentStep(step)) return;
+    const next = Math.min(5, step + 1);
+    setStep(next);
+    setMaxStepReached((prev) => Math.max(prev, next));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const goBack = () => {
+    setError('');
+    setStep((s) => Math.max(1, s - 1));
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const jumpToStep = (targetStep: number) => {
+    if (targetStep === step) return;
+    if (targetStep < step) {
+      setError('');
+      setStep(targetStep);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+    if (targetStep <= maxStepReached && validateCurrentStep(step)) {
+      setStep(targetStep);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const handleSubmitProfile = async () => {
+    setError('');
+    if (!validateCurrentStep(1) || !validateCurrentStep(2) || !validateCurrentStep(4)) {
+      return;
+    }
+    if (!form.account_consent) {
+      setError(w.errConsent);
+      return;
+    }
+
+    setSubmitting(true);
+    try {
+      const res = await api.registerGraduate({
+        full_name: form.full_name.trim(),
+        email: form.email.trim(),
+        password: form.password,
+        phone: form.phone.trim(),
+        institution: form.institution.trim(),
+        faculty: form.faculty.trim(),
+        qualification_level: form.qualification_level,
+        programme: form.programme.trim(),
+        graduation_year: form.graduation_year ? Number(form.graduation_year) : null,
+        transcript_status: form.transcript_status,
+        technical_skills: form.technical_skills,
+        practical_skills: form.practical_skills,
+        soft_skills: form.soft_skills,
+        fyp_title: form.fyp_not_applicable ? '' : form.fyp_title.trim(),
+        fyp_summary: form.fyp_not_applicable ? '' : form.fyp_summary.trim(),
+        fyp_not_applicable: form.fyp_not_applicable,
+        internship_org: form.internship_not_applicable ? '' : form.internship_org.trim(),
+        internship_role: form.internship_not_applicable ? '' : form.internship_role.trim(),
+        internship_summary: form.internship_not_applicable ? '' : form.internship_summary.trim(),
+        internship_not_applicable: form.internship_not_applicable,
+        certifications: form.certifications,
+        employment_status: form.employment_status,
+        preferred_field: form.preferred_field.trim(),
+        preferred_location: form.preferred_location,
+        availability: form.availability,
+        experience_years: form.experience_years,
+        expected_salary_rm: form.expected_salary_rm.trim() ? Number(form.expected_salary_rm) : null,
+        languages: form.languages,
+        portfolio_url: form.portfolio_url.trim(),
+        career_summary: form.career_summary.trim(),
+        account_consent: form.account_consent,
+        employer_preview_consent: form.employer_preview_consent,
+      });
+
+      try {
+        window.localStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
+      setIsDirty(false);
+      setCompletedAuth(res);
+    } catch (err) {
+      setError(
+        err instanceof ApiError
+          ? localizeErrorMessage(err.message, locale)
+          : w.errSaveProfile
+      );
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  // Confirmation Screen
+  if (completedAuth) {
+    return (
+      <div className="min-h-screen bg-[#F5F7FA] text-[#102536]">
+        {isDemoMode && <DemoModeBanner locale={locale} compact />}
+        <header className="border-b border-[#DFE5EB] bg-white">
+          <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-3.5">
+            <SaharaBrandMark locale={locale} size="sm" />
+            <LanguageToggle locale={locale} onLocaleChange={onLocaleChange} compact />
+          </div>
+        </header>
+        <div className="mx-auto flex max-w-xl flex-col items-center px-4 py-12 text-center sm:py-20">
+          <div className="flex h-16 w-16 items-center justify-center rounded-2xl bg-[#E6F7F5] text-[#16835D]">
+            <CheckCircle2 className="h-9 w-9" aria-hidden="true" />
+          </div>
+          <h1 className="mt-6 text-2xl font-bold text-[#102536] sm:text-3xl">{w.doneTitle}</h1>
+          <p className="mt-3 text-base leading-relaxed text-[#607080]">
+            {interpolate(w.doneBody, { name: completedAuth.user?.full_name || '' })}
+          </p>
+          <button
+            type="button"
+            onClick={() => onComplete(completedAuth)}
+            className="sahara-btn-interactive mt-8 inline-flex min-h-12 w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#008278] px-7 py-3 text-base font-semibold text-white hover:bg-[#006B63] cursor-pointer"
+          >
+            <span>{w.doneCta}</span>
+            <ArrowRight className="sahara-icon-shift h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const extraSkillsCount =
+    form.practical_skills.length + form.soft_skills.length + form.certifications.length;
+
+  return (
+    <div className="min-h-screen bg-[#F5F7FA] text-[#102536]">
+      {isDemoMode && <DemoModeBanner locale={locale} compact />}
+
+      <header className="border-b border-[#DFE5EB] bg-white">
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-2 px-3 py-3 sm:px-6 sm:py-3.5">
+          <SaharaBrandMark
+            locale={locale}
+            size="sm"
+            onClick={() => (isDirty ? setLeaveConfirmOpen(true) : onCancel())}
+          />
+          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+            <LanguageToggle locale={locale} onLocaleChange={onLocaleChange} compact />
+            <button
+              type="button"
+              onClick={() => (isDirty ? setLeaveConfirmOpen(true) : onCancel())}
+              className="inline-flex min-h-10 sm:min-h-11 items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium text-[#607080] hover:bg-[#F5F7FA] whitespace-nowrap cursor-pointer"
+            >
+              <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span className="sm:hidden">{w.exitShort}</span>
+              <span className="hidden sm:inline">{w.exitFull}</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <main className="mx-auto max-w-3xl px-4 py-6 sm:px-6 sm:py-8 lg:py-12">
+        <div className="mb-6 sm:mb-8">
+          <p className="text-sm font-semibold text-[#008278]">
+            {interpolate(w.stepCounter, { step, label: stepLabels[step - 1] })}
+          </p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#102536] sm:text-3xl">
+            {w.pageTitle}
+          </h1>
+          <p className="mt-2 text-sm sm:text-base text-[#607080]">
+            {w.pageSubtitlePrefix} <span className="font-semibold text-[#C24141]">*</span>{' '}
+            {w.pageSubtitleSuffix}
+          </p>
+
+          {/* Progress Stepper */}
+          <ol aria-label={w.stepsAria} className="mt-5 grid grid-cols-5 gap-2">
+            {stepLabels.map((label, idx) => {
+              const num = idx + 1;
+              const isDone = num < step;
+              const isCurrent = num === step;
+              const canJump = num <= maxStepReached && num !== step;
+              return (
+                <li key={num} className="space-y-1.5">
+                  <button
+                    type="button"
+                    disabled={!canJump}
+                    onClick={() => jumpToStep(num)}
+                    aria-label={interpolate(w.stepAria, { num, label })}
+                    className={`flex min-h-10 w-full flex-col justify-center py-2 text-left focus:outline-none sm:min-h-0 sm:justify-start ${
+                      canJump ? 'cursor-pointer group' : 'cursor-default'
+                    }`}
+                    aria-current={isCurrent ? 'step' : undefined}
+                  >
+                    <div
+                      className={`h-2 rounded-full transition-colors ${
+                        isDone || isCurrent ? 'bg-[#008278]' : 'bg-slate-200'
+                      }`}
+                    />
+                    <span
+                      className={`mt-1.5 hidden text-xs sm:block ${
+                        isCurrent
+                          ? 'font-semibold text-[#0D2942]'
+                          : canJump
+                          ? 'text-[#607080] group-hover:text-[#0D2942] group-hover:underline'
+                          : 'text-[#607080]'
+                      }`}
+                    >
+                      {num}. {label}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ol>
+        </div>
+
+        <div className="space-y-5">
+          {error && (
+            <ErrorAlert message={error} locale={locale} onDismiss={() => setError('')} />
+          )}
+          {draftSavedNotice && (
+            <SuccessBanner
+              message={draftSavedNotice}
+              locale={locale}
+              onDismiss={() => setDraftSavedNotice('')}
+            />
+          )}
+
+          <div className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-8">
+            <div key={step} className="sahara-page-enter">
+            {/* STEP 1: BASIC INFORMATION */}
+            {step === 1 && (
+              <div className="space-y-5">
+                <div>
+                  <h2 className="text-xl font-bold text-[#102536]">{w.s1Title}</h2>
+                  <p className="mt-1 text-sm text-[#607080]">{w.s1Desc}</p>
+                </div>
+
+                <div>
+                  <label htmlFor="wiz-name" className="block text-sm font-semibold text-[#102536]">
+                    {w.fullNameLabel} <span className="text-[#C24141]">*</span>
+                  </label>
+                  <input
+                    id="wiz-name"
+                    type="text"
+                    value={form.full_name}
+                    onChange={(e) => updateField('full_name', e.target.value)}
+                    placeholder={w.fullNamePlaceholder}
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                  />
+                </div>
+
+                <div>
+                  <label htmlFor="wiz-email" className="block text-sm font-semibold text-[#102536]">
+                    {w.personalEmailLabel} <span className="text-[#C24141]">*</span>
+                  </label>
+                  <input
+                    id="wiz-email"
+                    type="email"
+                    value={form.email}
+                    onChange={(e) => updateField('email', e.target.value)}
+                    placeholder={w.personalEmailPlaceholder}
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                  />
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="wiz-password"
+                    className="block text-sm font-semibold text-[#102536]"
+                  >
+                    {w.createPasswordLabel} <span className="text-[#C24141]">*</span>
+                  </label>
+                  <div className="relative mt-1.5">
+                    <input
+                      id="wiz-password"
+                      type={showPassword ? 'text' : 'password'}
+                      value={form.password}
+                      onChange={(e) => updateField('password', e.target.value)}
+                      placeholder={w.createPasswordPlaceholder}
+                      className="min-h-11 w-full rounded-lg border border-[#CBD5E1] py-2.5 pl-3.5 pr-12 text-base"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((v) => !v)}
+                      aria-label={
+                        showPassword ? t.auth.hidePasswordAria : t.auth.showPasswordAria
+                      }
+                      className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-10 w-10 items-center justify-center rounded-md text-[#607080] hover:bg-[#F5F7FA] cursor-pointer"
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
+                  <p className="mt-1.5 text-xs text-[#607080]">{w.createPasswordHint}</p>
+                </div>
+
+                <div>
+                  <label htmlFor="wiz-phone" className="block text-sm font-semibold text-[#102536]">
+                    {w.phoneLabel}{' '}
+                    <span className="font-normal text-[#607080]">{w.optionalTag}</span>
+                  </label>
+                  <input
+                    id="wiz-phone"
+                    type="tel"
+                    value={form.phone}
+                    onChange={(e) => updateField('phone', e.target.value)}
+                    placeholder={w.phonePlaceholder}
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                  />
+                  <p className="mt-1.5 text-xs text-[#607080]">{w.phoneHint}</p>
+                </div>
+
+                <div className="flex items-start gap-2.5 rounded-xl border border-[#BEECE8] bg-[#E6F7F5] p-3.5 text-xs text-[#0D2942]">
+                  <ShieldCheck className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{w.privacyReminder}</span>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 2: EDUCATION */}
+            {step === 2 && (
+              <div className="space-y-5">
+                <div>
+                  <h2 className="text-xl font-bold text-[#102536]">{w.s2Title}</h2>
+                  <p className="mt-1 text-sm text-[#607080]">{w.s2Desc}</p>
+                </div>
+
+                <TermHint term={w.stemTvetTerm} explanation={w.stemTvetExplain} />
+
+                <div>
+                  <label
+                    htmlFor="wiz-institution"
+                    className="block text-sm font-semibold text-[#102536]"
+                  >
+                    {w.institutionLabel} <span className="text-[#C24141]">*</span>
+                  </label>
+                  <input
+                    id="wiz-institution"
+                    type="text"
+                    value={form.institution}
+                    onChange={(e) => updateField('institution', e.target.value)}
+                    placeholder={w.institutionPlaceholder}
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                  />
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="wiz-faculty"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {w.facultyLabel}
+                    </label>
+                    <input
+                      id="wiz-faculty"
+                      type="text"
+                      value={form.faculty}
+                      onChange={(e) => updateField('faculty', e.target.value)}
+                      placeholder={w.facultyPlaceholder}
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="wiz-qual"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {w.qualificationLabel} <span className="text-[#C24141]">*</span>
+                    </label>
+                    <select
+                      id="wiz-qual"
+                      value={form.qualification_level}
+                      onChange={(e) =>
+                        updateField('qualification_level', e.target.value as QualificationLevel)
+                      }
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{w.selectQualification}</option>
+                      {(
+                        [
+                          'Bachelor Degree',
+                          'TVET Diploma',
+                          'SKM Certificate',
+                          'Postgraduate (Master / PhD)',
+                        ] as const
+                      ).map((val) => (
+                        <option key={val} value={val}>
+                          {getQualificationLabel(val, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="wiz-programme"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {w.programmeLabel} <span className="text-[#C24141]">*</span>
+                    </label>
+                    <input
+                      id="wiz-programme"
+                      type="text"
+                      value={form.programme}
+                      onChange={(e) => updateField('programme', e.target.value)}
+                      placeholder={w.programmePlaceholder}
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="wiz-year" className="block text-sm font-semibold text-[#102536]">
+                      {w.gradYearLabel} <span className="text-[#C24141]">*</span>
+                    </label>
+                    <select
+                      id="wiz-year"
+                      value={form.graduation_year}
+                      onChange={(e) => updateField('graduation_year', e.target.value)}
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{w.selectYear}</option>
+                      {[2027, 2026, 2025, 2024, 2023, 2022].map((yr) => (
+                        <option key={yr} value={String(yr)}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="wiz-transcript"
+                    className="block text-sm font-semibold text-[#102536]"
+                  >
+                    {w.transcriptLabel}
+                  </label>
+                  <select
+                    id="wiz-transcript"
+                    value={form.transcript_status}
+                    onChange={(e) =>
+                      updateField('transcript_status', e.target.value as TranscriptStatus)
+                    }
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                  >
+                    <option value="">{w.selectTranscript}</option>
+                    {(
+                      [
+                        'Official Transcript Available',
+                        'Temporary / Provisional Transcript',
+                        'Final-Year Student (In Progress)',
+                      ] as const
+                    ).map((val) => (
+                      <option key={val} value={val}>
+                        {getTranscriptStatusLabel(val, locale)}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1.5 text-xs text-[#607080]">{w.transcriptHint}</p>
+                </div>
+              </div>
+            )}
+
+            {/* STEP 3: SKILLS & EXPERIENCE */}
+            {step === 3 && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-xl font-bold text-[#102536]">{w.s3Title}</h2>
+                  <p className="mt-1 text-sm text-[#607080]">{w.s3Desc}</p>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="wiz-discipline-examples"
+                    className="block text-sm font-semibold text-[#102536]"
+                  >
+                    {w.disciplineExamplesLabel}
+                  </label>
+                  <select
+                    id="wiz-discipline-examples"
+                    value={form.discipline_preset}
+                    onChange={(e) => updateField('discipline_preset', e.target.value)}
+                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                  >
+                    {Object.keys(DISCIPLINE_SKILL_SUGGESTIONS).map((disc) => (
+                      <option key={disc} value={disc}>
+                        {getDisciplineLabel(disc, locale)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <SkillTagInput
+                  id="wiz-tech-skills"
+                  label={w.techSkillsLabel}
+                  helperText={w.techSkillsHelper}
+                  tags={form.technical_skills}
+                  onChange={(tags) => updateField('technical_skills', tags)}
+                  suggestions={DISCIPLINE_SKILL_SUGGESTIONS[form.discipline_preset] || []}
+                  locale={locale}
+                />
+
+                {/* Final-Year Project */}
+                <div className="space-y-3 border-t border-[#DFE5EB] pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-base font-bold text-[#102536]">{w.fypHeading}</h3>
+                    <label className="inline-flex min-h-10 items-center gap-2.5 py-1 text-sm text-[#607080] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.fyp_not_applicable}
+                        onChange={(e) => updateField('fyp_not_applicable', e.target.checked)}
+                        className="h-5 w-5 rounded border-[#CBD5E1] text-[#0D2942]"
+                      />
+                      <span>{w.fypSkip}</span>
+                    </label>
+                  </div>
+                  <TermHint term={w.fypTerm} explanation={w.fypExplain} />
+                  {!form.fyp_not_applicable && (
+                    <div className="space-y-3">
+                      <input
+                        type="text"
+                        aria-label={w.fypTitleAria}
+                        value={form.fyp_title}
+                        onChange={(e) => updateField('fyp_title', e.target.value)}
+                        placeholder={w.fypTitlePlaceholder}
+                        className="min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                      />
+                      <textarea
+                        rows={2}
+                        aria-label={w.fypSummaryAria}
+                        value={form.fyp_summary}
+                        onChange={(e) => updateField('fyp_summary', e.target.value)}
+                        placeholder={w.fypSummaryPlaceholder}
+                        className="w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Internship / OJT */}
+                <div className="space-y-3 border-t border-[#DFE5EB] pt-5">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h3 className="text-base font-bold text-[#102536]">{w.internshipHeading}</h3>
+                    <label className="inline-flex min-h-10 items-center gap-2.5 py-1 text-sm text-[#607080] cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={form.internship_not_applicable}
+                        onChange={(e) => updateField('internship_not_applicable', e.target.checked)}
+                        className="h-5 w-5 rounded border-[#CBD5E1] text-[#0D2942]"
+                      />
+                      <span>{w.internshipSkip}</span>
+                    </label>
+                  </div>
+                  <TermHint term={w.internshipTerm} explanation={w.internshipExplain} />
+                  {!form.internship_not_applicable && (
+                    <div className="space-y-3">
+                      <div className="grid gap-3 sm:grid-cols-2">
+                        <input
+                          type="text"
+                          aria-label={w.internshipOrgAria}
+                          value={form.internship_org}
+                          onChange={(e) => updateField('internship_org', e.target.value)}
+                          placeholder={w.internshipOrgPlaceholder}
+                          className="min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                        />
+                        <input
+                          type="text"
+                          aria-label={w.internshipRoleAria}
+                          value={form.internship_role}
+                          onChange={(e) => updateField('internship_role', e.target.value)}
+                          placeholder={w.internshipRolePlaceholder}
+                          className="min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                        />
+                      </div>
+                      <textarea
+                        rows={2}
+                        aria-label={w.internshipSummaryAria}
+                        value={form.internship_summary}
+                        onChange={(e) => updateField('internship_summary', e.target.value)}
+                        placeholder={w.internshipSummaryPlaceholder}
+                        className="w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                      />
+                    </div>
+                  )}
+                </div>
+
+                {/* Progressive Disclosure for Additional Skills & Certificates */}
+                <div className="rounded-xl border border-[#DFE5EB] bg-[#F5F7FA]">
+                  <button
+                    type="button"
+                    onClick={() => setShowExtraSkills((prev) => !prev)}
+                    aria-expanded={showExtraSkills}
+                    className="flex w-full min-h-12 items-center justify-between gap-3 px-4 py-3 text-left text-sm font-semibold text-[#0D2942] hover:bg-[#E6F7F5]/60 rounded-xl cursor-pointer"
+                  >
+                    <span>
+                      {w.extraSkillsToggle}
+                      {extraSkillsCount > 0 && (
+                        <span className="ml-2 font-mono text-xs text-[#008278]">
+                          · {interpolate(w.addedCount, { count: extraSkillsCount })}
+                        </span>
+                      )}
+                    </span>
+                    {showExtraSkills ? (
+                      <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {showExtraSkills && (
+                    <div className="sahara-dropdown-enter space-y-5 border-t border-[#DFE5EB] bg-white p-4 rounded-b-xl">
+                      <SkillTagInput
+                        id="wiz-practical-skills"
+                        label={w.practicalSkillsLabel}
+                        tags={form.practical_skills}
+                        onChange={(tags) => updateField('practical_skills', tags)}
+                        suggestions={PRACTICAL_SKILL_SUGGESTIONS}
+                        locale={locale}
+                      />
+
+                      <SkillTagInput
+                        id="wiz-soft-skills"
+                        label={w.softSkillsLabel}
+                        tags={form.soft_skills}
+                        onChange={(tags) => updateField('soft_skills', tags)}
+                        suggestions={SOFT_SKILL_SUGGESTIONS}
+                        locale={locale}
+                      />
+
+                      <SkillTagInput
+                        id="wiz-certs"
+                        label={w.certsLabel}
+                        helperText={w.certsHelper}
+                        tags={form.certifications}
+                        onChange={(tags) => updateField('certifications', tags)}
+                        placeholder={w.certsPlaceholder}
+                        locale={locale}
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* STEP 4: EMPLOYMENT & CAREER PREFERENCES */}
+            {step === 4 && (
+              <div className="space-y-5">
+                <div>
+                  <h2 className="text-xl font-bold text-[#102536]">{w.s4Title}</h2>
+                  <p className="mt-1 text-sm text-[#607080]">{w.s4Desc}</p>
+                </div>
+
+                <fieldset className="space-y-2.5">
+                  <legend className="text-sm font-semibold text-[#102536]">
+                    {w.currentStatusLegend}
+                  </legend>
+                  <div className="grid gap-2.5">
+                    {EMPLOYMENT_STATUS_OPTIONS.map((opt) => {
+                      const active = form.employment_status === opt.value;
+                      const copy = getEmploymentStatusOptionCopy(opt.value, locale);
+                      return (
+                        <label
+                          key={opt.value}
+                          className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer transition-colors ${
+                            active
+                              ? 'border-[#0D2942] bg-[#E6F7F5]'
+                              : 'border-[#DFE5EB] bg-white hover:border-[#00A99D]'
+                          }`}
+                        >
+                          <input
+                            type="radio"
+                            name="wizard-employment-status"
+                            checked={active}
+                            onChange={() => updateField('employment_status', opt.value)}
+                            className="mt-1 h-4 w-4 text-[#0D2942]"
+                          />
+                          <div>
+                            <span className="block text-sm font-semibold text-[#102536]">
+                              {copy.title}
+                            </span>
+                            <span className="mt-0.5 block text-xs text-[#607080]">
+                              {copy.desc}
+                            </span>
+                          </div>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </fieldset>
+
+                <div className="grid gap-4 sm:grid-cols-3">
+                  <div>
+                    <label
+                      htmlFor="wiz-pref-field"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {w.preferredFieldLabel}
+                    </label>
+                    <input
+                      id="wiz-pref-field"
+                      type="text"
+                      value={form.preferred_field}
+                      onChange={(e) => updateField('preferred_field', e.target.value)}
+                      placeholder={w.preferredFieldPlaceholder}
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                    />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="wiz-pref-location"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {w.preferredLocationLabel}
+                    </label>
+                    <select
+                      id="wiz-pref-location"
+                      value={form.preferred_location}
+                      onChange={(e) => updateField('preferred_location', e.target.value)}
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{w.selectLocation}</option>
+                      {SABAH_LOCATIONS.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {getLocationLabel(loc, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="wiz-availability"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {w.availabilityLabel}
+                    </label>
+                    <select
+                      id="wiz-availability"
+                      value={form.availability}
+                      onChange={(e) => updateField('availability', e.target.value)}
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{w.selectAvailability}</option>
+                      {(['Immediate', '2 Weeks Notice', '1 Month Notice', 'After Graduation'] as const).map(
+                        (val) => (
+                          <option key={val} value={val}>
+                            {getAvailabilityLabel(val, locale)}
+                          </option>
+                        )
+                      )}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Progressive Disclosure for Optional Preferences */}
+                <div className="rounded-xl border border-[#DFE5EB] bg-[#F5F7FA]">
+                  <button
+                    type="button"
+                    onClick={() => setShowOptionalPrefs((prev) => !prev)}
+                    aria-expanded={showOptionalPrefs}
+                    className="flex w-full min-h-12 items-center justify-between gap-3 px-4 py-3 text-left text-sm font-semibold text-[#0D2942] hover:bg-[#E6F7F5]/60 rounded-xl cursor-pointer"
+                  >
+                    <span>{w.optionalPrefsToggle}</span>
+                    {showOptionalPrefs ? (
+                      <ChevronUp className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    ) : (
+                      <ChevronDown className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    )}
+                  </button>
+
+                  {showOptionalPrefs && (
+                    <div className="sahara-dropdown-enter space-y-5 border-t border-[#DFE5EB] bg-white p-4 rounded-b-xl">
+                      <div className="grid gap-4 sm:grid-cols-2">
+                        <div>
+                          <label htmlFor="wiz-exp" className="block text-sm font-semibold text-[#102536]">
+                            {w.experienceLabel}
+                          </label>
+                          <select
+                            id="wiz-exp"
+                            value={form.experience_years}
+                            onChange={(e) => updateField('experience_years', e.target.value)}
+                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                          >
+                            <option value="">{w.selectExperience}</option>
+                            {(
+                              [
+                                'Fresh Graduate (No work experience yet)',
+                                'Less than 1 year (Internship)',
+                                '1–2 years',
+                                'More than 2 years',
+                              ] as const
+                            ).map((val) => (
+                              <option key={val} value={val}>
+                                {getExperienceLabel(val, locale)}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <label
+                            htmlFor="wiz-salary"
+                            className="block text-sm font-semibold text-[#102536]"
+                          >
+                            {w.salaryLabel}{' '}
+                            <span className="font-normal text-[#607080]">{w.optionalTag}</span>
+                          </label>
+                          <input
+                            id="wiz-salary"
+                            type="number"
+                            min={0}
+                            step={100}
+                            value={form.expected_salary_rm}
+                            onChange={(e) => updateField('expected_salary_rm', e.target.value)}
+                            placeholder={w.salaryPlaceholder}
+                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base tabular-nums"
+                          />
+                          <p className="mt-1 text-xs text-[#607080]">{w.salaryHint}</p>
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="block text-sm font-semibold text-[#102536]">
+                          {w.languagesLabel}
+                        </span>
+                        <div className="mt-2 flex flex-wrap gap-2">
+                          {LANGUAGE_OPTIONS.map((lang) => {
+                            const active = form.languages.includes(lang);
+                            return (
+                              <button
+                                key={lang}
+                                type="button"
+                                onClick={() => toggleLanguage(lang)}
+                                aria-pressed={active}
+                                className={`inline-flex min-h-10 items-center gap-1.5 rounded-lg border px-3 py-1.5 text-sm font-medium transition-colors cursor-pointer ${
+                                  active
+                                    ? 'border-[#0D2942] bg-[#E6F7F5] text-[#0D2942]'
+                                    : 'border-[#CBD5E1] bg-white text-[#607080] hover:border-[#008278]'
+                                }`}
+                              >
+                                {active && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                                <span>{lang}</span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <label
+                          htmlFor="wiz-portfolio"
+                          className="block text-sm font-semibold text-[#102536]"
+                        >
+                          {w.portfolioLabel}{' '}
+                          <span className="font-normal text-[#607080]">{w.optionalTag}</span>
+                        </label>
+                        <input
+                          id="wiz-portfolio"
+                          type="url"
+                          value={form.portfolio_url}
+                          onChange={(e) => updateField('portfolio_url', e.target.value)}
+                          placeholder={w.portfolioPlaceholder}
+                          className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* STEP 5: REVIEW & CONSENT */}
+            {step === 5 && (
+              <div className="space-y-6">
+                <div>
+                  <h2 className="text-xl font-bold text-[#102536]">{w.s5Title}</h2>
+                  <p className="mt-1 text-sm text-[#607080]">{w.s5Desc}</p>
+                </div>
+
+                {/* Readable Summary */}
+                <div className="divide-y divide-[#DFE5EB] rounded-xl border border-[#DFE5EB] bg-[#F5F7FA]">
+                  <div className="flex items-start justify-between gap-3 p-4">
+                    <div className="min-w-0 text-sm">
+                      <p className="font-semibold text-[#102536]">{w.step1}</p>
+                      <p className="mt-1 break-words text-[#607080]">
+                        {form.full_name} · {form.email}
+                        {form.phone ? ` · ${form.phone}` : ''}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStep(1)}
+                      className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-[#DFE5EB] bg-white px-3 text-xs font-semibold text-[#0D2942] hover:bg-[#E6F7F5] cursor-pointer"
+                    >
+                      {w.editBtn}
+                    </button>
+                  </div>
+
+                  <div className="flex items-start justify-between gap-3 p-4">
+                    <div className="min-w-0 text-sm">
+                      <p className="font-semibold text-[#102536]">{w.step2}</p>
+                      <p className="mt-1 break-words text-[#607080]">
+                        {form.qualification_level
+                          ? getQualificationLabel(form.qualification_level, locale)
+                          : w.summaryNotSpecified}{' '}
+                        {w.summaryInConnector} {form.programme || w.summaryNotSpecified} ·{' '}
+                        {form.institution} ({form.graduation_year || w.summaryYearNotSet})
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStep(2)}
+                      className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-[#DFE5EB] bg-white px-3 text-xs font-semibold text-[#0D2942] hover:bg-[#E6F7F5] cursor-pointer"
+                    >
+                      {w.editBtn}
+                    </button>
+                  </div>
+
+                  <div className="flex items-start justify-between gap-3 p-4">
+                    <div className="min-w-0 text-sm">
+                      <p className="font-semibold text-[#102536]">{w.step3}</p>
+                      <p className="mt-1 break-words text-[#607080]">
+                        {w.summaryTechSkills}{' '}
+                        {form.technical_skills.length > 0
+                          ? form.technical_skills.join(', ')
+                          : w.summaryNoneAdded}
+                      </p>
+                      <p className="mt-0.5 break-words text-[#607080]">
+                        {w.summaryProject}{' '}
+                        {form.fyp_not_applicable
+                          ? w.summaryMarkedNa
+                          : form.fyp_title || w.summaryNotAdded}
+                        {' · '}
+                        {w.summaryInternship}{' '}
+                        {form.internship_not_applicable
+                          ? w.summaryMarkedNa
+                          : form.internship_org || w.summaryNotAdded}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStep(3)}
+                      className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-[#DFE5EB] bg-white px-3 text-xs font-semibold text-[#0D2942] hover:bg-[#E6F7F5] cursor-pointer"
+                    >
+                      {w.editBtn}
+                    </button>
+                  </div>
+
+                  <div className="flex items-start justify-between gap-3 p-4">
+                    <div className="min-w-0 text-sm">
+                      <p className="font-semibold text-[#102536]">{w.step4}</p>
+                      <p className="mt-1 break-words text-[#607080]">
+                        {w.summaryStatus}{' '}
+                        {form.employment_status
+                          ? getEmploymentStatusLabel(form.employment_status, locale)
+                          : w.summaryNotSelected}{' '}
+                        · {w.summaryLocation}{' '}
+                        {form.preferred_location
+                          ? getLocationLabel(form.preferred_location, locale)
+                          : w.summaryNotSet}{' '}
+                        · {w.summaryAvailability}{' '}
+                        {form.availability
+                          ? getAvailabilityLabel(form.availability, locale)
+                          : w.summaryNotSet}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setStep(4)}
+                      className="inline-flex min-h-10 shrink-0 items-center rounded-lg border border-[#DFE5EB] bg-white px-3 text-xs font-semibold text-[#0D2942] hover:bg-[#E6F7F5] cursor-pointer"
+                    >
+                      {w.editBtn}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Plain-language Data Use Summary */}
+                <div className="rounded-xl border border-[#BEECE8] bg-[#E6F7F5]/70 p-4 text-sm text-[#102536] space-y-2">
+                  <p className="font-semibold">{w.dataUseHeading}</p>
+                  <ul className="list-disc space-y-1 pl-5 text-[#607080]">
+                    <li>
+                      <strong>{w.dataUseCollectTitle}</strong> {w.dataUseCollectBody}
+                    </li>
+                    <li>
+                      <strong>{w.dataUseAccessTitle}</strong> {w.dataUseAccessBody}
+                    </li>
+                    <li>
+                      <strong>{w.dataUseEmployerTitle}</strong> {w.dataUseEmployerBody}
+                    </li>
+                  </ul>
+                </div>
+
+                {/* Two Separate Consent Checkboxes */}
+                <div className="space-y-3">
+                  <label className="flex items-start gap-3 rounded-xl border border-[#CBD5E1] bg-white p-4 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.account_consent}
+                      onChange={(e) => updateField('account_consent', e.target.checked)}
+                      className="mt-0.5 h-5 w-5 shrink-0 rounded border-[#CBD5E1] text-[#0D2942]"
+                    />
+                    <span className="text-sm leading-relaxed text-[#102536]">
+                      <strong className="font-semibold">{w.consent1Title}</strong> {w.consent1Body}
+                    </span>
+                  </label>
+
+                  <label className="flex items-start gap-3 rounded-xl border border-[#DFE5EB] bg-[#F5F7FA] p-4 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={form.employer_preview_consent}
+                      onChange={(e) => updateField('employer_preview_consent', e.target.checked)}
+                      className="mt-0.5 h-5 w-5 shrink-0 rounded border-[#CBD5E1] text-[#0D2942]"
+                    />
+                    <span className="text-sm leading-relaxed text-[#607080]">
+                      <strong className="font-semibold text-[#102536]">{w.consent2Title}</strong>{' '}
+                      {w.consent2Body}
+                    </span>
+                  </label>
+                </div>
+              </div>
+            )}
+            </div>
+
+            {/* Wizard Footer Controls */}
+            <div className="mt-8 flex flex-col-reverse gap-3 border-t border-[#DFE5EB] pt-6 sm:flex-row sm:items-center sm:justify-between">
+              <div
+                className={`grid gap-2 sm:flex sm:items-center ${
+                  step > 1 ? 'grid-cols-2' : 'grid-cols-1'
+                }`}
+              >
+                {step > 1 && (
+                  <button
+                    type="button"
+                    onClick={goBack}
+                    className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#102536] hover:bg-[#F5F7FA] cursor-pointer"
+                  >
+                    <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                    <span>{w.previousBtn}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleSaveDraft}
+                  className="inline-flex min-h-12 items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-medium text-[#607080] hover:bg-[#F5F7FA] cursor-pointer"
+                >
+                  <Save className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{w.saveDraftBtn}</span>
+                </button>
+              </div>
+
+              {step < 5 ? (
+                <button
+                  type="button"
+                  onClick={goNext}
+                  className="sahara-btn-interactive inline-flex min-h-12 w-full sm:w-auto items-center justify-center gap-1.5 rounded-xl bg-[#008278] px-6 py-2.5 text-base sm:text-sm font-semibold text-white hover:bg-[#006B63] cursor-pointer"
+                >
+                  <span>{w.continueBtn}</span>
+                  <ArrowRight className="sahara-icon-shift h-4 w-4 shrink-0" aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  disabled={submitting}
+                  onClick={handleSubmitProfile}
+                  className="sahara-btn-interactive inline-flex min-h-12 w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#008278] px-6 py-2.5 text-base sm:text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-60 cursor-pointer"
+                >
+                  {submitting && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                  <span>{submitting ? w.creatingProfile : w.completeProfileBtn}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </main>
+
+      <ConfirmDialog
+        open={leaveConfirmOpen}
+        title={w.leaveTitle}
+        description={w.leaveDesc}
+        confirmLabel={w.leaveConfirm}
+        cancelLabel={w.leaveCancel}
+        variant="danger"
+        locale={locale}
+        onConfirm={() => {
+          setLeaveConfirmOpen(false);
+          onCancel();
+        }}
+        onCancel={() => setLeaveConfirmOpen(false)}
+      />
+    </div>
+  );
+}

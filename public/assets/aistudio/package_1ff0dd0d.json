@@ -1,0 +1,25 @@
+{
+  "name": "sahara-mvp",
+  "version": "1.0.0",
+  "description": "SaHARA (Sabah Hiring & Alignment for Ready Academics) — STEM Graduate Talent Management & Referral System MVP (KT34302 Group 4: KiNaTECH, UMS)",
+  "main": "server.js",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node server.js"
+  },
+  "keywords": [
+    "SaHARA",
+    "UMS",
+    "CEDeC",
+    "Sabah",
+    "STEM",
+    "TVET",
+    "Vercel",
+    "Supabase"
+  ],
+  "author": "Group 4: KiNaTECH (Universiti Malaysia Sabah)",
+  "license": "MIT"
+}

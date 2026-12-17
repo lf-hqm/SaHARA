@@ -1,0 +1,428 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Official SaHARA Design Tokens */
+  --color-navy-950: #081F33;
+  --color-navy-900: #0D2942;
+  --color-navy-800: #173B56;
+  --color-teal-700: #008278;
+  --color-teal-500: #00A99D;
+  --color-teal-100: #E6F7F5;
+  --color-teal-200: #BEECE8;
+  --color-gold-500: #FFB703;
+  --color-gold-700: #B7791F;
+  --color-gold-100: #FFF8E6;
+  --color-canvas-50: #F5F7FA;
+  --color-card: #FFFFFF;
+  --color-ink-900: #102536;
+  --color-ink-600: #607080;
+  --color-border-subtle: #DFE5EB;
+  --color-success: #16835D;
+  --color-warning: #B7791F;
+  --color-error: #C24141;
+
+  /* Consistent Motion Design System Tokens */
+  --ease-reveal: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-interact: cubic-bezier(0.4, 0, 0.2, 1);
+  --ease-exit: cubic-bezier(0.4, 0, 1, 1);
+  --dur-hover: 150ms;
+  --dur-button: 180ms;
+  --dur-dialog: 210ms;
+  --dur-page: 200ms;
+  --dur-reveal: 560ms;
+  --dur-hero: 720ms;
+}
+
+@layer base {
+  html {
+    font-family: var(--font-sans);
+    font-size: 16px;
+    color: #102536;
+    background-color: #F5F7FA;
+    scroll-behavior: smooth;
+  }
+
+  body {
+    overflow-x: clip;
+  }
+
+  h1, h2, h3 {
+    text-wrap: balance;
+  }
+
+  input,
+  select,
+  textarea {
+    transition: border-color 160ms var(--ease-interact), box-shadow 160ms var(--ease-interact), background-color 160ms var(--ease-interact);
+  }
+
+  *:focus-visible {
+    outline: 2px solid #00A99D;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==========================================================================
+   1. Cinematic First-Visit Brand Intro (Stage 1: 0–0.3s, Stage 2: 0.3–1.0s, Stage 3: 1.0–1.4s)
+   ========================================================================== */
+@keyframes saharaIntroBrandIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.96) translateY(6px);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+.sahara-intro-veil {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+  transition: transform 400ms var(--ease-reveal), opacity 360ms var(--ease-exit);
+  will-change: transform, opacity;
+}
+
+.sahara-intro-veil-exit {
+  transform: translate3d(0, -100%, 0);
+  opacity: 0.96;
+}
+
+.sahara-intro-brand {
+  animation: saharaIntroBrandIn 300ms var(--ease-reveal) both;
+  transition: opacity 240ms var(--ease-exit), transform 280ms var(--ease-exit);
+  will-change: transform, opacity;
+}
+
+.sahara-intro-brand-exit {
+  opacity: 0;
+  transform: scale(0.985) translateY(-10px);
+}
+
+/* ==========================================================================
+   2. Coordinated Homepage Entrance Sequences
+   ========================================================================== */
+.sahara-header-enter {
+  opacity: 0;
+  transform: translate3d(0, -8px, 0);
+  transition: opacity 500ms var(--ease-reveal), transform 500ms var(--ease-reveal);
+}
+.sahara-header-enter.is-ready {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.sahara-hero-photo {
+  opacity: 0;
+  transform: scale(1.035);
+  transition: opacity 780ms var(--ease-reveal), transform 900ms var(--ease-reveal);
+  will-change: transform, opacity;
+}
+.sahara-hero-photo.is-ready {
+  opacity: 1;
+  transform: scale(1);
+}
+
+.sahara-hero-mask {
+  overflow: hidden;
+}
+
+.sahara-hero-item {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  transition: opacity 640ms var(--ease-reveal), transform 640ms var(--ease-reveal);
+}
+.sahara-hero-item.is-ready {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.sahara-hero-fade {
+  opacity: 0;
+  transition: opacity 560ms var(--ease-reveal);
+}
+.sahara-hero-fade.is-ready {
+  opacity: 1;
+}
+
+/* ==========================================================================
+   3. Scroll-Triggered Reveal System (Once-Only, GPU-Accelerated)
+   ========================================================================== */
+.sahara-reveal-up {
+  opacity: 0;
+  transform: translate3d(0, 18px, 0);
+  transition: opacity var(--dur-reveal) var(--ease-reveal), transform var(--dur-reveal) var(--ease-reveal);
+}
+.sahara-reveal-up.is-visible {
+  opacity: 1;
+  transform: translate3d(0, 0, 0);
+}
+
+.sahara-reveal-fade {
+  opacity: 0;
+  transition: opacity var(--dur-reveal) var(--ease-reveal);
+}
+.sahara-reveal-fade.is-visible {
+  opacity: 1;
+}
+
+.sahara-reveal-image {
+  opacity: 0;
+  clip-path: inset(0 0 8% 0);
+  transform: scale(1.03);
+  transition:
+    opacity 620ms var(--ease-reveal),
+    clip-path 680ms var(--ease-reveal),
+    transform 680ms var(--ease-reveal);
+}
+.sahara-reveal-image.is-visible {
+  opacity: 1;
+  clip-path: inset(0 0 0 0);
+  transform: scale(1);
+}
+
+/* ==========================================================================
+   4. Lightweight Page, Modal, Dropdown & Notification Transitions
+   ========================================================================== */
+@keyframes saharaPageFadeUp {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sahara-page-enter {
+  animation: saharaPageFadeUp var(--dur-page) var(--ease-reveal) both;
+}
+
+@keyframes saharaBackdropFade {
+  0% {
+    opacity: 0;
+  }
+  100% {
+    opacity: 1;
+  }
+}
+
+@keyframes saharaDialogPanelIn {
+  0% {
+    opacity: 0;
+    transform: scale(0.97) translate3d(0, 8px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+}
+
+.sahara-dialog-backdrop {
+  animation: saharaBackdropFade 180ms var(--ease-interact) both;
+}
+
+.sahara-dialog-panel {
+  animation: saharaDialogPanelIn var(--dur-dialog) var(--ease-reveal) both;
+}
+
+@keyframes saharaDrawerSlideIn {
+  0% {
+    opacity: 0.5;
+    transform: translate3d(24px, 0, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sahara-drawer-panel {
+  animation: saharaDrawerSlideIn 220ms var(--ease-reveal) both;
+}
+
+@keyframes saharaSheetSlideUp {
+  0% {
+    opacity: 0.6;
+    transform: translate3d(0, 20px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sahara-sheet-panel {
+  animation: saharaSheetSlideUp 220ms var(--ease-reveal) both;
+}
+
+@keyframes saharaDropdownIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -6px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sahara-dropdown-enter {
+  animation: saharaDropdownIn 180ms var(--ease-reveal) both;
+}
+
+@keyframes saharaBannerIn {
+  0% {
+    opacity: 0;
+    transform: translate3d(0, -4px, 0);
+  }
+  100% {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+.sahara-banner-enter {
+  animation: saharaBannerIn 200ms var(--ease-reveal) both;
+}
+
+/* ==========================================================================
+   5. Premium Corporate Microinteractions
+   ========================================================================== */
+.sahara-btn-interactive {
+  transition:
+    background-color var(--dur-button) var(--ease-interact),
+    border-color var(--dur-button) var(--ease-interact),
+    color var(--dur-button) var(--ease-interact),
+    box-shadow var(--dur-button) var(--ease-interact),
+    transform var(--dur-hover) var(--ease-interact);
+}
+
+.sahara-btn-interactive:hover:not(:disabled) {
+  transform: translate3d(0, -1.5px, 0);
+}
+
+.sahara-btn-interactive:active:not(:disabled) {
+  transform: translate3d(0, 0, 0) scale(0.985);
+}
+
+.sahara-btn-interactive .sahara-icon-shift {
+  transition: transform var(--dur-hover) var(--ease-interact);
+}
+
+.sahara-btn-interactive:hover:not(:disabled) .sahara-icon-shift {
+  transform: translate3d(3px, 0, 0);
+}
+
+.sahara-nav-link {
+  position: relative;
+  transition: color var(--dur-hover) var(--ease-interact);
+}
+
+.sahara-nav-link::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -4px;
+  height: 2px;
+  border-radius: 9999px;
+  background-color: #008278;
+  transform: scaleX(0);
+  transform-origin: left center;
+  transition: transform 200ms var(--ease-reveal);
+}
+
+.sahara-nav-link:hover::after,
+.sahara-nav-link:focus-visible::after {
+  transform: scaleX(1);
+}
+
+.sahara-card-interactive {
+  transition:
+    transform var(--dur-button) var(--ease-interact),
+    box-shadow var(--dur-button) var(--ease-interact),
+    border-color var(--dur-button) var(--ease-interact);
+}
+
+.sahara-card-interactive:hover {
+  transform: translate3d(0, -2px, 0);
+  border-color: #BEECE8;
+  box-shadow: 0 10px 24px -10px rgba(13, 41, 66, 0.14);
+}
+
+.sahara-faq-content {
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 240ms var(--ease-reveal), opacity 200ms var(--ease-interact);
+}
+
+.sahara-faq-content[data-open="true"] {
+  grid-template-rows: 1fr;
+  opacity: 1;
+}
+
+.sahara-faq-inner {
+  overflow: hidden;
+}
+
+/* ==========================================================================
+   6. Accessibility — Reduced Motion Support
+   ========================================================================== */
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
+  .sahara-header-enter,
+  .sahara-hero-photo,
+  .sahara-hero-item,
+  .sahara-hero-fade,
+  .sahara-reveal-up,
+  .sahara-reveal-fade,
+  .sahara-reveal-image {
+    opacity: 1 !important;
+    transform: none !important;
+    clip-path: none !important;
+  }
+
+  .sahara-btn-interactive:hover:not(:disabled),
+  .sahara-btn-interactive:active:not(:disabled),
+  .sahara-card-interactive:hover {
+    transform: none !important;
+  }
+}
+
+@media print {
+  body {
+    background: #FFFFFF !important;
+    color: #102536 !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-only-sheet {
+    box-shadow: none !important;
+    border: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    max-width: 100% !important;
+  }
+}
