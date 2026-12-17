@@ -61,6 +61,7 @@ import type {
   PublicUser,
   Referral,
   ReferralStatus,
+  UserRole,
 } from '../shared/types';
 import {
   ConfirmDialog,
@@ -95,6 +96,11 @@ interface CareerCentrePortalProps {
   onLocaleChange: (loc: Locale) => void;
   onOpenTour: () => void;
   onLogout: () => void;
+  onSwitchDemoRole?: (role: UserRole) => void;
+  onResetDemo?: () => void;
+  demoBusy?: boolean;
+  demoNotice?: string;
+  onDismissDemoNotice?: () => void;
 }
 
 export function CareerCentrePortal({
@@ -104,7 +110,13 @@ export function CareerCentrePortal({
   onLocaleChange,
   onOpenTour,
   onLogout,
+  onSwitchDemoRole,
+  onResetDemo,
+  demoBusy = false,
+  demoNotice = '',
+  onDismissDemoNotice,
 }: CareerCentrePortalProps) {
+  const isDemoSession = Boolean(user.is_demo);
   const t = TRANSLATIONS[locale];
   const cp = t.cedecPortal;
   const gp = t.gradPortal;
@@ -212,6 +224,22 @@ export function CareerCentrePortal({
   useEffect(() => {
     loadAll();
   }, []);
+
+  useEffect(() => {
+    if (!selectedGraduate && !reviewingCompany && !mobileMoreOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (reviewingCompany && !companyBusy) {
+        setReviewingCompany(null);
+      } else if (selectedGraduate) {
+        setSelectedGraduate(null);
+      } else if (mobileMoreOpen) {
+        setMobileMoreOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedGraduate, reviewingCompany, mobileMoreOpen, companyBusy]);
 
   const filteredGraduates = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
@@ -595,7 +623,18 @@ export function CareerCentrePortal({
 
   return (
     <div className="min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0">
-      {health.is_demo_mode && <DemoModeBanner locale={locale} />}
+      {isDemoSession && (
+        <DemoModeBanner
+          locale={locale}
+          currentRole={user.role}
+          onSwitchDemoRole={onSwitchDemoRole}
+          onResetDemo={onResetDemo}
+          onExitDemo={onLogout}
+          demoBusy={demoBusy}
+          demoNotice={demoNotice}
+          onDismissDemoNotice={onDismissDemoNotice}
+        />
+      )}
 
       <div className="flex min-h-screen">
         {/* Desktop Sidebar */}
@@ -650,7 +689,7 @@ export function CareerCentrePortal({
           <div className="space-y-3 border-t border-[#DFE5EB] pt-4">
             <LanguageToggle locale={locale} onLocaleChange={onLocaleChange} />
             <StorageStatusNote
-              isDemoMode={health.is_demo_mode}
+              isDemoMode={isDemoSession}
               storageLabel={health.storage_label}
               locale={locale}
             />
@@ -729,7 +768,7 @@ export function CareerCentrePortal({
                         <SaharaLogoEmblem size="lg" className="hidden sm:block mt-0.5" alt="" />
                         <div>
                           <p className="text-sm font-semibold text-[#008278]">
-                            {health.is_demo_mode ? cp.overviewKickerDemo : cp.overviewKickerLive}
+                            {isDemoSession ? cp.overviewKickerDemo : cp.overviewKickerLive}
                           </p>
                           <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0D2942] sm:text-[1.75rem]">
                             {interpolate(cp.welcomeBack, { name: getFirstName(user.full_name) })}
@@ -1112,7 +1151,7 @@ export function CareerCentrePortal({
                           className="min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-base sm:text-sm md:col-span-2"
                         >
                           <option value="">{cp.allYears}</option>
-                          {[2027, 2026, 2025, 2024].map((yr) => (
+                          {[2027, 2026, 2025, 2024, 2023, 2022].map((yr) => (
                             <option key={yr} value={String(yr)}>
                               {interpolate(cp.cohortYear, { year: yr })}
                             </option>
@@ -2090,7 +2129,7 @@ export function CareerCentrePortal({
                           className="min-h-11 w-full min-w-0 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-base sm:text-sm"
                         >
                           <option value="">{cp.allCohorts}</option>
-                          {[2027, 2026, 2025, 2024].map((yr) => (
+                          {[2027, 2026, 2025, 2024, 2023, 2022].map((yr) => (
                             <option key={yr} value={String(yr)}>
                               {interpolate(cp.cohortYear, { year: yr })}
                             </option>
@@ -2381,7 +2420,7 @@ export function CareerCentrePortal({
 
             <div className="border-t border-[#DFE5EB] pt-3 space-y-2.5">
               <StorageStatusNote
-                isDemoMode={health.is_demo_mode}
+                isDemoMode={isDemoSession}
                 storageLabel={health.storage_label}
                 locale={locale}
               />
@@ -2419,6 +2458,9 @@ export function CareerCentrePortal({
           role="dialog"
           aria-modal="true"
           aria-labelledby="grad-drawer-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelectedGraduate(null);
+          }}
         >
           <div className="sahara-drawer-panel flex h-full w-full max-w-xl flex-col bg-white shadow-2xl">
             <div className="flex items-start justify-between gap-3 border-b border-[#DFE5EB] p-4 sm:p-6">

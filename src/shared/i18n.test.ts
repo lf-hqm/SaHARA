@@ -120,3 +120,36 @@ test('translate, interpolate, date formatting, and error localisation work with 
   assert.equal(formatLocalizedDate(null, 'en'), 'Not recorded yet');
   assert.ok(localizeErrorMessage('Invalid email or password', 'bm').includes('tidak sah'));
 });
+
+test('Homepage demo button, Experience SaHARA modal, and in-dashboard demo controls match EN and BM terminology', () => {
+  assert.equal(TRANSLATIONS.en.hero.tryLiveDemo, 'Try Live Demo');
+  assert.equal(TRANSLATIONS.bm.hero.tryLiveDemo, 'Cuba Demo Interaktif');
+
+  assert.equal(TRANSLATIONS.en.demoModal.title, 'Experience SaHARA');
+  assert.equal(TRANSLATIONS.bm.demoModal.title, 'Terokai SaHARA');
+
+  assert.equal(TRANSLATIONS.en.demoModal.launchGrad, 'Launch Graduate Demo');
+  assert.equal(TRANSLATIONS.bm.demoModal.launchGrad, 'Mulakan Demo Graduan');
+  assert.equal(TRANSLATIONS.en.demoModal.launchOfficer, 'Launch Career Centre Demo');
+  assert.equal(TRANSLATIONS.bm.demoModal.launchOfficer, 'Mulakan Demo Pusat Kerjaya');
+  assert.equal(TRANSLATIONS.en.demoModal.launchEmployer, 'Launch Employer Demo');
+  assert.equal(TRANSLATIONS.bm.demoModal.launchEmployer, 'Mulakan Demo Majikan');
+
+  assert.equal(TRANSLATIONS.en.demoModal.signInBtn, 'Try a Demo Account');
+  assert.equal(TRANSLATIONS.bm.demoModal.signInBtn, 'Cuba Akaun Demo');
+
+  assert.equal(
+    TRANSLATIONS.en.demoBar.bannerText,
+    'Demo Mode — You are exploring fictional sample data. Changes do not affect live records.'
+  );
+  assert.equal(
+    TRANSLATIONS.bm.demoBar.bannerText,
+    'Mod Demo — Anda sedang meneroka data contoh rekaan. Perubahan tidak menjejaskan rekod sebenar.'
+  );
+  assert.equal(TRANSLATIONS.en.demoBar.switchRole, 'Switch Demo Role');
+  assert.equal(TRANSLATIONS.bm.demoBar.switchRole, 'Tukar Peranan Demo');
+  assert.equal(TRANSLATIONS.en.demoBar.resetData, 'Reset Demo Data');
+  assert.equal(TRANSLATIONS.bm.demoBar.resetData, 'Tetapkan Semula Data Demo');
+  assert.equal(TRANSLATIONS.en.demoBar.exitDemo, 'Exit Demo');
+  assert.equal(TRANSLATIONS.bm.demoBar.exitDemo, 'Keluar daripada Demo');
+});

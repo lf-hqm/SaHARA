@@ -3,8 +3,8 @@ import express from 'express';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { createApiRouter } from './src/server/apiRouter';
-import { getStorageModeInfo } from './src/server/db';
+import { createApiRouter } from './src/server/apiRouter.ts';
+import { getStorageModeInfo } from './src/server/db.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -13,7 +13,10 @@ const isProd = process.env.NODE_ENV === 'production';
 
 async function startServer(): Promise<void> {
   const app = express();
-  app.set('trust proxy', 1);
+  app.disable('x-powered-by');
+  // Trust only the single reverse-proxy hop in managed production deployments (e.g. Cloud Run)
+  // so direct connections cannot spoof X-Forwarded-For to bypass rate limiting.
+  app.set('trust proxy', isProd || process.env.TRUST_PROXY === '1' ? 1 : false);
 
   // Baseline security headers compatible with iframe preview
   app.use((_req, res, next) => {

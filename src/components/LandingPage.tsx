@@ -8,6 +8,7 @@ import {
   GraduationCap,
   Lock,
   Menu,
+  PlayCircle,
   ShieldCheck,
   Users,
   X,
@@ -26,6 +27,7 @@ interface LandingPageProps {
   entranceReady?: boolean;
   onStartGraduateSignup: () => void;
   onOpenAuth: (initialRole?: UserRole, focusDemo?: boolean) => void;
+  onOpenDemoModal: () => void;
 }
 
 function CardPhoto({
@@ -73,6 +75,7 @@ export function LandingPage({
   entranceReady = true,
   onStartGraduateSignup,
   onOpenAuth,
+  onOpenDemoModal,
 }: LandingPageProps) {
   const t = TRANSLATIONS[locale];
   const [openFaqIdx, setOpenFaqIdx] = useState<number | null>(0);
@@ -147,7 +150,7 @@ export function LandingPage({
       <header
         className={`sticky top-0 z-30 border-b border-[#DFE5EB] bg-white/95 backdrop-blur-sm sahara-header-enter ${readyClass}`}
       >
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-3 py-3 sm:gap-4 sm:px-6 sm:py-3.5 lg:px-8">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-1.5 px-2.5 py-3 sm:gap-4 sm:px-6 sm:py-3.5 lg:gap-3 lg:px-5 xl:gap-4 xl:px-8">
           <SaharaBrandMark
             locale={locale}
             size="sm"
@@ -156,7 +159,7 @@ export function LandingPage({
 
           <nav
             aria-label={t.nav.primaryAria}
-            className="hidden items-center gap-4 xl:gap-6 text-sm font-medium text-[#607080] lg:flex"
+            className="hidden items-center gap-3 xl:gap-6 text-[13px] xl:text-sm font-medium text-[#607080] lg:flex"
           >
             <a href="#home" className="sahara-nav-link hover:text-[#008278] whitespace-nowrap shrink-0">
               {t.nav.home}
@@ -190,12 +193,12 @@ export function LandingPage({
             </a>
           </nav>
 
-          <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2.5 shrink-0">
             <LanguageToggle locale={locale} onLocaleChange={onLocaleChange} compact />
             <button
               type="button"
               onClick={() => onOpenAuth(undefined, false)}
-              className="sahara-btn-interactive inline-flex min-h-10 sm:min-h-11 items-center justify-center rounded-[10px] bg-[#008278] px-3 sm:px-5 py-2 text-xs sm:text-sm font-semibold text-white shadow-2xs hover:bg-[#006B63] hover:shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
+              className="sahara-btn-interactive inline-flex min-h-10 sm:min-h-11 items-center justify-center rounded-[10px] bg-[#008278] px-2.5 sm:px-4 xl:px-5 py-2 text-xs sm:text-sm font-semibold text-white shadow-2xs hover:bg-[#006B63] hover:shadow-sm whitespace-nowrap shrink-0 cursor-pointer"
             >
               {t.nav.signIn}
             </button>
@@ -296,7 +299,7 @@ export function LandingPage({
                 {t.hero.subtitle}
               </p>
 
-              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+              <div className="mt-8 flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3.5">
                 <div
                   style={{ transitionDelay: '260ms' }}
                   className={`w-full sm:w-auto sahara-hero-item ${readyClass}`}
@@ -311,23 +314,34 @@ export function LandingPage({
                   </button>
                 </div>
                 <div
-                  style={{ transitionDelay: '330ms' }}
+                  style={{ transitionDelay: '320ms' }}
                   className={`w-full sm:w-auto sahara-hero-item ${readyClass}`}
                 >
                   <button
                     type="button"
-                    onClick={() => onOpenAuth(undefined, isDemoMode)}
+                    onClick={() => onOpenAuth(undefined, false)}
                     className="sahara-btn-interactive inline-flex min-h-12 w-full sm:w-auto items-center justify-center gap-2 rounded-[10px] border border-white/35 bg-white/10 px-6 py-3 text-base font-semibold text-white backdrop-blur-xs hover:bg-white/20 hover:border-white/50 cursor-pointer"
                   >
-                    <span>
-                      {isDemoMode ? t.hero.secondaryCta : t.hero.secondaryCtaLive}
-                    </span>
+                    <span>{t.hero.secondaryCtaLive}</span>
+                  </button>
+                </div>
+                <div
+                  style={{ transitionDelay: '380ms' }}
+                  className={`w-full sm:w-auto sahara-hero-item ${readyClass}`}
+                >
+                  <button
+                    type="button"
+                    onClick={onOpenDemoModal}
+                    className="sahara-btn-interactive inline-flex min-h-12 w-full sm:w-auto items-center justify-center gap-2 rounded-[10px] border border-[#FFB703] bg-[#FFB703]/12 px-6 py-3 text-base font-semibold text-[#FFD166] backdrop-blur-xs hover:border-[#FFD166] hover:bg-[#FFB703]/22 hover:text-white cursor-pointer"
+                  >
+                    <PlayCircle className="h-4 w-4 shrink-0 text-[#FFB703]" aria-hidden="true" />
+                    <span>{t.hero.tryLiveDemo}</span>
                   </button>
                 </div>
               </div>
 
               <div
-                style={{ transitionDelay: '400ms' }}
+                style={{ transitionDelay: '430ms' }}
                 className={`mt-6 flex items-start gap-2.5 text-sm text-[#D6E3EE] sahara-hero-fade ${readyClass}`}
               >
                 <ShieldCheck

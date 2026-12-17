@@ -455,7 +455,7 @@ export function GraduateWizard({
                     disabled={!canJump}
                     onClick={() => jumpToStep(num)}
                     aria-label={interpolate(w.stepAria, { num, label })}
-                    className={`flex min-h-10 w-full flex-col justify-center py-2 text-left focus:outline-none sm:min-h-0 sm:justify-start ${
+                    className={`flex min-h-10 w-full flex-col justify-center rounded-md py-2 text-left sm:min-h-0 sm:justify-start ${
                       canJump ? 'cursor-pointer group' : 'cursor-default'
                     }`}
                     aria-current={isCurrent ? 'step' : undefined}

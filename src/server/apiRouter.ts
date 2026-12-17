@@ -11,7 +11,7 @@ import {
   maskGraduateForEmployerPreview,
   validateCompanyVerificationInput,
   validatePortfolioUrl,
-} from '../shared/logic';
+} from '../shared/logic.ts';
 import type {
   Company,
   DemandStatus,
@@ -24,13 +24,28 @@ import type {
   ReferralStatus,
   TranscriptStatus,
   UserRole,
-} from '../shared/types';
-import { DatabaseUnavailableError, db, getStorageModeInfo, isSupabaseConfigured } from './db';
+} from '../shared/types.ts';
+import {
+  checkDatabaseHealth,
+  createDemoWorkspace,
+  DatabaseUnavailableError,
+  db,
+  deleteDemoWorkspace,
+  DemoSessionExpiredError,
+  DuplicateRecordError,
+  hasDemoWorkspace,
+  isDemoMode,
+  resetDemoWorkspace,
+  runOutsideDemoWorkspace,
+  runWithDemoWorkspace,
+} from './db.ts';
 import {
   checkRateLimit,
   clearRateLimit,
   clearSessionCookie,
+  DEMO_TOKEN_TTL_SECONDS,
   extractTokenFromRequest,
+  getRateLimitClientIp,
   hashPassword,
   isValidEmail,
   setSessionCookie,
@@ -40,7 +55,7 @@ import {
   verifyPassword,
   verifySessionToken,
   type SessionTokenPayload,
-} from './security';
+} from './security.ts';
 
 interface AuthedRequest extends Request {
   session?: SessionTokenPayload;
@@ -103,14 +118,37 @@ function toPublicUser(u: {
   };
 }
 
+const DEMO_EMAIL_BY_ROLE: Record<UserRole, string> = {
+  graduate: 'aisyah.stem@gmail.com',
+  cedec_admin: 'admin.cedec@ums.edu.my',
+  employer: 'hr@kibingsolar.my',
+};
+
 function attachOptionalSession(req: AuthedRequest, _res: Response, next: NextFunction): void {
   const { token } = extractTokenFromRequest(req);
   if (token) {
     const verified = verifySessionToken(token);
-    // Strict Demo Mode isolation: demo tokens cannot authenticate against persistent storage and vice versa
-    const expectedDemoMode = !isSupabaseConfigured();
-    if (verified && Boolean(verified.is_demo) === expectedDemoMode) {
-      req.session = verified;
+    if (verified) {
+      if (verified.is_demo) {
+        // Isolated per-visitor demo workspace: strictly binds this request to ONLY that visitor's fictional in-memory store
+        if (verified.demo_workspace_id) {
+          if (hasDemoWorkspace(verified.demo_workspace_id)) {
+            req.session = verified;
+            runWithDemoWorkspace(verified.demo_workspace_id, () => next());
+            return;
+          }
+          // Workspace expired or exited — ignore stale demo session
+          next();
+          return;
+        }
+        // Unscoped demo tokens are accepted ONLY in local demo_memory mode (zero Supabase env vars)
+        if (isDemoMode()) {
+          req.session = verified;
+        }
+      } else if (!isDemoMode()) {
+        // Real authenticated Supabase account
+        req.session = verified;
+      }
     }
   }
   next();
@@ -166,6 +204,16 @@ async function enrichReferrals(
 }
 
 function handleRouteError(res: Response, err: unknown): void {
+  if (err instanceof DemoSessionExpiredError) {
+    res.status(401).json({ error: err.message });
+    return;
+  }
+  if (err instanceof DuplicateRecordError) {
+    res.status(409).json({
+      error: 'An account with this email already exists. Please sign in instead.',
+    });
+    return;
+  }
   if (err instanceof DatabaseUnavailableError) {
     res.status(503).json({ error: err.message });
     return;
@@ -174,7 +222,7 @@ function handleRouteError(res: Response, err: unknown): void {
     err instanceof Error && err.message.includes('JWT_SECRET')
       ? 'Server sign-in settings are incomplete. Please contact the system administrator.'
       : 'Something went wrong while saving or loading your information. Please try again.';
-  console.error('[SaHARA API Error]', err);
+  console.error('[SaHARA API Error]', err instanceof Error ? err.message : 'Unexpected server error');
   res.status(500).json({ error: message });
 }
 
@@ -202,21 +250,34 @@ export function createApiRouter(): express.Router {
 
   router.use(attachOptionalSession);
 
-  // ---- HEALTH ----
-  router.get('/health', (_req, res) => {
-    const info = getStorageModeInfo();
-    res.json({
-      ok: true,
-      ...info,
-      version: '2.0.0',
-    });
+  // ---- HEALTH (GENUINE CONNECTIVITY & SCHEMA CHECK) ----
+  router.get('/health', async (_req, res) => {
+    try {
+      const health = await checkDatabaseHealth();
+      res.status(health.ok ? 200 : 503).json(health);
+    } catch {
+      res.status(503).json({
+        ok: false,
+        database_status: 'supabase_unavailable',
+        storage_mode: 'supabase',
+        storage_label: 'Persistent database temporarily unavailable',
+        is_demo_mode: false,
+        schema_ready: false,
+        error: 'Unable to verify database connectivity right now.',
+        version: '2.0.0',
+      });
+    }
   });
 
   // ---- AUTH: REGISTER (GRADUATES ONLY) ----
-  router.post('/auth/register', async (req, res) => {
+  router.post('/auth/register', async (req: AuthedRequest, res) => {
     try {
-      const regLimit = checkRateLimit(`register:${req.ip || 'unknown'}`, 15, 15 * 60 * 1000);
+      const clientIp = getRateLimitClientIp(req);
+      const regLimit = checkRateLimit(`register:ip:${clientIp}`, 15, 15 * 60 * 1000);
       if (!regLimit.allowed) {
+        if (regLimit.retryAfterSeconds) {
+          res.setHeader('Retry-After', String(regLimit.retryAfterSeconds));
+        }
         res.status(429).json({
           error: 'Too many registration attempts. Please wait a few minutes and try again.',
         });
@@ -266,7 +327,7 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      const existing = await db.findUserByEmail(email);
+      const existing = await runOutsideDemoWorkspace(() => db.findUserByEmail(email));
       if (existing) {
         res.status(409).json({
           error: 'An account with this email already exists. Please sign in instead.',
@@ -289,27 +350,48 @@ export function createApiRouter(): express.Router {
       const now = new Date().toISOString();
       const userId = `user-${crypto.randomUUID()}`;
       const gradId = `grad-${crypto.randomUUID()}`;
+      const demoMode = isDemoMode();
 
-      const newUser = await db.createUser({
+      const userDraft = {
         id: userId,
         email,
         password_hash: hashPassword(password),
         full_name: fullName,
-        role: 'graduate',
+        role: 'graduate' as const,
         company_id: null,
         pdpa_consent: true,
         pdpa_consent_at: now,
         created_at: now,
-        is_demo: !isSupabaseConfigured(),
-      });
+        is_demo: demoMode,
+      };
 
-      const gradYearNum = body.graduation_year ? Number(body.graduation_year) : null;
-      const expectedSalaryNum =
+      const hasGradYear =
+        body.graduation_year !== undefined &&
+        body.graduation_year !== null &&
+        String(body.graduation_year).trim() !== '';
+      const gradYearNum = hasGradYear ? Number(body.graduation_year) : null;
+      if (
+        gradYearNum !== null &&
+        (!Number.isInteger(gradYearNum) || gradYearNum < 1980 || gradYearNum > 2035)
+      ) {
+        res.status(400).json({ error: 'Please select a valid graduation year between 1980 and 2035.' });
+        return;
+      }
+
+      const hasExpectedSalary =
         body.expected_salary_rm !== undefined &&
         body.expected_salary_rm !== null &&
-        String(body.expected_salary_rm).trim() !== ''
-          ? Number(body.expected_salary_rm)
-          : null;
+        String(body.expected_salary_rm).trim() !== '';
+      const expectedSalaryNum = hasExpectedSalary ? Number(body.expected_salary_rm) : null;
+      if (
+        expectedSalaryNum !== null &&
+        (!Number.isInteger(expectedSalaryNum) || expectedSalaryNum < 0 || expectedSalaryNum > 1000000)
+      ) {
+        res.status(400).json({
+          error: 'Please enter a valid whole-number expected monthly salary (RM 0 to RM 1,000,000).',
+        });
+        return;
+      }
 
       const profileDraft: GraduateProfile = {
         id: gradId,
@@ -321,8 +403,7 @@ export function createApiRouter(): express.Router {
         faculty: String(body.faculty || '').trim(),
         qualification_level: String(body.qualification_level || '').trim() as QualificationLevel,
         programme: String(body.programme || '').trim(),
-        graduation_year:
-          gradYearNum && !Number.isNaN(gradYearNum) ? gradYearNum : null,
+        graduation_year: gradYearNum,
         transcript_status: String(body.transcript_status || '').trim() as TranscriptStatus,
         technical_skills: toStringArray(body.technical_skills),
         practical_skills: toStringArray(body.practical_skills),
@@ -341,10 +422,7 @@ export function createApiRouter(): express.Router {
         preferred_location: String(body.preferred_location || '').trim(),
         availability: String(body.availability || '').trim(),
         experience_years: String(body.experience_years || '').trim(),
-        expected_salary_rm:
-          expectedSalaryNum !== null && !Number.isNaN(expectedSalaryNum) && expectedSalaryNum >= 0
-            ? expectedSalaryNum
-            : null,
+        expected_salary_rm: expectedSalaryNum,
         languages: toStringArray(body.languages),
         portfolio_url: portfolioCheck.normalized,
         career_summary: String(body.career_summary || '').trim(),
@@ -356,7 +434,15 @@ export function createApiRouter(): express.Router {
       };
       profileDraft.completion_score = calculateProfileCompletion(profileDraft);
 
-      const savedProfile = await db.upsertGraduate(profileDraft);
+      // Atomic creation (strictly outside any demo workspace so real registrations always target persistent storage)
+      const { user: newUser, profile: savedProfile } = await runOutsideDemoWorkspace(() =>
+        db.registerGraduateAtomically(userDraft, profileDraft)
+      );
+
+      // Immediately release any previous temporary demo workspace held by this browser
+      if (req.session?.is_demo && req.session.demo_workspace_id) {
+        deleteDemoWorkspace(req.session.demo_workspace_id);
+      }
 
       const token = signSessionToken({
         sub: newUser.id,
@@ -364,7 +450,7 @@ export function createApiRouter(): express.Router {
         role: newUser.role,
         full_name: newUser.full_name,
         company_id: null,
-        is_demo: !isSupabaseConfigured(),
+        is_demo: demoMode,
       });
       setSessionCookie(req, res, token);
 
@@ -379,7 +465,7 @@ export function createApiRouter(): express.Router {
   });
 
   // ---- AUTH: LOGIN ----
-  router.post('/auth/login', async (req, res) => {
+  router.post('/auth/login', async (req: AuthedRequest, res) => {
     try {
       const email = String(req.body?.email || '').trim().toLowerCase();
       const password = String(req.body?.password || '');
@@ -389,45 +475,75 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      const loginKey = `login:${req.ip || 'unknown'}:${email}`;
-      const loginLimit = checkRateLimit(loginKey, 20, 15 * 60 * 1000);
-      if (!loginLimit.allowed) {
+      const clientIp = getRateLimitClientIp(req);
+      const loginIpEmailKey = `login:ip-email:${clientIp}:${email}`;
+      const loginAccountKey = `login:account:${email}`;
+      const loginIpKey = `login:ip:${clientIp}`;
+
+      // Multi-key defense: client-controlled forwarding headers or IP rotation cannot bypass per-account limits
+      const ipEmailLimit = checkRateLimit(loginIpEmailKey, 20, 15 * 60 * 1000);
+      const accountLimit = checkRateLimit(loginAccountKey, 20, 15 * 60 * 1000);
+      const ipLimit = checkRateLimit(loginIpKey, 40, 15 * 60 * 1000);
+
+      if (!ipEmailLimit.allowed || !accountLimit.allowed || !ipLimit.allowed) {
+        const retryAfter = Math.max(
+          ipEmailLimit.retryAfterSeconds || 0,
+          accountLimit.retryAfterSeconds || 0,
+          ipLimit.retryAfterSeconds || 0
+        );
+        if (retryAfter > 0) {
+          res.setHeader('Retry-After', String(retryAfter));
+        }
         res.status(429).json({
           error: 'Too many sign-in attempts. Please wait a few minutes before trying again.',
         });
         return;
       }
 
-      const user = await db.findUserByEmail(email);
-      if (!user || !verifyPassword(password, user.password_hash)) {
+      // Always authenticate real accounts outside any demo workspace context
+      const authResult = await runOutsideDemoWorkspace(async () => {
+        const user = await db.findUserByEmail(email);
+        if (!user || !verifyPassword(password, user.password_hash)) {
+          return null;
+        }
+        const profile =
+          user.role === 'graduate' ? await db.findGraduateByUserId(user.id) : null;
+        const company =
+          user.role === 'employer' && user.company_id
+            ? await db.findCompanyById(user.company_id)
+            : null;
+        return { user, profile, company };
+      });
+
+      if (!authResult) {
         res.status(401).json({
           error:
             'The email or password you entered does not match our records. Please check your details and try again.',
         });
         return;
       }
-      clearRateLimit(loginKey);
+      clearRateLimit(loginIpEmailKey);
+      clearRateLimit(loginAccountKey);
 
+      // Immediately release any previous temporary demo workspace held by this browser
+      if (req.session?.is_demo && req.session.demo_workspace_id) {
+        deleteDemoWorkspace(req.session.demo_workspace_id);
+      }
+
+      const { user, profile, company } = authResult;
       const token = signSessionToken({
         sub: user.id,
         email: user.email,
         role: user.role,
         full_name: user.full_name,
         company_id: user.company_id || null,
-        is_demo: !isSupabaseConfigured(),
+        is_demo: isDemoMode(),
       });
       setSessionCookie(req, res, token);
 
-      const profile =
-        user.role === 'graduate' ? await db.findGraduateByUserId(user.id) : null;
-      const company =
-        user.role === 'employer' && user.company_id
-          ? await db.findCompanyById(user.company_id)
-          : null;
-
       res.json({
         token,
-        user: toPublicUser(user),
+        user: toPublicUser({ ...user, is_demo: isDemoMode() }),
         profile,
         company,
       });
@@ -436,59 +552,132 @@ export function createApiRouter(): express.Router {
     }
   });
 
-  // ---- AUTH: ISOLATED ONE-CLICK DEMO ACCESS ----
-  router.post('/auth/demo', async (req, res) => {
+  // ---- AUTH: ISOLATED PER-VISITOR DEMO ACCESS ----
+  // Launches or switches roles inside a private, in-memory fictional demo workspace
+  // without ever touching live Supabase records or other visitors' workspaces.
+  router.post('/auth/demo', async (req: AuthedRequest, res) => {
     try {
-      // Never enable demo administrator access against real persistent database records
-      if (isSupabaseConfigured()) {
-        res.status(403).json({
-          error:
-            'Interactive Demo Mode is disabled while connected to persistent institutional storage. Please sign in with your authorised account.',
+      const clientIp = getRateLimitClientIp(req);
+      const demoLimit = checkRateLimit(`demo:ip:${clientIp}`, 60, 15 * 60 * 1000);
+      if (!demoLimit.allowed) {
+        if (demoLimit.retryAfterSeconds) {
+          res.setHeader('Retry-After', String(demoLimit.retryAfterSeconds));
+        }
+        res.status(429).json({
+          error: 'Too many demo session requests. Please wait a few minutes and try again.',
         });
         return;
       }
 
       const role = String(req.body?.role || '') as UserRole;
-      const demoEmailByRole: Record<UserRole, string> = {
-        graduate: 'aisyah.stem@gmail.com',
-        cedec_admin: 'admin.cedec@ums.edu.my',
-        employer: 'hr@kibingsolar.my',
-      };
-
-      const targetEmail = demoEmailByRole[role];
+      const targetEmail = DEMO_EMAIL_BY_ROLE[role];
       if (!targetEmail) {
         res.status(400).json({ error: 'Please select a valid demo role to explore.' });
         return;
       }
 
-      const user = await db.findUserByEmail(targetEmail);
-      if (!user) {
+      // Reuse the caller's existing authenticated demo workspace when switching roles
+      // (never trusts unauthenticated workspace IDs from request bodies)
+      const wantsFresh = req.body?.fresh === true;
+      if (wantsFresh && req.session?.is_demo && req.session.demo_workspace_id) {
+        deleteDemoWorkspace(req.session.demo_workspace_id);
+      }
+      const existingWorkspaceId =
+        !wantsFresh && req.session?.is_demo && req.session.demo_workspace_id
+          ? req.session.demo_workspace_id
+          : null;
+
+      const workspaceId =
+        existingWorkspaceId && hasDemoWorkspace(existingWorkspaceId)
+          ? existingWorkspaceId
+          : createDemoWorkspace();
+
+      const loaded = await runWithDemoWorkspace(workspaceId, async () => {
+        const user = await db.findUserByEmail(targetEmail);
+        if (!user) return null;
+        const profile =
+          user.role === 'graduate' ? await db.findGraduateByUserId(user.id) : null;
+        const company =
+          user.role === 'employer' && user.company_id
+            ? await db.findCompanyById(user.company_id)
+            : null;
+        return { user, profile, company };
+      });
+
+      if (!loaded) {
         res.status(404).json({ error: 'Demo sample account could not be loaded.' });
         return;
       }
 
-      const token = signSessionToken({
-        sub: user.id,
-        email: user.email,
-        role: user.role,
-        full_name: user.full_name,
-        company_id: user.company_id || null,
-        is_demo: true,
-      });
-      setSessionCookie(req, res, token);
-
-      const profile =
-        user.role === 'graduate' ? await db.findGraduateByUserId(user.id) : null;
-      const company =
-        user.role === 'employer' && user.company_id
-          ? await db.findCompanyById(user.company_id)
-          : null;
+      const token = signSessionToken(
+        {
+          sub: loaded.user.id,
+          email: loaded.user.email,
+          role: loaded.user.role,
+          full_name: loaded.user.full_name,
+          company_id: loaded.user.company_id || null,
+          is_demo: true,
+          demo_workspace_id: workspaceId,
+        },
+        DEMO_TOKEN_TTL_SECONDS
+      );
+      setSessionCookie(req, res, token, DEMO_TOKEN_TTL_SECONDS);
 
       res.json({
         token,
-        user: toPublicUser({ ...user, is_demo: true }),
-        profile,
-        company,
+        user: toPublicUser({ ...loaded.user, is_demo: true }),
+        profile: loaded.profile,
+        company: loaded.company,
+      });
+    } catch (err) {
+      handleRouteError(res, err);
+    }
+  });
+
+  // ---- AUTH: RESET CURRENT VISITOR'S ISOLATED DEMO WORKSPACE ----
+  router.post('/auth/demo/reset', async (req: AuthedRequest, res) => {
+    try {
+      if (!req.session?.is_demo || !req.session.demo_workspace_id) {
+        res.status(403).json({
+          error: 'Demo reset is only available during an active demo session.',
+        });
+        return;
+      }
+
+      const workspaceId = req.session.demo_workspace_id;
+      const resetOk = resetDemoWorkspace(workspaceId);
+      if (!resetOk) {
+        res.status(401).json({
+          error: 'Your demo session has expired. Please launch a fresh demo session.',
+        });
+        return;
+      }
+
+      const targetEmail = DEMO_EMAIL_BY_ROLE[req.session.role];
+      const loaded = await runWithDemoWorkspace(workspaceId, async () => {
+        const user =
+          (await db.findUserById(req.session!.sub)) ||
+          (targetEmail ? await db.findUserByEmail(targetEmail) : null);
+        if (!user) return null;
+        const profile =
+          user.role === 'graduate' ? await db.findGraduateByUserId(user.id) : null;
+        const company =
+          user.role === 'employer' && user.company_id
+            ? await db.findCompanyById(user.company_id)
+            : null;
+        return { user, profile, company };
+      });
+
+      if (!loaded) {
+        res.status(404).json({ error: 'Demo sample account could not be reloaded.' });
+        return;
+      }
+
+      res.json({
+        ok: true,
+        user: toPublicUser({ ...loaded.user, is_demo: true }),
+        profile: loaded.profile,
+        company: loaded.company,
       });
     } catch (err) {
       handleRouteError(res, err);
@@ -496,7 +685,10 @@ export function createApiRouter(): express.Router {
   });
 
   // ---- AUTH: LOGOUT ----
-  router.post('/auth/logout', (req, res) => {
+  router.post('/auth/logout', (req: AuthedRequest, res) => {
+    if (req.session?.is_demo && req.session.demo_workspace_id) {
+      deleteDemoWorkspace(req.session.demo_workspace_id);
+    }
     clearSessionCookie(req, res);
     res.json({ ok: true });
   });
@@ -521,7 +713,7 @@ export function createApiRouter(): express.Router {
           : null;
 
       res.json({
-        user: toPublicUser({ ...user, is_demo: !isSupabaseConfigured() }),
+        user: toPublicUser({ ...user, is_demo: Boolean(req.session.is_demo) }),
         profile,
         company,
       });
@@ -690,6 +882,14 @@ export function createApiRouter(): express.Router {
             ? null
             : Number(body.graduation_year)
           : existing.graduation_year;
+      if (
+        body.graduation_year !== undefined &&
+        gradYearVal !== null &&
+        (!Number.isInteger(gradYearVal) || gradYearVal < 1980 || gradYearVal > 2035)
+      ) {
+        res.status(400).json({ error: 'Please select a valid graduation year between 1980 and 2035.' });
+        return;
+      }
 
       const salaryVal =
         body.expected_salary_rm !== undefined
@@ -697,6 +897,16 @@ export function createApiRouter(): express.Router {
             ? null
             : Number(body.expected_salary_rm)
           : existing.expected_salary_rm;
+      if (
+        body.expected_salary_rm !== undefined &&
+        salaryVal !== null &&
+        (!Number.isInteger(salaryVal) || salaryVal < 0 || salaryVal > 1000000)
+      ) {
+        res.status(400).json({
+          error: 'Please enter a valid whole-number expected monthly salary (RM 0 to RM 1,000,000).',
+        });
+        return;
+      }
 
       const updated: GraduateProfile = {
         ...existing,
@@ -1236,7 +1446,10 @@ export function createApiRouter(): express.Router {
         }
 
         const jobTitle = String(body.job_title || '').trim();
-        const headcount = Number(body.headcount || 1);
+        const headcount =
+          body.headcount === undefined || body.headcount === null || body.headcount === ''
+            ? 1
+            : Number(body.headcount);
         const requiredQual = String(body.required_qualification || '').trim();
         const intakeDate = String(body.expected_intake_date || '').trim();
 
@@ -1244,7 +1457,7 @@ export function createApiRouter(): express.Router {
           res.status(400).json({ error: 'Please enter the job title for this request.' });
           return;
         }
-        if (Number.isNaN(headcount) || headcount < 1 || headcount > 500) {
+        if (!Number.isInteger(headcount) || headcount < 1 || headcount > 500) {
           res.status(400).json({ error: 'Please enter a valid number of candidates needed.' });
           return;
         }

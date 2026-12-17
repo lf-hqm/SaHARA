@@ -4,9 +4,9 @@ import type {
   GraduateProfile,
   Referral,
   UserRole,
-} from '../shared/types';
-import { calculateProfileCompletion } from '../shared/logic';
-import { hashPassword } from './security';
+} from '../shared/types.ts';
+import { calculateProfileCompletion } from '../shared/logic.ts';
+import { hashPassword } from './security.ts';
 
 export interface StoredUser {
   id: string;

@@ -1,20 +1,28 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeftRight,
+  Building2,
   Check,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Globe,
+  GraduationCap,
   Info,
+  Loader2,
+  LogOut,
   Plus,
   RefreshCw,
+  RotateCcw,
   ShieldCheck,
+  Users,
   X,
   XCircle,
 } from 'lucide-react';
 import { REFERRAL_PIPELINE_STEPS } from '../shared/logic';
-import type { CompanyVerificationStatus, ReferralStatus } from '../shared/types';
+import type { CompanyVerificationStatus, ReferralStatus, UserRole } from '../shared/types';
 import {
   TRANSLATIONS,
   getEmploymentStatusLabel,
@@ -201,30 +209,201 @@ export function SaharaBrandMark({
 export function DemoModeBanner({
   locale,
   compact = false,
+  currentRole,
+  onSwitchDemoRole,
+  onResetDemo,
+  onExitDemo,
+  demoBusy = false,
+  demoNotice = '',
+  onDismissDemoNotice,
 }: {
   locale: Locale;
   compact?: boolean;
+  currentRole?: UserRole;
+  onSwitchDemoRole?: (role: UserRole) => void;
+  onResetDemo?: () => void;
+  onExitDemo?: () => void;
+  demoBusy?: boolean;
+  demoNotice?: string;
+  onDismissDemoNotice?: () => void;
 }) {
-  const t = TRANSLATIONS[locale].auth;
+  const t = TRANSLATIONS[locale];
+  const bar = t.demoBar;
+  const dm = t.demoModal;
+  const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!roleMenuOpen) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(e.target as Node)) {
+        setRoleMenuOpen(false);
+      }
+    };
+    const handleKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setRoleMenuOpen(false);
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleKey);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleKey);
+    };
+  }, [roleMenuOpen]);
+
+  const roleOptions: Array<{
+    role: UserRole;
+    label: string;
+    icon: React.ComponentType<{ className?: string }>;
+  }> = [
+    { role: 'graduate', label: dm.gradTitle, icon: GraduationCap },
+    { role: 'cedec_admin', label: dm.officerTitle, icon: Users },
+    { role: 'employer', label: dm.employerTitle, icon: Building2 },
+  ];
+
+  const hasControls = Boolean(onSwitchDemoRole || onResetDemo || onExitDemo);
+
   return (
     <div
-      role="status"
+      role="region"
+      aria-label={t.auth.demoBannerTitle}
       className="no-print border-b border-[#F3D891] bg-[#FFF8E6] text-[#102536]"
     >
-      <div className="mx-auto flex max-w-7xl items-center justify-between gap-2 px-4 py-2 sm:px-6 sm:py-2.5">
-        <div className="flex items-start gap-2 text-xs sm:text-sm">
-          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#B7791F]" aria-hidden="true" />
-          <div className="leading-snug">
-            <span className="font-semibold text-[#0D2942]">{t.demoBannerTitle}</span>
-            {!compact && (
-              <>
-                <span className="ml-1.5 text-[#607080] sm:hidden">· {t.demoBannerShort}</span>
-                <span className="ml-2 hidden text-[#607080] sm:inline">{t.demoBannerDesc}</span>
-              </>
+      <div className="mx-auto flex max-w-7xl flex-col gap-2.5 px-4 py-2.5 sm:px-6 lg:flex-row lg:items-center lg:justify-between">
+        <div className="flex items-start gap-2 text-xs sm:text-sm min-w-0">
+          <AlertTriangle
+            className="mt-0.5 h-4 w-4 shrink-0 text-[#B7791F]"
+            aria-hidden="true"
+          />
+          <p className="leading-snug text-[#0D2942]">
+            {compact ? t.auth.demoBannerTitle : bar.bannerText}
+          </p>
+        </div>
+
+        {hasControls && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onSwitchDemoRole && (
+              <div ref={menuRef} className="relative">
+                <button
+                  type="button"
+                  disabled={demoBusy}
+                  aria-haspopup="menu"
+                  aria-expanded={roleMenuOpen}
+                  onClick={() => setRoleMenuOpen((v) => !v)}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#E6C56B] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0D2942] shadow-2xs transition-colors hover:border-[#008278] hover:bg-[#E6F7F5] disabled:opacity-60 cursor-pointer"
+                >
+                  {demoBusy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#008278]" aria-hidden="true" />
+                  ) : (
+                    <ArrowLeftRight className="h-3.5 w-3.5 text-[#008278]" aria-hidden="true" />
+                  )}
+                  <span>{bar.switchRole}</span>
+                  <ChevronDown
+                    className={`h-3.5 w-3.5 text-[#607080] transition-transform duration-150 ${
+                      roleMenuOpen ? 'rotate-180' : ''
+                    }`}
+                    aria-hidden="true"
+                  />
+                </button>
+
+                {roleMenuOpen && (
+                  <div
+                    role="menu"
+                    aria-label={bar.switchRole}
+                    className="sahara-dropdown-enter absolute left-0 lg:left-auto lg:right-0 z-40 mt-1.5 w-56 rounded-xl border border-[#DFE5EB] bg-white p-1.5 shadow-lg"
+                  >
+                    {roleOptions.map((opt) => {
+                      const Icon = opt.icon;
+                      const isCurrent = currentRole === opt.role;
+                      return (
+                        <button
+                          key={opt.role}
+                          type="button"
+                          role="menuitemradio"
+                          aria-checked={isCurrent}
+                          disabled={demoBusy}
+                          onClick={() => {
+                            setRoleMenuOpen(false);
+                            if (!isCurrent) {
+                              onSwitchDemoRole(opt.role);
+                            }
+                          }}
+                          className={`flex w-full min-h-10 items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-semibold transition-colors cursor-pointer ${
+                            isCurrent
+                              ? 'bg-[#E6F7F5] text-[#0D2942]'
+                              : 'text-[#425466] hover:bg-[#F5F7FA] hover:text-[#0D2942]'
+                          }`}
+                        >
+                          <span className="flex items-center gap-2">
+                            <Icon
+                              className={`h-4 w-4 shrink-0 ${
+                                isCurrent ? 'text-[#008278]' : 'text-[#607080]'
+                              }`}
+                              aria-hidden="true"
+                            />
+                            <span>{opt.label}</span>
+                          </span>
+                          {isCurrent && (
+                            <Check className="h-3.5 w-3.5 shrink-0 text-[#008278]" aria-hidden="true" />
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            )}
+
+            {onResetDemo && (
+              <button
+                type="button"
+                disabled={demoBusy}
+                onClick={onResetDemo}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#E6C56B] bg-white px-2.5 py-1.5 text-xs font-semibold text-[#0D2942] shadow-2xs transition-colors hover:border-[#008278] hover:bg-[#E6F7F5] disabled:opacity-60 cursor-pointer"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-[#008278]" aria-hidden="true" />
+                <span>{demoBusy ? bar.resetting : bar.resetData}</span>
+              </button>
+            )}
+
+            {onExitDemo && (
+              <button
+                type="button"
+                disabled={demoBusy}
+                onClick={onExitDemo}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg border border-[#0D2942]/20 bg-[#0D2942] px-2.5 py-1.5 text-xs font-semibold text-white shadow-2xs transition-colors hover:bg-[#173B56] disabled:opacity-60 cursor-pointer"
+              >
+                <LogOut className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>{bar.exitDemo}</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+
+      {demoNotice && (
+        <div
+          role="status"
+          className="border-t border-[#F3D891]/70 bg-[#E6F7F5] px-4 py-2 text-xs text-[#0D2942] sm:px-6"
+        >
+          <div className="mx-auto flex max-w-7xl items-center justify-between gap-2">
+            <span className="flex items-center gap-2 font-medium">
+              <CheckCircle2 className="h-3.5 w-3.5 shrink-0 text-[#16835D]" aria-hidden="true" />
+              <span>{demoNotice}</span>
+            </span>
+            {onDismissDemoNotice && (
+              <button
+                type="button"
+                onClick={onDismissDemoNotice}
+                aria-label={t.sharedUi.closeConfirmAria}
+                className="inline-flex h-7 w-7 items-center justify-center rounded-md text-[#0D2942] hover:bg-[#BEECE8] cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" aria-hidden="true" />
+              </button>
             )}
           </div>
         </div>
-      </div>
+      )}
     </div>
   );
 }

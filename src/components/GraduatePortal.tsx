@@ -47,6 +47,7 @@ import type {
   QualificationLevel,
   Referral,
   TranscriptStatus,
+  UserRole,
 } from '../shared/types';
 import {
   DemoModeBanner,
@@ -75,6 +76,11 @@ interface GraduatePortalProps {
   onLocaleChange: (loc: Locale) => void;
   onOpenTour: () => void;
   onLogout: () => void;
+  onSwitchDemoRole?: (role: UserRole) => void;
+  onResetDemo?: () => void;
+  demoBusy?: boolean;
+  demoNotice?: string;
+  onDismissDemoNotice?: () => void;
 }
 
 export function GraduatePortal({
@@ -85,7 +91,13 @@ export function GraduatePortal({
   onLocaleChange,
   onOpenTour,
   onLogout,
+  onSwitchDemoRole,
+  onResetDemo,
+  demoBusy = false,
+  demoNotice = '',
+  onDismissDemoNotice,
 }: GraduatePortalProps) {
+  const isDemoSession = Boolean(user.is_demo);
   const t = TRANSLATIONS[locale];
   const g = t.gradPortal;
   const w = t.wizard;
@@ -119,6 +131,7 @@ export function GraduatePortal({
   // Settings saving
   const [sharingSaving, setSharingSaving] = useState(false);
   const [sharingMessage, setSharingMessage] = useState('');
+  const [sharingError, setSharingError] = useState('');
 
   const loadData = async () => {
     setLoading(true);
@@ -239,6 +252,7 @@ export function GraduatePortal({
     if (!profile) return;
     setSharingSaving(true);
     setSharingMessage('');
+    setSharingError('');
     try {
       const saved = await api.patchGraduate(profile.id, {
         employer_preview_consent: nextVal,
@@ -247,7 +261,7 @@ export function GraduatePortal({
       setDraft(saved);
       setSharingMessage(nextVal ? g.sharingEnabledMsg : g.sharingDisabledMsg);
     } catch (err) {
-      setProfileError(
+      setSharingError(
         err instanceof ApiError ? localizeErrorMessage(err.message, locale) : g.sharingErrMsg
       );
     } finally {
@@ -278,7 +292,18 @@ export function GraduatePortal({
 
   return (
     <div className="min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0">
-      {health.is_demo_mode && <DemoModeBanner locale={locale} />}
+      {isDemoSession && (
+        <DemoModeBanner
+          locale={locale}
+          currentRole={user.role}
+          onSwitchDemoRole={onSwitchDemoRole}
+          onResetDemo={onResetDemo}
+          onExitDemo={onLogout}
+          demoBusy={demoBusy}
+          demoNotice={demoNotice}
+          onDismissDemoNotice={onDismissDemoNotice}
+        />
+      )}
 
       <div className="flex min-h-screen">
         {/* Desktop Sidebar */}
@@ -331,7 +356,7 @@ export function GraduatePortal({
           <div className="space-y-3 border-t border-[#DFE5EB] pt-4">
             <LanguageToggle locale={locale} onLocaleChange={onLocaleChange} />
             <StorageStatusNote
-              isDemoMode={health.is_demo_mode}
+              isDemoMode={isDemoSession}
               storageLabel={health.storage_label}
               locale={locale}
             />
@@ -1561,6 +1586,14 @@ export function GraduatePortal({
                       <p className="text-sm font-semibold text-[#008278]">{g.helpKicker}</p>
                       <h1 className="mt-1 text-2xl font-bold text-[#102536]">{g.helpTitle}</h1>
                     </div>
+
+                    {sharingError && (
+                      <ErrorAlert
+                        message={sharingError}
+                        locale={locale}
+                        onDismiss={() => setSharingError('')}
+                      />
+                    )}
 
                     {sharingMessage && (
                       <SuccessBanner

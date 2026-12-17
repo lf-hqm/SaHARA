@@ -6,7 +6,7 @@ import type {
   GraduateProfile,
   Referral,
   ReferralStatus,
-} from './types';
+} from './types.ts';
 
 export const REFERRAL_PIPELINE_STEPS: ReferralStatus[] = [
   'Referred',

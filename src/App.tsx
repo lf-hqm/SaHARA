@@ -26,6 +26,7 @@ import { CareerCentrePortal } from './components/CareerCentrePortal';
 import { EmployerPortal } from './components/EmployerPortal';
 import { ProductTour } from './components/ProductTour';
 import { BrandIntroOverlay } from './components/BrandIntroOverlay';
+import { DemoRoleModal } from './components/DemoRoleModal';
 import { LoadingPanel } from './components/SharedUI';
 
 type AppView = 'landing' | 'auth' | 'wizard' | 'portal';
@@ -50,6 +51,14 @@ export default function App() {
   const [profile, setProfile] = useState<GraduateProfile | null>(null);
   const [company, setCompany] = useState<Company | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
+
+  // Reusable Demo Role Selection Modal + Isolated Demo Workspace controls
+  const [demoModalOpen, setDemoModalOpen] = useState(false);
+  const [demoModalInitialRole, setDemoModalInitialRole] = useState<UserRole>('graduate');
+  const [demoVersion, setDemoVersion] = useState(0);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoNoticeKey, setDemoNoticeKey] = useState<'resetDone' | 'resetError' | 'switchError' | null>(null);
+  const demoNotice = demoNoticeKey ? TRANSLATIONS[locale].demoBar[demoNoticeKey] : '';
 
   // First-visit cinematic branding screen: plays once per browser session on public landing only
   const [showIntro, setShowIntro] = useState<boolean>(() => {
@@ -90,10 +99,18 @@ export default function App() {
     let active = true;
     async function init() {
       try {
-        const [healthRes, meRes] = await Promise.all([api.getHealth(), api.getMe()]);
+        const [healthSettled, meSettled] = await Promise.allSettled([
+          api.getHealth(),
+          api.getMe(),
+        ]);
         if (!active) return;
+
+        const healthRes =
+          healthSettled.status === 'fulfilled' ? healthSettled.value : DEFAULT_HEALTH;
         setHealth(healthRes);
-        if (meRes.user) {
+
+        const meRes = meSettled.status === 'fulfilled' ? meSettled.value : null;
+        if (meRes?.user) {
           setUser(meRes.user);
           setProfile(meRes.profile || null);
           setCompany(meRes.company || null);
@@ -126,12 +143,56 @@ export default function App() {
     };
   }, []);
 
+  const handleOpenDemoModal = useCallback((initialRole?: UserRole) => {
+    setDemoModalInitialRole(initialRole || 'graduate');
+    setDemoModalOpen(true);
+  }, []);
+
   const handleAuthenticated = (auth: AuthResponse) => {
     setUser(auth.user);
     setProfile(auth.profile || null);
     setCompany(auth.company || null);
+    setDemoNoticeKey(null);
+    setDemoVersion((v) => v + 1);
     navigateToView('portal');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const handleSwitchDemoRole = async (nextRole: UserRole) => {
+    if (!user?.is_demo || demoBusy) return;
+    setDemoBusy(true);
+    setDemoNoticeKey(null);
+    try {
+      const auth = await api.switchDemoRole(nextRole);
+      setUser(auth.user);
+      setProfile(auth.profile || null);
+      setCompany(auth.company || null);
+      setTourOpen(false);
+      setDemoVersion((v) => v + 1);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    } catch {
+      setDemoNoticeKey('switchError');
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const handleResetDemo = async () => {
+    if (!user?.is_demo || demoBusy) return;
+    setDemoBusy(true);
+    setDemoNoticeKey(null);
+    try {
+      const res = await api.resetDemoData();
+      setUser(res.user);
+      setProfile(res.profile || null);
+      setCompany(res.company || null);
+      setDemoVersion((v) => v + 1);
+      setDemoNoticeKey('resetDone');
+    } catch {
+      setDemoNoticeKey('resetError');
+    } finally {
+      setDemoBusy(false);
+    }
   };
 
   const handleLogout = async () => {
@@ -140,6 +201,7 @@ export default function App() {
     setProfile(null);
     setCompany(null);
     setTourOpen(false);
+    setDemoNoticeKey(null);
     navigateToView('landing');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -181,6 +243,7 @@ export default function App() {
                 navigateToView('auth');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
+              onOpenDemoModal={() => handleOpenDemoModal('graduate')}
             />
           )}
 
@@ -196,6 +259,7 @@ export default function App() {
                 navigateToView('wizard');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
+              onOpenDemoModal={handleOpenDemoModal}
               onAuthenticated={handleAuthenticated}
             />
           )}
@@ -214,6 +278,7 @@ export default function App() {
             <>
               {user.role === 'graduate' && (
                 <GraduatePortal
+                  key={`${user.id}-${demoVersion}`}
                   user={user}
                   initialProfile={profile}
                   health={health}
@@ -221,20 +286,32 @@ export default function App() {
                   onLocaleChange={setLocale}
                   onOpenTour={() => setTourOpen(true)}
                   onLogout={handleLogout}
+                  onSwitchDemoRole={user.is_demo ? handleSwitchDemoRole : undefined}
+                  onResetDemo={user.is_demo ? handleResetDemo : undefined}
+                  demoBusy={demoBusy}
+                  demoNotice={demoNotice}
+                  onDismissDemoNotice={() => setDemoNoticeKey(null)}
                 />
               )}
               {user.role === 'cedec_admin' && (
                 <CareerCentrePortal
+                  key={`${user.id}-${demoVersion}`}
                   user={user}
                   health={health}
                   locale={locale}
                   onLocaleChange={setLocale}
                   onOpenTour={() => setTourOpen(true)}
                   onLogout={handleLogout}
+                  onSwitchDemoRole={user.is_demo ? handleSwitchDemoRole : undefined}
+                  onResetDemo={user.is_demo ? handleResetDemo : undefined}
+                  demoBusy={demoBusy}
+                  demoNotice={demoNotice}
+                  onDismissDemoNotice={() => setDemoNoticeKey(null)}
                 />
               )}
               {user.role === 'employer' && (
                 <EmployerPortal
+                  key={`${user.id}-${demoVersion}`}
                   user={user}
                   initialCompany={company}
                   health={health}
@@ -242,6 +319,11 @@ export default function App() {
                   onLocaleChange={setLocale}
                   onOpenTour={() => setTourOpen(true)}
                   onLogout={handleLogout}
+                  onSwitchDemoRole={user.is_demo ? handleSwitchDemoRole : undefined}
+                  onResetDemo={user.is_demo ? handleResetDemo : undefined}
+                  demoBusy={demoBusy}
+                  demoNotice={demoNotice}
+                  onDismissDemoNotice={() => setDemoNoticeKey(null)}
                 />
               )}
 
@@ -255,6 +337,14 @@ export default function App() {
           )}
         </div>
       )}
+
+      <DemoRoleModal
+        open={demoModalOpen}
+        locale={locale}
+        initialRole={demoModalInitialRole}
+        onClose={() => setDemoModalOpen(false)}
+        onAuthenticated={handleAuthenticated}
+      />
     </>
   );
 }

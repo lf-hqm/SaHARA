@@ -170,10 +170,33 @@ export interface AnalyticsSummary {
   status_breakdown: Array<{ status: string; count: number }>;
 }
 
+export type DatabaseHealthStatus =
+  | 'demo_memory'
+  | 'supabase_connected'
+  | 'invalid_credentials'
+  | 'insufficient_permissions'
+  | 'missing_schema'
+  | 'supabase_unavailable';
+
 export interface HealthResponse {
   ok: boolean;
-  storage_mode: 'supabase' | 'demo_memory';
+  storage_mode: 'supabase' | 'demo_memory' | 'configuration_error';
   storage_label: string;
   is_demo_mode: boolean;
+  database_status?: DatabaseHealthStatus;
+  schema_ready?: boolean;
+  checks?: {
+    url_valid: boolean;
+    key_configured: boolean;
+    key_source?: 'SUPABASE_SECRET_KEY' | 'SUPABASE_SERVICE_ROLE_KEY' | 'none';
+    key_type?: 'secret' | 'legacy_jwt' | 'none';
+    reachable: boolean;
+    authenticated?: boolean;
+    permissions_ok?: boolean;
+    required_tables_ready: boolean;
+    missing_tables?: string[];
+    denied_tables?: string[];
+  };
+  error?: string;
   version: string;
 }

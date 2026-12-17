@@ -86,8 +86,16 @@ export interface AuthResponse {
 }
 
 export const api = {
-  getHealth(): Promise<HealthResponse> {
-    return request<HealthResponse>('/api/health');
+  async getHealth(): Promise<HealthResponse> {
+    const res = await fetch('/api/health', {
+      headers: { 'X-Requested-With': 'XMLHttpRequest' },
+      credentials: 'same-origin',
+    });
+    const data = (await res.json().catch(() => null)) as HealthResponse | null;
+    if (data && typeof data === 'object' && 'storage_mode' in data) {
+      return data;
+    }
+    throw new ApiError('Unable to verify service health right now.', res.status);
   },
 
   async getMe(): Promise<AuthResponse> {
@@ -112,13 +120,28 @@ export const api = {
     return res;
   },
 
-  async enterDemo(role: UserRole): Promise<AuthResponse> {
+  async enterDemo(role: UserRole, options: { fresh?: boolean } = {}): Promise<AuthResponse> {
     const res = await request<AuthResponse>('/api/auth/demo', {
       method: 'POST',
-      body: JSON.stringify({ role }),
+      body: JSON.stringify({ role, fresh: Boolean(options.fresh) }),
     });
     if (res.token) setAuthToken(res.token);
     return res;
+  },
+
+  async switchDemoRole(role: UserRole): Promise<AuthResponse> {
+    const res = await request<AuthResponse>('/api/auth/demo', {
+      method: 'POST',
+      body: JSON.stringify({ role, fresh: false }),
+    });
+    if (res.token) setAuthToken(res.token);
+    return res;
+  },
+
+  async resetDemoData(): Promise<AuthResponse & { ok: boolean }> {
+    return request<AuthResponse & { ok: boolean }>('/api/auth/demo/reset', {
+      method: 'POST',
+    });
   },
 
   async logout(): Promise<void> {

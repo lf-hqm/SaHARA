@@ -1,10 +1,15 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import crypto from 'node:crypto';
 import type {
   Company,
+  DatabaseHealthStatus,
   EmployerDemand,
   GraduateProfile,
+  HealthResponse,
   Referral,
-} from '../shared/types';
-import { createDemoSeedStore, type InMemoryStore, type StoredUser } from './seedData';
+  UserRole,
+} from '../shared/types.ts';
+import { createDemoSeedStore, type InMemoryStore, type StoredUser } from './seedData.ts';
 
 export class DatabaseUnavailableError extends Error {
   constructor(message: string) {
@@ -13,40 +18,337 @@ export class DatabaseUnavailableError extends Error {
   }
 }
 
-function getSupabaseConfig(): { url: string; key: string } | null {
-  const url = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
-  if (!url || !key) return null;
-  if (/^(MY_|YOUR_|REPLACE_|PLACEHOLDER)/i.test(url) || /^(MY_|YOUR_|REPLACE_|PLACEHOLDER)/i.test(key)) {
-    return null;
+export class DatabaseConfigurationError extends DatabaseUnavailableError {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DatabaseConfigurationError';
   }
+}
+
+export class DuplicateRecordError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'DuplicateRecordError';
+  }
+}
+
+export class DemoSessionExpiredError extends Error {
+  constructor(message = 'Your demo session has expired. Please launch a fresh demo session.') {
+    super(message);
+    this.name = 'DemoSessionExpiredError';
+  }
+}
+
+export type SupabaseKeyType = 'secret' | 'legacy_jwt' | 'none';
+
+export type SupabaseKeySource = 'SUPABASE_SECRET_KEY' | 'SUPABASE_SERVICE_ROLE_KEY' | 'none';
+
+export interface SupabaseResolvedConfig {
+  url: string;
+  key: string;
+  keyType: 'secret' | 'legacy_jwt';
+  keySource: 'SUPABASE_SECRET_KEY' | 'SUPABASE_SERVICE_ROLE_KEY';
+  hasConflictingLegacyKey: boolean;
+}
+
+export type SupabaseConfigState =
+  | {
+      state: 'demo_memory';
+      urlValid: false;
+      keyConfigured: false;
+      keySource: 'none';
+      keyType: 'none';
+    }
+  | {
+      state: 'configuration_error';
+      reason: string;
+      urlValid: boolean;
+      keyConfigured: boolean;
+      keySource: SupabaseKeySource;
+      keyType: SupabaseKeyType;
+    }
+  | {
+      state: 'supabase';
+      config: SupabaseResolvedConfig;
+      urlValid: true;
+      keyConfigured: true;
+      keySource: 'SUPABASE_SECRET_KEY' | 'SUPABASE_SERVICE_ROLE_KEY';
+      keyType: 'secret' | 'legacy_jwt';
+    };
+
+const PLACEHOLDER_RE = /^(MY_|YOUR_|REPLACE_|PLACEHOLDER|CHANGEME|INSERT_)/i;
+const JWT_RE = /^eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+const HEALTH_TIMEOUT_MS = 5000;
+const REQUEST_TIMEOUT_MS = 10000;
+
+const REQUIRED_SCHEMA_PROBES: ReadonlyArray<{ table: string; select: string }> = [
+  { table: 'users', select: 'id,role,company_id' },
+  { table: 'graduate_profiles', select: 'id,user_id,account_consent,employer_preview_consent' },
+  { table: 'companies', select: 'id,verification_status,loi_reference' },
+  { table: 'referrals', select: 'id,graduate_id,company_id,status' },
+  { table: 'employer_demands', select: 'id,company_id,status' },
+];
+
+/**
+ * Normalizes environment variable values by trimming accidental whitespace and
+ * stripping accidental matching outer single/double quotation marks.
+ */
+export function cleanEnvValue(raw: string | undefined): string {
+  let val = (raw || '').trim();
+  if (
+    (val.startsWith('"') && val.endsWith('"') && val.length >= 2) ||
+    (val.startsWith("'") && val.endsWith("'") && val.length >= 2)
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
+function decodeJwtPayloadUnsafe(token: string): { role?: string; ref?: string } | null {
   try {
-    const parsed = new URL(url);
-    if (parsed.protocol !== 'https:' && parsed.hostname !== 'localhost' && parsed.hostname !== '127.0.0.1') {
-      return null;
-    }
-    if (parsed.hostname.includes('your-project') || parsed.hostname === 'example.com') {
-      return null;
-    }
+    const payloadSegment = token.split('.')[1];
+    if (!payloadSegment) return null;
+    const padded = payloadSegment.replace(/-/g, '+').replace(/_/g, '/');
+    const padLen = (4 - (padded.length % 4)) % 4;
+    const decoded = JSON.parse(
+      Buffer.from(padded + '='.repeat(padLen), 'base64').toString('utf8')
+    ) as { role?: string; ref?: string };
+    return decoded && typeof decoded === 'object' ? decoded : null;
   } catch {
     return null;
   }
-  return { url, key };
 }
 
-export function isSupabaseConfigured(): boolean {
-  return getSupabaseConfig() !== null;
+function extractSupabaseProjectRef(normalizedUrl: string): string | null {
+  try {
+    const parsed = new URL(normalizedUrl);
+    const match = parsed.hostname.match(/^([a-z0-9-]+)\.supabase\.co$/i);
+    return match ? match[1].toLowerCase() : null;
+  } catch {
+    return null;
+  }
 }
 
-export function getStorageModeInfo(): {
-  storage_mode: 'supabase' | 'demo_memory';
+export function detectSupabaseKeyType(
+  rawKey: string
+): 'secret' | 'legacy_jwt' | 'publishable' | 'invalid' {
+  const key = cleanEnvValue(rawKey);
+  if (!key || key.length < 16 || /\s/.test(key) || PLACEHOLDER_RE.test(key)) {
+    return 'invalid';
+  }
+  if (key.startsWith('sb_publishable_') || key.startsWith('sb_anon_')) {
+    return 'publishable';
+  }
+  if (key.startsWith('sb_secret_')) {
+    return key.length >= 20 ? 'secret' : 'invalid';
+  }
+  if (JWT_RE.test(key)) {
+    const payload = decodeJwtPayloadUnsafe(key);
+    if (!payload) {
+      return 'invalid';
+    }
+    if (payload.role === 'anon' || payload.role === 'authenticated') {
+      return 'publishable';
+    }
+    return 'legacy_jwt';
+  }
+  // Non-placeholder opaque server key (never transmitted as Authorization Bearer JWT)
+  return 'secret';
+}
+
+function validateSupabaseUrl(rawUrl: string): { valid: boolean; normalized: string; reason?: string } {
+  const trimmed = cleanEnvValue(rawUrl).replace(/\/+$/, '');
+  if (!trimmed) {
+    return { valid: false, normalized: '', reason: 'SUPABASE_URL is missing.' };
+  }
+  if (PLACEHOLDER_RE.test(trimmed)) {
+    return { valid: false, normalized: '', reason: 'SUPABASE_URL contains a placeholder value.' };
+  }
+  try {
+    const parsed = new URL(trimmed);
+    const isLocal = parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1';
+    if (parsed.protocol !== 'https:' && !isLocal) {
+      return {
+        valid: false,
+        normalized: '',
+        reason: 'SUPABASE_URL must use https:// (except localhost/127.0.0.1 for local testing).',
+      };
+    }
+    if (parsed.hostname.includes('your-project') || parsed.hostname === 'example.com') {
+      return {
+        valid: false,
+        normalized: '',
+        reason: 'SUPABASE_URL still references an example placeholder hostname.',
+      };
+    }
+    return { valid: true, normalized: trimmed };
+  } catch {
+    return { valid: false, normalized: '', reason: 'SUPABASE_URL is not a valid URL.' };
+  }
+}
+
+export function getSupabaseConfigState(
+  env: Record<string, string | undefined> = process.env
+): SupabaseConfigState {
+  const rawUrl = cleanEnvValue(env.SUPABASE_URL);
+  const rawSecretKey = cleanEnvValue(env.SUPABASE_SECRET_KEY);
+  const rawLegacyKey = cleanEnvValue(env.SUPABASE_SERVICE_ROLE_KEY);
+
+  // Intentional Demo Mode ONLY when zero Supabase credentials are configured
+  if (!rawUrl && !rawSecretKey && !rawLegacyKey) {
+    return {
+      state: 'demo_memory',
+      urlValid: false,
+      keyConfigured: false,
+      keySource: 'none',
+      keyType: 'none',
+    };
+  }
+
+  const urlCheck = validateSupabaseUrl(rawUrl);
+
+  // Prefer modern SUPABASE_SECRET_KEY when available; otherwise fall back to SUPABASE_SERVICE_ROLE_KEY
+  const selectedKey = rawSecretKey || rawLegacyKey;
+  const keySource: SupabaseKeySource = rawSecretKey
+    ? 'SUPABASE_SECRET_KEY'
+    : rawLegacyKey
+    ? 'SUPABASE_SERVICE_ROLE_KEY'
+    : 'none';
+
+  if (!selectedKey || keySource === 'none') {
+    return {
+      state: 'configuration_error',
+      reason:
+        'SUPABASE_URL is set, but neither SUPABASE_SECRET_KEY nor SUPABASE_SERVICE_ROLE_KEY is configured.',
+      urlValid: urlCheck.valid,
+      keyConfigured: false,
+      keySource: 'none',
+      keyType: 'none',
+    };
+  }
+
+  const detectedKeyType = detectSupabaseKeyType(selectedKey);
+  if (detectedKeyType === 'publishable') {
+    return {
+      state: 'configuration_error',
+      reason:
+        'A publishable or anon client key was configured instead of a server-side secret key (SUPABASE_SECRET_KEY or SUPABASE_SERVICE_ROLE_KEY).',
+      urlValid: urlCheck.valid,
+      keyConfigured: false,
+      keySource,
+      keyType: 'none',
+    };
+  }
+
+  if (detectedKeyType === 'invalid') {
+    return {
+      state: 'configuration_error',
+      reason: 'The configured Supabase server API key is incomplete, malformed, or uses a placeholder value.',
+      urlValid: urlCheck.valid,
+      keyConfigured: false,
+      keySource,
+      keyType: 'none',
+    };
+  }
+
+  if (!urlCheck.valid) {
+    return {
+      state: 'configuration_error',
+      reason: urlCheck.reason || 'SUPABASE_URL is incomplete or invalid.',
+      urlValid: false,
+      keyConfigured: true,
+      keySource,
+      keyType: detectedKeyType,
+    };
+  }
+
+  // Cross-project verification for legacy JWT keys: ensure JWT `ref` matches SUPABASE_URL project ref
+  if (detectedKeyType === 'legacy_jwt') {
+    const urlRef = extractSupabaseProjectRef(urlCheck.normalized);
+    const jwtPayload = decodeJwtPayloadUnsafe(selectedKey);
+    const jwtRef = typeof jwtPayload?.ref === 'string' ? jwtPayload.ref.trim().toLowerCase() : null;
+    if (urlRef && jwtRef && urlRef !== jwtRef) {
+      return {
+        state: 'configuration_error',
+        reason:
+          'The configured Supabase API key belongs to a different Supabase project than SUPABASE_URL.',
+        urlValid: true,
+        keyConfigured: true,
+        keySource,
+        keyType: 'legacy_jwt',
+      };
+    }
+  }
+
+  return {
+    state: 'supabase',
+    config: {
+      url: urlCheck.normalized,
+      key: selectedKey,
+      keyType: detectedKeyType,
+      keySource,
+      hasConflictingLegacyKey: Boolean(rawSecretKey && rawLegacyKey),
+    },
+    urlValid: true,
+    keyConfigured: true,
+    keySource,
+    keyType: detectedKeyType,
+  };
+}
+
+/**
+ * Builds PostgREST headers following official Supabase API key requirements:
+ * - Modern `sb_secret_...` keys are NOT JWTs and are sent ONLY via `apikey` (never `Authorization: Bearer`).
+ * - Legacy JWT `service_role` keys (`eyJ...`) are sent via both `apikey` and `Authorization: Bearer`.
+ */
+export function buildSupabaseHeaders(
+  cfg: Pick<SupabaseResolvedConfig, 'key' | 'keyType'>,
+  prefer?: string
+): Record<string, string> {
+  const headers: Record<string, string> = {
+    apikey: cfg.key,
+    'Content-Type': 'application/json',
+  };
+
+  if (cfg.keyType === 'legacy_jwt') {
+    headers.Authorization = `Bearer ${cfg.key}`;
+  }
+
+  if (prefer) {
+    headers.Prefer = prefer;
+  }
+  return headers;
+}
+
+export function isDemoMode(env: Record<string, string | undefined> = process.env): boolean {
+  return getSupabaseConfigState(env).state === 'demo_memory';
+}
+
+export function isSupabaseConfigured(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return getSupabaseConfigState(env).state === 'supabase';
+}
+
+export function getStorageModeInfo(
+  env: Record<string, string | undefined> = process.env
+): {
+  storage_mode: 'supabase' | 'demo_memory' | 'configuration_error';
   storage_label: string;
   is_demo_mode: boolean;
 } {
-  if (isSupabaseConfigured()) {
+  const configState = getSupabaseConfigState(env);
+  if (configState.state === 'supabase') {
     return {
       storage_mode: 'supabase',
       storage_label: 'Your information is saved securely',
+      is_demo_mode: false,
+    };
+  }
+  if (configState.state === 'configuration_error') {
+    return {
+      storage_mode: 'configuration_error',
+      storage_label: 'Database configuration requires attention',
       is_demo_mode: false,
     };
   }
@@ -57,6 +359,121 @@ export function getStorageModeInfo(): {
   };
 }
 
+// ---- ISOLATED PER-VISITOR DEMO WORKSPACES ----
+// Every demo visitor receives a private in-memory copy of fictional seed data,
+// scoped per HTTP request via AsyncLocalStorage so demo reads/writes can NEVER
+// touch live Supabase records or leak between visitors.
+interface DemoWorkspaceEntry {
+  store: InMemoryStore;
+  createdAt: number;
+  lastAccessedAt: number;
+}
+
+const demoWorkspaceContext = new AsyncLocalStorage<string | null>();
+const demoWorkspaces = new Map<string, DemoWorkspaceEntry>();
+export const MAX_DEMO_WORKSPACES = 200;
+export const DEMO_WORKSPACE_TTL_MS = 2 * 60 * 60 * 1000; // 2 hours
+
+function isDemoWorkspaceExpired(entry: DemoWorkspaceEntry, nowMs: number): boolean {
+  return (
+    nowMs - entry.createdAt > DEMO_WORKSPACE_TTL_MS ||
+    nowMs - entry.lastAccessedAt > DEMO_WORKSPACE_TTL_MS
+  );
+}
+
+export function pruneExpiredDemoWorkspaces(nowMs = Date.now()): number {
+  let removed = 0;
+  for (const [id, entry] of demoWorkspaces.entries()) {
+    if (isDemoWorkspaceExpired(entry, nowMs)) {
+      demoWorkspaces.delete(id);
+      removed += 1;
+    }
+  }
+  return removed;
+}
+
+export function createDemoWorkspace(nowMs = Date.now()): string {
+  pruneExpiredDemoWorkspaces(nowMs);
+  if (demoWorkspaces.size >= MAX_DEMO_WORKSPACES) {
+    // Evict least-recently-used demo workspace to bound server memory
+    let oldestId: string | null = null;
+    let oldestAccess = Infinity;
+    for (const [id, entry] of demoWorkspaces.entries()) {
+      if (entry.lastAccessedAt < oldestAccess) {
+        oldestAccess = entry.lastAccessedAt;
+        oldestId = id;
+      }
+    }
+    if (oldestId) {
+      demoWorkspaces.delete(oldestId);
+    }
+  }
+  const workspaceId = `demo-ws-${crypto.randomUUID()}`;
+  demoWorkspaces.set(workspaceId, {
+    store: createDemoSeedStore(),
+    createdAt: nowMs,
+    lastAccessedAt: nowMs,
+  });
+  return workspaceId;
+}
+
+export function hasDemoWorkspace(workspaceId: string, nowMs = Date.now()): boolean {
+  if (!workspaceId || typeof workspaceId !== 'string') return false;
+  const entry = demoWorkspaces.get(workspaceId);
+  if (!entry) return false;
+  if (isDemoWorkspaceExpired(entry, nowMs)) {
+    demoWorkspaces.delete(workspaceId);
+    return false;
+  }
+  entry.lastAccessedAt = nowMs;
+  return true;
+}
+
+export function resetDemoWorkspace(workspaceId: string, nowMs = Date.now()): boolean {
+  const existing = demoWorkspaces.get(workspaceId);
+  if (!existing) return false;
+  if (isDemoWorkspaceExpired(existing, nowMs)) {
+    demoWorkspaces.delete(workspaceId);
+    return false;
+  }
+  demoWorkspaces.set(workspaceId, {
+    store: createDemoSeedStore(),
+    createdAt: existing.createdAt,
+    lastAccessedAt: nowMs,
+  });
+  return true;
+}
+
+export function deleteDemoWorkspace(workspaceId: string): void {
+  if (workspaceId) {
+    demoWorkspaces.delete(workspaceId);
+  }
+}
+
+export function clearAllDemoWorkspaces(): void {
+  demoWorkspaces.clear();
+}
+
+export function getDemoWorkspaceCount(): number {
+  return demoWorkspaces.size;
+}
+
+export function getActiveDemoWorkspaceId(): string | null {
+  return demoWorkspaceContext.getStore() ?? null;
+}
+
+export function runWithDemoWorkspace<T>(workspaceId: string, fn: () => T): T {
+  return demoWorkspaceContext.run(workspaceId, fn);
+}
+
+/**
+ * Ensures real account authentication/registration runs strictly outside any
+ * demo workspace context even if the caller previously held a demo session cookie.
+ */
+export function runOutsideDemoWorkspace<T>(fn: () => T): T {
+  return demoWorkspaceContext.run(null, fn);
+}
+
 let memoryStore: InMemoryStore | null = null;
 function getMemoryStore(): InMemoryStore {
   if (!memoryStore) {
@@ -65,28 +482,139 @@ function getMemoryStore(): InMemoryStore {
   return memoryStore;
 }
 
+function resolveActiveStorageMode():
+  | { mode: 'memory'; store: InMemoryStore }
+  | { mode: 'supabase'; config: SupabaseResolvedConfig } {
+  const activeWorkspaceId = demoWorkspaceContext.getStore();
+  if (activeWorkspaceId) {
+    const entry = demoWorkspaces.get(activeWorkspaceId);
+    const now = Date.now();
+    if (!entry || isDemoWorkspaceExpired(entry, now)) {
+      if (entry) demoWorkspaces.delete(activeWorkspaceId);
+      throw new DemoSessionExpiredError();
+    }
+    entry.lastAccessedAt = now;
+    return { mode: 'memory', store: entry.store };
+  }
+
+  const configState = getSupabaseConfigState();
+  if (configState.state === 'demo_memory') {
+    return { mode: 'memory', store: getMemoryStore() };
+  }
+  if (configState.state === 'configuration_error') {
+    throw new DatabaseConfigurationError(
+      'Persistent database configuration is incomplete or invalid. Please contact the system administrator.'
+    );
+  }
+  return { mode: 'supabase', config: configState.config };
+}
+
+interface PostgrestErrorPayload {
+  code?: string;
+  message?: string;
+  hint?: string;
+  details?: string;
+}
+
+export type PostgrestErrorCategory =
+  | 'insufficient_permissions'
+  | 'invalid_credentials'
+  | 'missing_schema'
+  | 'data_api_schema'
+  | 'server_error';
+
+/**
+ * Distinguishes PostgreSQL permission errors (42501) from authentication/API-key errors,
+ * missing schema/table/column errors, Data API schema exposure errors, and upstream 5xx errors.
+ * Never assumes every HTTP 401 or 403 means an invalid API key.
+ */
+export function classifyPostgrestError(
+  status: number,
+  payload: PostgrestErrorPayload
+): PostgrestErrorCategory {
+  const code = String(payload.code || '').trim().toUpperCase();
+  const message = String(payload.message || '').toLowerCase();
+
+  // PostgreSQL insufficient_privilege (e.g. automatic API grants disabled for service_role)
+  // PostgREST commonly surfaces SQLSTATE 42501 as HTTP 401 or HTTP 403.
+  if (
+    code === '42501' ||
+    message.includes('permission denied') ||
+    message.includes('must be owner')
+  ) {
+    return 'insufficient_permissions';
+  }
+
+  // Data API exposed-schema configuration mismatch
+  if (code === 'PGRST106' || message.includes('schema must be one of')) {
+    return 'data_api_schema';
+  }
+
+  // Missing table / missing column / schema cache miss
+  if (
+    status === 404 ||
+    code === '42P01' ||
+    code === '42703' ||
+    code === 'PGRST204' ||
+    code === 'PGRST205' ||
+    message.includes('could not find the table') ||
+    message.includes('does not exist')
+  ) {
+    return 'missing_schema';
+  }
+
+  // Authentication / API key / JWT rejection
+  if (
+    status === 401 ||
+    status === 403 ||
+    code === 'PGRST301' ||
+    code === 'PGRST302' ||
+    code === 'PGRST303' ||
+    message.includes('invalid api key') ||
+    message.includes('no api key') ||
+    message.includes('legacy api keys') ||
+    message.includes('jwt')
+  ) {
+    return 'invalid_credentials';
+  }
+
+  if (status === 400) {
+    return 'missing_schema';
+  }
+
+  return 'server_error';
+}
+
+async function parseErrorPayload(response: Response): Promise<PostgrestErrorPayload> {
+  try {
+    const text = await response.text();
+    if (!text) return {};
+    const parsed = JSON.parse(text) as PostgrestErrorPayload;
+    return typeof parsed === 'object' && parsed ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
 async function supabaseFetch<T>(
-  table: string,
+  pathOrTable: string,
   options: {
     method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
     query?: string;
     body?: unknown;
     prefer?: string;
+    isRpc?: boolean;
+    timeoutMs?: number;
   } = {}
 ): Promise<T> {
-  const cfg = getSupabaseConfig();
-  if (!cfg) {
+  const resolved = resolveActiveStorageMode();
+  if (resolved.mode !== 'supabase') {
     throw new DatabaseUnavailableError('Persistent database is not configured.');
   }
-  const url = `${cfg.url}/rest/v1/${table}${options.query ? `?${options.query}` : ''}`;
-  const headers: Record<string, string> = {
-    apikey: cfg.key,
-    Authorization: `Bearer ${cfg.key}`,
-    'Content-Type': 'application/json',
-  };
-  if (options.prefer) {
-    headers.Prefer = options.prefer;
-  }
+
+  const endpointPath = options.isRpc ? `rpc/${pathOrTable}` : pathOrTable;
+  const url = `${resolved.config.url}/rest/v1/${endpointPath}${options.query ? `?${options.query}` : ''}`;
+  const headers = buildSupabaseHeaders(resolved.config, options.prefer);
 
   let response: Response;
   try {
@@ -94,14 +622,42 @@ async function supabaseFetch<T>(
       method: options.method || 'GET',
       headers,
       body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+      signal: AbortSignal.timeout(options.timeoutMs ?? REQUEST_TIMEOUT_MS),
     });
   } catch {
+    console.warn(
+      '[SaHARA DB Request Failed]',
+      JSON.stringify({
+        category: 'supabase_unavailable',
+        method: options.method || 'GET',
+        target: endpointPath,
+        key_source: resolved.config.keySource,
+        key_type: resolved.config.keyType,
+      })
+    );
     throw new DatabaseUnavailableError(
       'Unable to reach the configured database right now. Please try again shortly.'
     );
   }
 
   if (!response.ok) {
+    const errPayload = await parseErrorPayload(response);
+    if (response.status === 409 || errPayload.code === '23505') {
+      throw new DuplicateRecordError('A record with this unique identifier already exists.');
+    }
+    const category = classifyPostgrestError(response.status, errPayload);
+    console.warn(
+      '[SaHARA DB Error]',
+      JSON.stringify({
+        category,
+        http_status: response.status,
+        pg_code: errPayload.code || null,
+        method: options.method || 'GET',
+        target: endpointPath,
+        key_source: resolved.config.keySource,
+        key_type: resolved.config.keyType,
+      })
+    );
     throw new DatabaseUnavailableError(
       'The database could not complete this request. Please check your configuration or try again.'
     );
@@ -110,36 +666,273 @@ async function supabaseFetch<T>(
   if (response.status === 204) {
     return [] as unknown as T;
   }
-  return (await response.json()) as T;
+  const text = await response.text();
+  if (!text) {
+    return [] as unknown as T;
+  }
+  return JSON.parse(text) as T;
+}
+
+/**
+ * Genuine lightweight database connectivity, authentication, permission, and schema check.
+ * Returns zero rows / zero personal records and never leaks credentials or URLs.
+ */
+export async function checkDatabaseHealth(
+  env: Record<string, string | undefined> = process.env
+): Promise<HealthResponse> {
+  const configState = getSupabaseConfigState(env);
+
+  if (configState.state === 'demo_memory') {
+    return {
+      ok: true,
+      database_status: 'demo_memory',
+      storage_mode: 'demo_memory',
+      storage_label: 'Demo Mode — Sample Data Only',
+      is_demo_mode: true,
+      schema_ready: true,
+      checks: {
+        url_valid: false,
+        key_configured: false,
+        key_source: 'none',
+        key_type: 'none',
+        reachable: true,
+        authenticated: false,
+        permissions_ok: true,
+        required_tables_ready: true,
+      },
+      version: '2.0.0',
+    };
+  }
+
+  if (configState.state === 'configuration_error') {
+    console.warn(
+      '[SaHARA DB Health]',
+      JSON.stringify({
+        database_status: 'invalid_credentials',
+        url_valid: configState.urlValid,
+        key_configured: configState.keyConfigured,
+        key_source: configState.keySource,
+        key_type: configState.keyType,
+        reason: configState.reason,
+      })
+    );
+    return {
+      ok: false,
+      database_status: 'invalid_credentials',
+      storage_mode: 'configuration_error',
+      storage_label: 'Database configuration requires attention',
+      is_demo_mode: false,
+      schema_ready: false,
+      checks: {
+        url_valid: configState.urlValid,
+        key_configured: configState.keyConfigured,
+        key_source: configState.keySource,
+        key_type: configState.keyType,
+        reachable: false,
+        authenticated: false,
+        permissions_ok: false,
+        required_tables_ready: false,
+      },
+      error: configState.reason,
+      version: '2.0.0',
+    };
+  }
+
+  const { config } = configState;
+  const headers = buildSupabaseHeaders(config);
+
+  const probeResults = await Promise.all(
+    REQUIRED_SCHEMA_PROBES.map(async (probe) => {
+      const url = `${config.url}/rest/v1/${probe.table}?select=${encodeURIComponent(probe.select)}&limit=0`;
+      try {
+        const res = await fetch(url, {
+          method: 'GET',
+          headers,
+          signal: AbortSignal.timeout(HEALTH_TIMEOUT_MS),
+        });
+        if (res.ok) {
+          return {
+            table: probe.table,
+            ok: true as const,
+            reachable: true,
+            status: res.status,
+            pgCode: null as string | null,
+            category: 'ok' as const,
+          };
+        }
+        const errPayload = await parseErrorPayload(res);
+        const category = classifyPostgrestError(res.status, errPayload);
+        return {
+          table: probe.table,
+          ok: false as const,
+          reachable: true,
+          status: res.status,
+          pgCode: errPayload.code || null,
+          category,
+        };
+      } catch {
+        return {
+          table: probe.table,
+          ok: false as const,
+          reachable: false,
+          status: 0,
+          pgCode: null as string | null,
+          category: 'network' as const,
+        };
+      }
+    })
+  );
+
+  const allReady = probeResults.every((r) => r.ok);
+  if (allReady) {
+    return {
+      ok: true,
+      database_status: 'supabase_connected',
+      storage_mode: 'supabase',
+      storage_label: 'Your information is saved securely',
+      is_demo_mode: false,
+      schema_ready: true,
+      checks: {
+        url_valid: true,
+        key_configured: true,
+        key_source: config.keySource,
+        key_type: config.keyType,
+        reachable: true,
+        authenticated: true,
+        permissions_ok: true,
+        required_tables_ready: true,
+      },
+      version: '2.0.0',
+    };
+  }
+
+  const reachable = probeResults.some((r) => r.reachable);
+  const authFailures = probeResults.filter((r) => r.category === 'invalid_credentials');
+  const permissionFailures = probeResults.filter((r) => r.category === 'insufficient_permissions');
+  const dataApiSchemaFailures = probeResults.filter((r) => r.category === 'data_api_schema');
+  const missingSchemaFailures = probeResults.filter((r) => r.category === 'missing_schema');
+  const serverFailures = probeResults.filter((r) => r.category === 'server_error');
+
+  const deniedTables = permissionFailures.map((r) => r.table);
+  const missingTables = missingSchemaFailures.map((r) => r.table);
+
+  let databaseStatus: DatabaseHealthStatus = 'supabase_unavailable';
+  let storageMode: 'supabase' | 'configuration_error' = 'supabase';
+  let storageLabel = 'Persistent database temporarily unavailable';
+  let safeError = 'Unable to reach the configured Supabase project endpoint.';
+
+  if (!reachable) {
+    databaseStatus = 'supabase_unavailable';
+    safeError = 'Unable to reach the configured Supabase project endpoint.';
+  } else if (authFailures.length > 0) {
+    databaseStatus = 'invalid_credentials';
+    storageMode = 'configuration_error';
+    storageLabel = 'Database configuration requires attention';
+    safeError =
+      config.keySource === 'SUPABASE_SERVICE_ROLE_KEY'
+        ? 'Supabase rejected the configured legacy SUPABASE_SERVICE_ROLE_KEY. Configure a valid SUPABASE_SECRET_KEY (sb_secret_...) or verify the project API key.'
+        : 'Supabase rejected the configured SUPABASE_SECRET_KEY. Verify that it is active and belongs to the same Supabase project as SUPABASE_URL.';
+  } else if (permissionFailures.length > 0) {
+    databaseStatus = 'insufficient_permissions';
+    storageLabel = 'Database permissions require administrator setup';
+    safeError = `Supabase authenticated successfully, but service_role lacks privileges on required tables (${deniedTables.join(', ')}). Run database/grants_service_role.sql in the Supabase SQL Editor.`;
+  } else if (dataApiSchemaFailures.length > 0) {
+    databaseStatus = 'missing_schema';
+    storageLabel = 'Database schema setup required';
+    safeError =
+      'Supabase Data API does not currently expose the public schema. Enable the public schema in Supabase Project Settings -> Data API.';
+  } else if (missingTables.length > 0) {
+    databaseStatus = 'missing_schema';
+    storageLabel = 'Database schema setup required';
+    safeError = `Required MVP 2.0 database tables or columns are missing or incomplete (${missingTables.join(', ')}). Apply database/schema.sql or database/migration_2_0.sql.`;
+  } else if (serverFailures.length > 0) {
+    databaseStatus = 'supabase_unavailable';
+    safeError = 'Supabase returned a temporary service error during connectivity verification.';
+  }
+
+  // Protected server-side diagnostics (never logs keys, tokens, headers, or URLs)
+  console.warn(
+    '[SaHARA DB Health]',
+    JSON.stringify({
+      database_status: databaseStatus,
+      key_source: config.keySource,
+      key_type: config.keyType,
+      both_keys_configured: config.hasConflictingLegacyKey,
+      reachable,
+      http_statuses: Array.from(new Set(probeResults.map((r) => r.status))),
+      pg_codes: Array.from(new Set(probeResults.map((r) => r.pgCode).filter(Boolean))),
+      denied_tables: deniedTables,
+      missing_tables: missingTables,
+      data_api_schema_error: dataApiSchemaFailures.length > 0,
+    })
+  );
+
+  const authenticated = reachable && authFailures.length === 0;
+  const permissionsOk = authenticated && permissionFailures.length === 0;
+
+  return {
+    ok: false,
+    database_status: databaseStatus,
+    storage_mode: storageMode,
+    storage_label: storageLabel,
+    is_demo_mode: false,
+    schema_ready: false,
+    checks: {
+      url_valid: true,
+      key_configured: true,
+      key_source: config.keySource,
+      key_type: config.keyType,
+      reachable,
+      authenticated,
+      permissions_ok: permissionsOk,
+      required_tables_ready: false,
+      ...(missingTables.length > 0 ? { missing_tables: missingTables } : {}),
+      ...(deniedTables.length > 0 ? { denied_tables: deniedTables } : {}),
+    },
+    error: safeError,
+    version: '2.0.0',
+  };
 }
 
 export const db = {
   // ---- USERS ----
   async findUserByEmail(email: string): Promise<StoredUser | null> {
     const normalized = email.trim().toLowerCase();
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<StoredUser[]>('users', {
         query: `email=eq.${encodeURIComponent(normalized)}&select=*&limit=1`,
       });
       return rows[0] || null;
     }
-    const store = getMemoryStore();
-    return store.users.find((u) => u.email.toLowerCase() === normalized) || null;
+    return active.store.users.find((u) => u.email.toLowerCase() === normalized) || null;
   },
 
   async findUserById(id: string): Promise<StoredUser | null> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<StoredUser[]>('users', {
         query: `id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
       });
       return rows[0] || null;
     }
-    const store = getMemoryStore();
-    return store.users.find((u) => u.id === id) || null;
+    return active.store.users.find((u) => u.id === id) || null;
+  },
+
+  async countUsersByRole(role: UserRole): Promise<number> {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
+      const rows = await supabaseFetch<Array<{ id: string }>>('users', {
+        query: `role=eq.${encodeURIComponent(role)}&select=id`,
+      });
+      return rows.length;
+    }
+    return active.store.users.filter((u) => u.role === role).length;
   },
 
   async createUser(user: StoredUser): Promise<StoredUser> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const { is_demo: _ignored, ...dbUser } = user;
       const rows = await supabaseFetch<StoredUser[]>('users', {
         method: 'POST',
@@ -148,45 +941,150 @@ export const db = {
       });
       return rows[0] || user;
     }
-    const store = getMemoryStore();
-    store.users.push(user);
+    if (active.store.users.some((u) => u.email.toLowerCase() === user.email.toLowerCase())) {
+      throw new DuplicateRecordError('An account with this email already exists.');
+    }
+    active.store.users.push(user);
     return user;
+  },
+
+  async deleteUserById(id: string): Promise<void> {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
+      await supabaseFetch<unknown>('users', {
+        method: 'DELETE',
+        query: `id=eq.${encodeURIComponent(id)}`,
+      });
+      return;
+    }
+    active.store.users = active.store.users.filter((u) => u.id !== id);
+  },
+
+  /**
+   * Atomically creates a graduate account and its linked graduate_profiles record.
+   * Uses the PostgreSQL `register_graduate_atomic` transactional RPC when installed;
+   * otherwise executes user + profile writes with guaranteed compensating rollback
+   * so failed profile creation can never leave an orphaned user account.
+   */
+  async registerGraduateAtomically(
+    user: StoredUser,
+    profile: GraduateProfile
+  ): Promise<{ user: StoredUser; profile: GraduateProfile }> {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'memory') {
+      if (active.store.users.some((u) => u.email.toLowerCase() === user.email.toLowerCase())) {
+        throw new DuplicateRecordError('An account with this email already exists.');
+      }
+      active.store.users.push(user);
+      try {
+        active.store.graduates.push(profile);
+        return { user, profile };
+      } catch (err) {
+        active.store.users = active.store.users.filter((u) => u.id !== user.id);
+        throw err;
+      }
+    }
+
+    const { is_demo: _ignoredDemo, ...dbUser } = user;
+    const { is_masked_preview: _ignoredPreview, ...dbProfile } = profile;
+
+    // 1. Attempt single-transaction PostgreSQL RPC first
+    const rpcUrl = `${active.config.url}/rest/v1/rpc/register_graduate_atomic`;
+    let rpcResponse: Response | null = null;
+    try {
+      rpcResponse = await fetch(rpcUrl, {
+        method: 'POST',
+        headers: buildSupabaseHeaders(active.config),
+        body: JSON.stringify({ p_user: dbUser, p_profile: dbProfile }),
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      });
+    } catch {
+      throw new DatabaseUnavailableError(
+        'Unable to reach the configured database right now. Please try again shortly.'
+      );
+    }
+
+    if (rpcResponse.ok) {
+      const rpcResult = (await rpcResponse.json()) as {
+        user?: StoredUser;
+        profile?: GraduateProfile;
+      };
+      return {
+        user: { ...user, ...(rpcResult?.user || {}) },
+        profile: rpcResult?.profile || profile,
+      };
+    }
+
+    const rpcErr = await parseErrorPayload(rpcResponse);
+    if (rpcResponse.status === 409 || rpcErr.code === '23505') {
+      throw new DuplicateRecordError('An account with this email already exists.');
+    }
+
+    const rpcMissing =
+      rpcResponse.status === 404 ||
+      rpcErr.code === 'PGRST202' ||
+      rpcErr.code === '42883';
+
+    if (!rpcMissing) {
+      throw new DatabaseUnavailableError(
+        'The database could not complete graduate registration. Please try again shortly.'
+      );
+    }
+
+    // 2. Verified fallback when RPC has not yet been installed: create user, then profile,
+    //    and strictly roll back the user row if profile persistence fails.
+    const createdUser = await db.createUser(user);
+    try {
+      const savedProfile = await db.upsertGraduate(profile);
+      return { user: createdUser, profile: savedProfile };
+    } catch (profileErr) {
+      try {
+        await db.deleteUserById(createdUser.id);
+      } catch (rollbackErr) {
+        console.error('[SaHARA Registration Rollback Failed]', rollbackErr);
+      }
+      throw profileErr;
+    }
   },
 
   // ---- GRADUATES ----
   async listGraduates(): Promise<GraduateProfile[]> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       return await supabaseFetch<GraduateProfile[]>('graduate_profiles', {
         query: 'select=*&order=updated_at.desc',
       });
     }
-    return [...getMemoryStore().graduates].sort((a, b) =>
+    return [...active.store.graduates].sort((a, b) =>
       b.updated_at.localeCompare(a.updated_at)
     );
   },
 
   async findGraduateById(id: string): Promise<GraduateProfile | null> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<GraduateProfile[]>('graduate_profiles', {
         query: `id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
       });
       return rows[0] || null;
     }
-    return getMemoryStore().graduates.find((g) => g.id === id) || null;
+    return active.store.graduates.find((g) => g.id === id) || null;
   },
 
   async findGraduateByUserId(userId: string): Promise<GraduateProfile | null> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<GraduateProfile[]>('graduate_profiles', {
         query: `user_id=eq.${encodeURIComponent(userId)}&select=*&limit=1`,
       });
       return rows[0] || null;
     }
-    return getMemoryStore().graduates.find((g) => g.user_id === userId) || null;
+    return active.store.graduates.find((g) => g.user_id === userId) || null;
   },
 
   async upsertGraduate(profile: GraduateProfile): Promise<GraduateProfile> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const { is_masked_preview: _ignored, ...dbProfile } = profile;
       const rows = await supabaseFetch<GraduateProfile[]>('graduate_profiles', {
         method: 'POST',
@@ -196,42 +1094,44 @@ export const db = {
       });
       return rows[0] || profile;
     }
-    const store = getMemoryStore();
-    const idx = store.graduates.findIndex(
+    const idx = active.store.graduates.findIndex(
       (g) => g.id === profile.id || g.user_id === profile.user_id
     );
     if (idx >= 0) {
-      store.graduates[idx] = profile;
+      active.store.graduates[idx] = profile;
     } else {
-      store.graduates.push(profile);
+      active.store.graduates.push(profile);
     }
     return profile;
   },
 
   // ---- COMPANIES ----
   async listCompanies(): Promise<Company[]> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       return await supabaseFetch<Company[]>('companies', {
         query: 'select=*&order=created_at.desc',
       });
     }
-    return [...getMemoryStore().companies].sort((a, b) =>
+    return [...active.store.companies].sort((a, b) =>
       b.created_at.localeCompare(a.created_at)
     );
   },
 
   async findCompanyById(id: string): Promise<Company | null> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Company[]>('companies', {
         query: `id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
       });
       return rows[0] || null;
     }
-    return getMemoryStore().companies.find((c) => c.id === id) || null;
+    return active.store.companies.find((c) => c.id === id) || null;
   },
 
   async createCompany(company: Company): Promise<Company> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Company[]>('companies', {
         method: 'POST',
         body: company,
@@ -239,12 +1139,13 @@ export const db = {
       });
       return rows[0] || company;
     }
-    getMemoryStore().companies.unshift(company);
+    active.store.companies.unshift(company);
     return company;
   },
 
   async updateCompany(id: string, patch: Partial<Company>): Promise<Company | null> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Company[]>('companies', {
         method: 'PATCH',
         query: `id=eq.${encodeURIComponent(id)}`,
@@ -253,37 +1154,51 @@ export const db = {
       });
       return rows[0] || null;
     }
-    const store = getMemoryStore();
-    const idx = store.companies.findIndex((c) => c.id === id);
+    const idx = active.store.companies.findIndex((c) => c.id === id);
     if (idx < 0) return null;
-    store.companies[idx] = { ...store.companies[idx], ...patch };
-    return store.companies[idx];
+    active.store.companies[idx] = { ...active.store.companies[idx], ...patch };
+    return active.store.companies[idx];
+  },
+
+  async deleteCompanyById(id: string): Promise<void> {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
+      await supabaseFetch<unknown>('companies', {
+        method: 'DELETE',
+        query: `id=eq.${encodeURIComponent(id)}`,
+      });
+      return;
+    }
+    active.store.companies = active.store.companies.filter((c) => c.id !== id);
   },
 
   // ---- REFERRALS ----
   async listReferrals(): Promise<Referral[]> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       return await supabaseFetch<Referral[]>('referrals', {
         query: 'select=*&order=referred_at.desc',
       });
     }
-    return [...getMemoryStore().referrals].sort((a, b) =>
+    return [...active.store.referrals].sort((a, b) =>
       b.referred_at.localeCompare(a.referred_at)
     );
   },
 
   async findReferralById(id: string): Promise<Referral | null> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Referral[]>('referrals', {
         query: `id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
       });
       return rows[0] || null;
     }
-    return getMemoryStore().referrals.find((r) => r.id === id) || null;
+    return active.store.referrals.find((r) => r.id === id) || null;
   },
 
   async createReferral(referral: Referral): Promise<Referral> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const dbRef = {
         id: referral.id,
         graduate_id: referral.graduate_id,
@@ -303,12 +1218,13 @@ export const db = {
       });
       return rows[0] || referral;
     }
-    getMemoryStore().referrals.unshift(referral);
+    active.store.referrals.unshift(referral);
     return referral;
   },
 
   async updateReferral(id: string, patch: Partial<Referral>): Promise<Referral | null> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Referral[]>('referrals', {
         method: 'PATCH',
         query: `id=eq.${encodeURIComponent(id)}`,
@@ -317,27 +1233,28 @@ export const db = {
       });
       return rows[0] || null;
     }
-    const store = getMemoryStore();
-    const idx = store.referrals.findIndex((r) => r.id === id);
+    const idx = active.store.referrals.findIndex((r) => r.id === id);
     if (idx < 0) return null;
-    store.referrals[idx] = { ...store.referrals[idx], ...patch };
-    return store.referrals[idx];
+    active.store.referrals[idx] = { ...active.store.referrals[idx], ...patch };
+    return active.store.referrals[idx];
   },
 
   // ---- EMPLOYER DEMANDS (HIRING REQUESTS) ----
   async listDemands(): Promise<EmployerDemand[]> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       return await supabaseFetch<EmployerDemand[]>('employer_demands', {
         query: 'select=*&order=created_at.desc',
       });
     }
-    return [...getMemoryStore().demands].sort((a, b) =>
+    return [...active.store.demands].sort((a, b) =>
       b.created_at.localeCompare(a.created_at)
     );
   },
 
   async createDemand(demand: EmployerDemand): Promise<EmployerDemand> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<EmployerDemand[]>('employer_demands', {
         method: 'POST',
         body: demand,
@@ -345,12 +1262,13 @@ export const db = {
       });
       return rows[0] || demand;
     }
-    getMemoryStore().demands.unshift(demand);
+    active.store.demands.unshift(demand);
     return demand;
   },
 
   async updateDemand(id: string, patch: Partial<EmployerDemand>): Promise<EmployerDemand | null> {
-    if (isSupabaseConfigured()) {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
       const rows = await supabaseFetch<EmployerDemand[]>('employer_demands', {
         method: 'PATCH',
         query: `id=eq.${encodeURIComponent(id)}`,
@@ -359,10 +1277,9 @@ export const db = {
       });
       return rows[0] || null;
     }
-    const store = getMemoryStore();
-    const idx = store.demands.findIndex((d) => d.id === id);
+    const idx = active.store.demands.findIndex((d) => d.id === id);
     if (idx < 0) return null;
-    store.demands[idx] = { ...store.demands[idx], ...patch };
-    return store.demands[idx];
+    active.store.demands[idx] = { ...active.store.demands[idx], ...patch };
+    return active.store.demands[idx];
   },
 };

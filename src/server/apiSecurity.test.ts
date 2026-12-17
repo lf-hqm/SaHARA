@@ -1,15 +1,37 @@
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import express from 'express';
-import type { Server } from 'node:http';
+import http, { type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { createApiRouter } from './apiRouter';
-import { resetAllRateLimits } from './security';
+import { createApiRouter } from './apiRouter.ts';
+import {
+  buildSupabaseHeaders,
+  classifyPostgrestError,
+  cleanEnvValue,
+  clearAllDemoWorkspaces,
+  createDemoWorkspace,
+  DEMO_WORKSPACE_TTL_MS,
+  detectSupabaseKeyType,
+  getDemoWorkspaceCount,
+  getSupabaseConfigState,
+  hasDemoWorkspace,
+  pruneExpiredDemoWorkspaces,
+} from './db.ts';
+import { provisionEmployerAccount, provisionInitialAdmin, ProvisioningError } from './provision.ts';
+import {
+  checkRateLimit,
+  getRateLimitBucketCount,
+  pruneExpiredRateLimits,
+  resetAllRateLimits,
+  signSessionToken,
+  verifyPassword,
+} from './security.ts';
 
 let server: Server;
 let baseUrl = '';
 
 const originalSupabaseUrl = process.env.SUPABASE_URL;
+const originalSupabaseSecretKey = process.env.SUPABASE_SECRET_KEY;
 const originalSupabaseKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 
 async function apiRequest(
@@ -63,6 +85,7 @@ async function apiRequest(
 before(async () => {
   // Run in isolated in-memory Demo Mode for deterministic API integration tests
   delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SECRET_KEY;
   delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   resetAllRateLimits();
 
@@ -82,6 +105,11 @@ before(async () => {
 after(async () => {
   if (originalSupabaseUrl !== undefined) process.env.SUPABASE_URL = originalSupabaseUrl;
   else delete process.env.SUPABASE_URL;
+  if (originalSupabaseSecretKey !== undefined) {
+    process.env.SUPABASE_SECRET_KEY = originalSupabaseSecretKey;
+  } else {
+    delete process.env.SUPABASE_SECRET_KEY;
+  }
   if (originalSupabaseKey !== undefined) process.env.SUPABASE_SERVICE_ROLE_KEY = originalSupabaseKey;
   else delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   resetAllRateLimits();
@@ -379,9 +407,9 @@ test('4. Graduate RBAC: profile/employment updates work, cannot access admin end
 });
 
 test('5. Career Centre Admin workflow: consent protection, company verification, unverified referral blocks, and CSV export security', async () => {
-  const adminLogin = await apiRequest('/api/auth/demo', {
+  const adminLogin = await apiRequest('/api/auth/login', {
     method: 'POST',
-    body: { role: 'cedec_admin' },
+    body: { email: 'admin.cedec@ums.edu.my', password: 'Cedec2026!' },
   });
   assert.equal(adminLogin.status, 200);
   const adminToken = adminLogin.json.token as string;
@@ -561,8 +589,10 @@ test('6. Employer isolation and revoked-company access restrictions', async () =
 
   const adminLogin = await apiRequest('/api/auth/demo', {
     method: 'POST',
-    body: { role: 'cedec_admin' },
+    token: empToken,
+    body: { role: 'cedec_admin', fresh: false },
   });
+  assert.equal(adminLogin.status, 200);
   const adminToken = adminLogin.json.token as string;
 
   // Employer sees ONLY own company (comp-kibing)
@@ -679,44 +709,955 @@ test('6. Employer isolation and revoked-company access restrictions', async () =
   assert.equal(revokedDemandPost.status, 403);
 });
 
-test('7. Demo Mode isolation when persistent Supabase storage is configured (blocks demo login, rejects demo tokens, fails closed)', async () => {
-  // Mint a valid demo token while still in demo mode
-  const demoLogin = await apiRequest('/api/auth/demo', {
-    method: 'POST',
-    body: { role: 'cedec_admin' },
+test('7. Fail-closed Supabase mode: health returns 503, unscoped demo tokens rejected, normal login never falls back to demo, while isolated demo workspace remains strictly sandboxed', async () => {
+  // Mint an unscoped legacy-style demo token (no demo_workspace_id)
+  const unscopedDemoToken = signSessionToken({
+    sub: 'user-cedec-admin',
+    email: 'admin.cedec@ums.edu.my',
+    role: 'cedec_admin',
+    full_name: 'Dr. Thara Nair',
+    company_id: null,
+    is_demo: true,
   });
-  assert.equal(demoLogin.status, 200);
-  const demoAdminToken = demoLogin.json.token as string;
 
-  // Switch environment to Supabase-configured mode (pointing to an unreachable endpoint to test fail-closed behavior)
+  // Switch environment to Supabase-configured mode (pointing to an unreachable endpoint to test genuine health + fail-closed behavior)
   process.env.SUPABASE_URL = 'http://127.0.0.1:1';
-  process.env.SUPABASE_SERVICE_ROLE_KEY = 'simulated-service-role-key';
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_test_unreachable_server_key_12345';
 
   try {
     const health = await apiRequest('/api/health');
-    assert.equal(health.status, 200);
+    assert.equal(health.status, 503);
+    assert.equal(health.json.ok, false);
+    assert.equal(health.json.database_status, 'supabase_unavailable');
     assert.equal(health.json.storage_mode, 'supabase');
     assert.equal(health.json.is_demo_mode, false);
+    assert.equal(health.json.schema_ready, false);
 
-    // Demo login endpoint MUST return 403 when persistent storage is configured
-    const demoBlocked = await apiRequest('/api/auth/demo', {
-      method: 'POST',
-      body: { role: 'cedec_admin' },
-    });
-    assert.equal(demoBlocked.status, 403);
-
-    // A demo-signed JWT MUST be rejected (401) in persistent storage mode
-    const crossMode = await apiRequest('/api/graduates', { token: demoAdminToken });
+    // An unscoped demo JWT (missing valid demo_workspace_id) MUST be rejected (401) in persistent storage mode
+    const crossMode = await apiRequest('/api/graduates', { token: unscopedDemoToken });
     assert.equal(crossMode.status, 401);
 
-    // Login MUST fail closed (503) rather than falling back to in-memory demo accounts
+    // Real account login MUST fail closed (503) rather than falling back to in-memory demo accounts
     const loginFailClosed = await apiRequest('/api/auth/login', {
       method: 'POST',
       body: { email: 'admin.cedec@ums.edu.my', password: 'Cedec2026!' },
     });
     assert.equal(loginFailClosed.status, 503);
+
+    // Launching an isolated demo workspace succeeds cleanly and stays strictly inside its fictional memory store
+    const isolatedDemo = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'cedec_admin', fresh: true },
+    });
+    assert.equal(isolatedDemo.status, 200);
+    assert.equal(isolatedDemo.json.user.is_demo, true);
+    const demoGrads = await apiRequest('/api/graduates', { token: isolatedDemo.json.token });
+    assert.equal(demoGrads.status, 200);
+    assert.ok(demoGrads.json.graduates.length >= 1);
   } finally {
     delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SECRET_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    clearAllDemoWorkspaces();
+  }
+});
+
+test('8. Supabase key format handling (sb_secret_ vs legacy JWT), quote stripping, cross-project ref guard, and fail-closed invalid_credentials state', async () => {
+  const sampleSecret = 'sb_secret_AbCdEf1234567890_realformat';
+  const sampleJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIiwicmVmIjoicHJvanJlZiJ9.signatureToken123';
+  const sampleAnonJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiJ9.signatureToken123';
+  const wrongProjectJwt = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoic2VydmljZV9yb2xlIiwicmVmIjoib3RoZXJwcm9qIn0.signatureToken123';
+
+  assert.equal(cleanEnvValue('  "sb_secret_1234567890abcdef"  '), 'sb_secret_1234567890abcdef');
+  assert.equal(cleanEnvValue("'https://projref.supabase.co'"), 'https://projref.supabase.co');
+
+  assert.equal(detectSupabaseKeyType(sampleSecret), 'secret');
+  assert.equal(detectSupabaseKeyType(sampleJwt), 'legacy_jwt');
+  assert.equal(detectSupabaseKeyType(sampleAnonJwt), 'publishable');
+  assert.equal(detectSupabaseKeyType('sb_publishable_1234567890abcdef'), 'publishable');
+  assert.equal(detectSupabaseKeyType('MY_SUPABASE_SECRET_KEY'), 'invalid');
+
+  // Verify HTTP 401/403 error classification does NOT blindly treat PostgreSQL 42501 as invalid credentials
+  assert.equal(
+    classifyPostgrestError(401, { code: '42501', message: 'permission denied for table users' }),
+    'insufficient_permissions'
+  );
+  assert.equal(
+    classifyPostgrestError(403, { code: '42501', message: 'permission denied for schema public' }),
+    'insufficient_permissions'
+  );
+  assert.equal(
+    classifyPostgrestError(401, { message: 'Invalid API key' }),
+    'invalid_credentials'
+  );
+  assert.equal(
+    classifyPostgrestError(406, { code: 'PGRST106', message: 'The schema must be one of the following: api' }),
+    'data_api_schema'
+  );
+  assert.equal(
+    classifyPostgrestError(404, { code: 'PGRST205', message: 'Could not find the table' }),
+    'missing_schema'
+  );
+
+  // Modern sb_secret_ key MUST send ONLY apikey header (NEVER Authorization: Bearer)
+  const secretHeaders = buildSupabaseHeaders({ key: sampleSecret, keyType: 'secret' });
+  assert.equal(secretHeaders.apikey, sampleSecret);
+  assert.equal(secretHeaders.Authorization, undefined);
+
+  // Legacy JWT key MUST send BOTH apikey and Authorization: Bearer
+  const legacyHeaders = buildSupabaseHeaders({ key: sampleJwt, keyType: 'legacy_jwt' });
+  assert.equal(legacyHeaders.apikey, sampleJwt);
+  assert.equal(legacyHeaders.Authorization, `Bearer ${sampleJwt}`);
+
+  // Preference order: SUPABASE_SECRET_KEY wins when both are set, even with accidental surrounding quotes
+  const bothState = getSupabaseConfigState({
+    SUPABASE_URL: ' "https://projref.supabase.co" ',
+    SUPABASE_SECRET_KEY: `'${sampleSecret}'`,
+    SUPABASE_SERVICE_ROLE_KEY: sampleJwt,
+  });
+  assert.equal(bothState.state, 'supabase');
+  if (bothState.state === 'supabase') {
+    assert.equal(bothState.config.keySource, 'SUPABASE_SECRET_KEY');
+    assert.equal(bothState.config.keyType, 'secret');
+    assert.equal(bothState.config.url, 'https://projref.supabase.co');
+    assert.equal(bothState.config.hasConflictingLegacyKey, true);
+  }
+
+  // Cross-project legacy JWT ref mismatch MUST fail closed as configuration_error
+  const wrongProjectState = getSupabaseConfigState({
+    SUPABASE_URL: 'https://projref.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: wrongProjectJwt,
+  });
+  assert.equal(wrongProjectState.state, 'configuration_error');
+
+  // Incomplete or publishable configuration MUST produce invalid_credentials and NEVER fall back to demo_memory
+  process.env.SUPABASE_URL = 'https://projref.supabase.co';
+  process.env.SUPABASE_SECRET_KEY = 'sb_publishable_wrong_client_key_123456';
+  try {
+    const health = await apiRequest('/api/health');
+    assert.equal(health.status, 503);
+    assert.equal(health.json.ok, false);
+    assert.equal(health.json.database_status, 'invalid_credentials');
+    assert.equal(health.json.storage_mode, 'configuration_error');
+    assert.equal(health.json.is_demo_mode, false);
+
+    // Database access for real accounts MUST fail closed with 503
+    const loginBlocked = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'aisyah.stem@gmail.com', password: 'Sahara2026!' },
+    });
+    assert.equal(loginBlocked.status, 503);
+  } finally {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SECRET_KEY;
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
   }
 });
+
+interface MockPostgrestState {
+  tables: Record<string, any[]>;
+  rpcEnabled: boolean;
+  failProfileInsert: boolean;
+  failUserInsert: boolean;
+  missingTables: Set<string>;
+  rejectAuth: boolean;
+  denyPermissions42501: boolean;
+  lastHeaders: Record<string, string | string[] | undefined>;
+}
+
+async function startMockPostgrestServer(): Promise<{
+  url: string;
+  state: MockPostgrestState;
+  close: () => Promise<void>;
+}> {
+  const state: MockPostgrestState = {
+    tables: {
+      users: [],
+      graduate_profiles: [],
+      companies: [],
+      referrals: [],
+      employer_demands: [],
+    },
+    rpcEnabled: true,
+    failProfileInsert: false,
+    failUserInsert: false,
+    missingTables: new Set<string>(),
+    rejectAuth: false,
+    denyPermissions42501: false,
+    lastHeaders: {},
+  };
+
+  const readJsonBody = (req: http.IncomingMessage): Promise<any> =>
+    new Promise((resolve, reject) => {
+      let data = '';
+      req.on('data', (chunk) => {
+        data += chunk;
+      });
+      req.on('end', () => {
+        try {
+          resolve(data ? JSON.parse(data) : null);
+        } catch (err) {
+          reject(err);
+        }
+      });
+      req.on('error', reject);
+    });
+
+  const mockServer = http.createServer(async (req, res) => {
+    state.lastHeaders = req.headers;
+    if (state.rejectAuth) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ message: 'Invalid API key' }));
+      return;
+    }
+    if (state.denyPermissions42501) {
+      res.writeHead(401, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: '42501', message: 'permission denied for table users' }));
+      return;
+    }
+
+    const parsedUrl = new URL(req.url || '/', 'http://127.0.0.1');
+    const path = parsedUrl.pathname.replace(/^\/rest\/v1\//, '');
+    const method = (req.method || 'GET').toUpperCase();
+
+    if (path === 'rpc/register_graduate_atomic' && method === 'POST') {
+      if (!state.rpcEnabled) {
+        res.writeHead(404, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: 'PGRST202', message: 'Function not found' }));
+        return;
+      }
+      const body = await readJsonBody(req);
+      const user = body.p_user;
+      const profile = body.p_profile;
+      if (state.tables.users.some((u) => u.email.toLowerCase() === String(user.email).toLowerCase())) {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: '23505', message: 'duplicate key value' }));
+        return;
+      }
+      state.tables.users.push(user);
+      state.tables.graduate_profiles.push(profile);
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ user, profile }));
+      return;
+    }
+
+    if (state.missingTables.has(path) || !state.tables[path]) {
+      res.writeHead(404, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ code: 'PGRST205', message: `Table ${path} not found` }));
+      return;
+    }
+
+    const rows = state.tables[path];
+
+    const filterRows = () => {
+      let filtered = [...rows];
+      for (const [k, v] of parsedUrl.searchParams.entries()) {
+        if (k === 'select' || k === 'order' || k === 'limit' || k === 'on_conflict') continue;
+        if (v.startsWith('eq.')) {
+          const target = v.slice(3);
+          filtered = filtered.filter((r) => String(r[k]) === target);
+        }
+      }
+      const limit = parsedUrl.searchParams.get('limit');
+      if (limit !== null) {
+        filtered = filtered.slice(0, Number(limit));
+      }
+      return filtered;
+    };
+
+    if (method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(filterRows()));
+      return;
+    }
+
+    if (method === 'POST') {
+      const body = await readJsonBody(req);
+      if (path === 'users' && state.failUserInsert) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'Simulated user insert failure' }));
+        return;
+      }
+      if (path === 'graduate_profiles' && state.failProfileInsert) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ message: 'Simulated profile insert failure' }));
+        return;
+      }
+      if (path === 'users' && rows.some((u) => u.email.toLowerCase() === String(body.email).toLowerCase())) {
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: '23505', message: 'duplicate key' }));
+        return;
+      }
+      if (path === 'graduate_profiles') {
+        const idx = rows.findIndex((g) => g.user_id === body.user_id || g.id === body.id);
+        if (idx >= 0) rows[idx] = body;
+        else rows.push(body);
+      } else {
+        rows.push(body);
+      }
+      res.writeHead(201, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([body]));
+      return;
+    }
+
+    if (method === 'PATCH') {
+      const body = await readJsonBody(req);
+      const idFilter = parsedUrl.searchParams.get('id');
+      const targetId = idFilter?.startsWith('eq.') ? idFilter.slice(3) : '';
+      const idx = rows.findIndex((r) => String(r.id) === targetId);
+      if (idx < 0) {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([]));
+        return;
+      }
+      rows[idx] = { ...rows[idx], ...body };
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify([rows[idx]]));
+      return;
+    }
+
+    if (method === 'DELETE') {
+      const idFilter = parsedUrl.searchParams.get('id');
+      const targetId = idFilter?.startsWith('eq.') ? idFilter.slice(3) : '';
+      state.tables[path] = rows.filter((r) => String(r.id) !== targetId);
+      res.writeHead(204);
+      res.end();
+      return;
+    }
+
+    res.writeHead(405);
+    res.end();
+  });
+
+  await new Promise<void>((resolve) => {
+    mockServer.listen(0, '127.0.0.1', () => resolve());
+  });
+  const addr = mockServer.address() as AddressInfo;
+  return {
+    url: `http://127.0.0.1:${addr.port}`,
+    state,
+    close: () =>
+      new Promise<void>((resolve, reject) => {
+        mockServer.close((err) => (err ? reject(err) : resolve()));
+      }),
+  };
+}
+
+test('9. Mock Supabase PostgREST: health states, modern sb_secret_ headers, atomic registration RPC + compensating rollback, and persistent workflow', async () => {
+  const mock = await startMockPostgrestServer();
+  process.env.SUPABASE_URL = mock.url;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_live_mock_verification_key_12345';
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    // 9a. Connected & schema ready
+    const healthy = await apiRequest('/api/health');
+    assert.equal(healthy.status, 200);
+    assert.equal(healthy.json.ok, true);
+    assert.equal(healthy.json.database_status, 'supabase_connected');
+    assert.equal(healthy.json.schema_ready, true);
+    assert.equal(healthy.json.is_demo_mode, false);
+    assert.equal(healthy.json.checks.key_type, 'secret');
+    // Confirm modern sb_secret_ key was NOT sent as Authorization: Bearer
+    assert.equal(mock.state.lastHeaders.apikey, 'sb_secret_live_mock_verification_key_12345');
+    assert.equal(mock.state.lastHeaders.authorization, undefined);
+
+    // 9b. Missing table detected truthfully as missing_schema
+    mock.state.missingTables.add('employer_demands');
+    const missingSchema = await apiRequest('/api/health');
+    assert.equal(missingSchema.status, 503);
+    assert.equal(missingSchema.json.ok, false);
+    assert.equal(missingSchema.json.database_status, 'missing_schema');
+    assert.deepEqual(missingSchema.json.checks.missing_tables, ['employer_demands']);
+    mock.state.missingTables.clear();
+
+    // 9c. HTTP 401 with PostgreSQL 42501 is classified as insufficient_permissions (NOT invalid_credentials!)
+    mock.state.denyPermissions42501 = true;
+    const permFail = await apiRequest('/api/health');
+    assert.equal(permFail.status, 503);
+    assert.equal(permFail.json.database_status, 'insufficient_permissions');
+    assert.equal(permFail.json.checks.authenticated, true);
+    assert.equal(permFail.json.checks.permissions_ok, false);
+    assert.equal(permFail.json.checks.denied_tables.length, 5);
+    mock.state.denyPermissions42501 = false;
+
+    // 9d. Rejected API key produces invalid_credentials
+    mock.state.rejectAuth = true;
+    const authFail = await apiRequest('/api/health');
+    assert.equal(authFail.status, 503);
+    assert.equal(authFail.json.database_status, 'invalid_credentials');
+    assert.equal(authFail.json.checks.authenticated, false);
+    mock.state.rejectAuth = false;
+
+    // 9d. Atomic graduate registration via transactional RPC succeeds cleanly
+    const regRpc = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Farah Liyana',
+        email: 'farah.liyana@example.my',
+        password: 'Password123!',
+        institution: 'Universiti Malaysia Sabah (UMS)',
+        programme: 'Software Engineering',
+        graduation_year: 2026,
+        technical_skills: ['TypeScript', 'PostgreSQL'],
+        employment_status: 'Looking for STEM/TVET Job',
+        account_consent: true,
+      },
+    });
+    assert.equal(regRpc.status, 201);
+    assert.equal(mock.state.tables.users.length, 1);
+    assert.equal(mock.state.tables.graduate_profiles.length, 1);
+    assert.equal(regRpc.json.profile.employer_preview_consent, false);
+
+    // 9e. Fallback compensating rollback when RPC is absent AND profile insert fails -> ZERO orphaned users!
+    mock.state.rpcEnabled = false;
+    mock.state.failProfileInsert = true;
+    const failedReg = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Orphan Prevention Test',
+        email: 'orphan.test@example.my',
+        password: 'Password123!',
+        account_consent: true,
+      },
+    });
+    assert.equal(failedReg.status, 503);
+    assert.equal(
+      mock.state.tables.users.length,
+      1,
+      'Failed profile insert MUST roll back newly created user row so no orphan account remains'
+    );
+    mock.state.failProfileInsert = false;
+    mock.state.rpcEnabled = true;
+
+    // 9f. Graduate login + profile & employment status persistence round-trip
+    const login = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'farah.liyana@example.my', password: 'Password123!' },
+    });
+    assert.equal(login.status, 200);
+    const gradToken = login.json.token as string;
+    const gradId = regRpc.json.profile.id as string;
+
+    const patchProfile = await apiRequest(`/api/graduates/${gradId}`, {
+      method: 'PATCH',
+      token: gradToken,
+      body: {
+        employment_status: 'Working in Field',
+        employer_preview_consent: true,
+        career_summary: 'Persisted through Supabase PostgREST layer.',
+      },
+    });
+    assert.equal(patchProfile.status, 200);
+    assert.equal(mock.state.tables.graduate_profiles[0].employment_status, 'Working in Field');
+    assert.equal(mock.state.tables.graduate_profiles[0].employer_preview_consent, true);
+  } finally {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SECRET_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    await mock.close();
+  }
+});
+
+test('10. Secure server-side admin and employer provisioning safeguards', async () => {
+  // 10a. Provisioning MUST refuse to run in Demo Mode
+  delete process.env.SUPABASE_URL;
+  delete process.env.SUPABASE_SECRET_KEY;
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  await assert.rejects(
+    () =>
+      provisionInitialAdmin({
+        email: 'officer@ums.edu.my',
+        full_name: 'Dr. Officer',
+        password: 'StrongPassword9!',
+      }),
+    ProvisioningError
+  );
+
+  const mock = await startMockPostgrestServer();
+  process.env.SUPABASE_URL = mock.url;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_provision_test_key_12345678';
+
+  try {
+    // 10b. Provision initial admin once
+    const admin = await provisionInitialAdmin({
+      email: 'cedec.lead@ums.edu.my',
+      full_name: 'Dr. Aminah Yusuf',
+      password: 'AdminPassword2026!',
+    });
+    assert.equal(admin.role, 'cedec_admin');
+    assert.equal(mock.state.tables.users.length, 1);
+    assert.ok(verifyPassword('AdminPassword2026!', mock.state.tables.users[0].password_hash));
+
+    // 10c. Second initial admin bootstrap blocked by one-time guard unless allowAdditionalAdmin=true
+    await assert.rejects(
+      () =>
+        provisionInitialAdmin({
+          email: 'second.officer@ums.edu.my',
+          full_name: 'Encik Razak',
+          password: 'SecondPassword2026!',
+        }),
+      ProvisioningError
+    );
+
+    // 10d. Never promotes an existing graduate account
+    const regGrad = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Student Account',
+        email: 'student.grad@example.my',
+        password: 'Password123!',
+        account_consent: true,
+      },
+    });
+    assert.equal(regGrad.status, 201);
+
+    await assert.rejects(
+      () =>
+        provisionInitialAdmin({
+          email: 'student.grad@example.my',
+          full_name: 'Promoted Student',
+          password: 'NewPassword2026!',
+          allowAdditionalAdmin: true,
+        }),
+      ProvisioningError
+    );
+
+    // 10e. Employer provisioning creates company as PENDING (never auto-verified) and links company_id
+    const empProvision = await provisionEmployerAccount({
+      email: 'hr@kinabalu-tech.my',
+      full_name: 'Puan Mei Ling',
+      password: 'EmployerPass2026!',
+      new_company: {
+        name: 'Kinabalu Microelectronics Sdn Bhd',
+        industry_sector: 'Semiconductor & Electronics',
+        location: 'Kota Kinabalu Industrial Park',
+        contact_person: 'Puan Mei Ling',
+        contact_email: 'hr@kinabalu-tech.my',
+        contact_phone: '088-445566',
+      },
+    });
+    assert.equal(empProvision.user.role, 'employer');
+    assert.equal(empProvision.company.verification_status, 'pending');
+    assert.equal(empProvision.user.company_id, empProvision.company.id);
+    assert.equal(mock.state.tables.companies[0].background_checked, false);
+
+    // 10f. End-to-end check: provisioned admin logs in, verifies company, sends referral; employer logs in and submits demand
+    const adminLogin = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'cedec.lead@ums.edu.my', password: 'AdminPassword2026!' },
+    });
+    assert.equal(adminLogin.status, 200);
+    const adminToken = adminLogin.json.token as string;
+
+    // Referral blocked while company is still pending
+    const blockedRef = await apiRequest('/api/referrals', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        graduate_id: regGrad.json.profile.id,
+        company_id: empProvision.company.id,
+        recommended_position: 'Test Engineer',
+      },
+    });
+    assert.equal(blockedRef.status, 400);
+
+    // Admin approves company with valid LOI
+    const approved = await apiRequest(`/api/companies/${empProvision.company.id}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: {
+        action: 'approve',
+        background_checked: true,
+        loi_reference: 'UMS-CEDeC-LOI-2026-201',
+        reviewed_by: 'Dr. Aminah Yusuf',
+        safety_scope_notes: 'SSM verified.',
+      },
+    });
+    assert.equal(approved.status, 200);
+
+    // Referral now succeeds
+    const createdRef = await apiRequest('/api/referrals', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        graduate_id: regGrad.json.profile.id,
+        company_id: empProvision.company.id,
+        recommended_position: 'Test Engineer',
+      },
+    });
+    assert.equal(createdRef.status, 201);
+
+    // Provisioned employer logs in and submits hiring request
+    const empLogin = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'hr@kinabalu-tech.my', password: 'EmployerPass2026!' },
+    });
+    assert.equal(empLogin.status, 200);
+    const empDemand = await apiRequest('/api/demands', {
+      method: 'POST',
+      token: empLogin.json.token,
+      body: {
+        job_title: 'Graduate Test Engineer',
+        headcount: 2,
+        required_qualification: 'Bachelor Degree',
+        technical_skills: ['Instrumentation'],
+        expected_intake_date: '2027-06-01',
+      },
+    });
+    assert.equal(empDemand.status, 201);
+    assert.equal(empDemand.json.demand.company_id, empProvision.company.id);
+
+    // 10g. Employer provisioning rolls back newly created company if user insert fails
+    mock.state.failUserInsert = true;
+    const companiesBefore = mock.state.tables.companies.length;
+    await assert.rejects(() =>
+      provisionEmployerAccount({
+        email: 'rollback.hr@example.my',
+        full_name: 'Rollback HR',
+        password: 'EmployerPass2026!',
+        new_company: {
+          name: 'Rollback Test Corp',
+          industry_sector: 'Testing',
+          location: 'KK',
+          contact_person: 'Rollback HR',
+          contact_email: 'rollback.hr@example.my',
+        },
+      })
+    );
+    assert.equal(
+      mock.state.tables.companies.length,
+      companiesBefore,
+      'Failed employer user insert MUST roll back newly created company row'
+    );
+    mock.state.failUserInsert = false;
+  } finally {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SECRET_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    await mock.close();
+  }
+});
+
+test('11. Rate limiter resists client-controlled forwarding header spoofing and prunes expired buckets', async () => {
+  resetAllRateLimits();
+
+  // Attempt to bypass login rate limiting by rotating X-Forwarded-For, X-Real-IP, and Forwarded headers
+  let loginStatus = 0;
+  let retryAfter = '';
+  for (let i = 0; i < 21; i++) {
+    const res = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      headers: {
+        'X-Forwarded-For': `203.0.113.${i + 1}`,
+        'X-Real-IP': `198.51.100.${i + 1}`,
+        Forwarded: `for=192.0.2.${i + 1}`,
+      },
+      body: { email: 'spoof.target@example.my', password: 'WrongPassword1!' },
+    });
+    loginStatus = res.status;
+    retryAfter = res.headers.get('retry-after') || '';
+  }
+  assert.equal(loginStatus, 429);
+  assert.ok(Number(retryAfter) >= 1, '429 response must include Retry-After header');
+
+  // Attempt to bypass registration rate limiting by spoofing X-Forwarded-For headers
+  resetAllRateLimits();
+  let regStatus = 0;
+  for (let i = 0; i < 16; i++) {
+    const res = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      headers: {
+        'X-Forwarded-For': `198.51.100.${i + 10}`,
+        'X-Real-IP': `203.0.113.${i + 10}`,
+      },
+      body: { full_name: 'A', email: 'bad', password: 'short' },
+    });
+    regStatus = res.status;
+  }
+  assert.equal(regStatus, 429);
+
+  // Verify expired buckets are cleaned up deterministically
+  resetAllRateLimits();
+  const baseTime = 1_700_000_000_000;
+  checkRateLimit('temp-key-1', 5, 1000, baseTime);
+  checkRateLimit('temp-key-2', 5, 1000, baseTime);
+  assert.equal(getRateLimitBucketCount(), 2);
+  const removed = pruneExpiredRateLimits(baseTime + 2000);
+  assert.equal(removed, 2);
+  assert.equal(getRateLimitBucketCount(), 0);
+  resetAllRateLimits();
+});
+
+test('12. Per-visitor isolated demo workspaces coexist safely with live Supabase: zero DB leakage, cross-role continuity, reset isolation, and exit cleanup', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const mock = await startMockPostgrestServer();
+  process.env.SUPABASE_URL = mock.url;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_live_demo_isolation_key_12345';
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    // 12a. Register a REAL graduate in Supabase
+    const realReg = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Real Supabase Graduate',
+        email: 'real.supabase.grad@example.my',
+        password: 'RealPassword2026!',
+        institution: 'Universiti Malaysia Sabah (UMS)',
+        programme: 'Data Science',
+        graduation_year: 2026,
+        account_consent: true,
+      },
+    });
+    assert.equal(realReg.status, 201);
+    assert.equal(realReg.json.user.is_demo, false);
+    const realToken = realReg.json.token as string;
+    assert.equal(mock.state.tables.users.length, 1);
+    assert.equal(mock.state.tables.referrals.length, 0);
+
+    // 12b. Visitor A launches Career Centre Officer demo -> strictly isolated from live Supabase
+    const visitorAOfficer = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'cedec_admin', fresh: true },
+    });
+    assert.equal(visitorAOfficer.status, 200);
+    assert.equal(visitorAOfficer.json.user.is_demo, true);
+    const visitorAToken = visitorAOfficer.json.token as string;
+
+    // Health endpoint MUST still report live Supabase connected (is_demo_mode: false)
+    const healthDuringDemo = await apiRequest('/api/health');
+    assert.equal(healthDuringDemo.status, 200);
+    assert.equal(healthDuringDemo.json.database_status, 'supabase_connected');
+    assert.equal(healthDuringDemo.json.is_demo_mode, false);
+
+    // Visitor A MUST NOT see the real Supabase graduate
+    const demoGradsA = await apiRequest('/api/graduates', { token: visitorAToken });
+    assert.equal(demoGradsA.status, 200);
+    assert.ok(
+      !demoGradsA.json.graduates.some((g: any) => g.email === 'real.supabase.grad@example.my'),
+      'Demo workspace must never expose real Supabase graduate records'
+    );
+
+    // Visitor A creates a new referral inside Workspace A
+    const newRefA = await apiRequest('/api/referrals', {
+      method: 'POST',
+      token: visitorAToken,
+      body: {
+        graduate_id: 'grad-aisyah',
+        company_id: 'comp-kibing',
+        recommended_position: 'Isolated Workspace Solar Analyst',
+        cedec_notes: 'Created inside Visitor A workspace only.',
+      },
+    });
+    assert.equal(newRefA.status, 201);
+    // Live Supabase referrals table MUST remain completely untouched (0 rows)
+    assert.equal(mock.state.tables.referrals.length, 0);
+
+    // 12c. Visitor A switches role to Graduate -> preserves Workspace A so the new referral is visible!
+    const visitorAGrad = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      token: visitorAToken,
+      body: { role: 'graduate', fresh: false },
+    });
+    assert.equal(visitorAGrad.status, 200);
+    assert.equal(visitorAGrad.json.user.role, 'graduate');
+    assert.equal(visitorAGrad.json.user.is_demo, true);
+    const visitorAGradToken = visitorAGrad.json.token as string;
+
+    const gradRefsA = await apiRequest('/api/referrals', { token: visitorAGradToken });
+    assert.equal(gradRefsA.status, 200);
+    assert.ok(
+      gradRefsA.json.referrals.some(
+        (r: any) => r.recommended_position === 'Isolated Workspace Solar Analyst'
+      ),
+      'Switching demo role must preserve changes within the same visitor workspace'
+    );
+
+    // 12d. Visitor B launches a fresh Graduate demo -> MUST NOT see Visitor A's referral!
+    const visitorBGrad = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(visitorBGrad.status, 200);
+    const visitorBToken = visitorBGrad.json.token as string;
+    assert.equal(getDemoWorkspaceCount(), 2);
+
+    const gradRefsB = await apiRequest('/api/referrals', { token: visitorBToken });
+    assert.equal(gradRefsB.status, 200);
+    assert.ok(
+      !gradRefsB.json.referrals.some(
+        (r: any) => r.recommended_position === 'Isolated Workspace Solar Analyst'
+      ),
+      'Visitor B demo workspace must be completely isolated from Visitor A'
+    );
+
+    // 12e. Reset Demo Data resets ONLY Visitor A's workspace; non-demo real user is blocked (403)
+    const realResetBlocked = await apiRequest('/api/auth/demo/reset', {
+      method: 'POST',
+      token: realToken,
+    });
+    assert.equal(realResetBlocked.status, 403);
+
+    const resetA = await apiRequest('/api/auth/demo/reset', {
+      method: 'POST',
+      token: visitorAGradToken,
+    });
+    assert.equal(resetA.status, 200);
+    assert.equal(resetA.json.ok, true);
+
+    const gradRefsAfterReset = await apiRequest('/api/referrals', { token: visitorAGradToken });
+    assert.equal(gradRefsAfterReset.status, 200);
+    assert.ok(
+      !gradRefsAfterReset.json.referrals.some(
+        (r: any) => r.recommended_position === 'Isolated Workspace Solar Analyst'
+      ),
+      'Resetting Demo Data must restore initial fictional seed records'
+    );
+
+    // 12f. Real user login while sending a demo cookie STILL authenticates against Supabase!
+    const demoCookie = (visitorAGrad.headers.get('set-cookie') || '').split(';')[0];
+    const realLoginWhileDemoCookie = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      cookie: demoCookie,
+      body: { email: 'real.supabase.grad@example.my', password: 'RealPassword2026!' },
+    });
+    assert.equal(realLoginWhileDemoCookie.status, 200);
+    assert.equal(realLoginWhileDemoCookie.json.user.is_demo, false);
+
+    // 12g. Exit Demo deletes Visitor A's workspace immediately and invalidates Visitor A's token
+    const exitA = await apiRequest('/api/auth/logout', {
+      method: 'POST',
+      token: visitorAGradToken,
+    });
+    assert.equal(exitA.status, 200);
+    assert.equal(getDemoWorkspaceCount(), 1);
+
+    const staleDemoCheck = await apiRequest('/api/graduates', { token: visitorAGradToken });
+    assert.equal(staleDemoCheck.status, 401);
+
+    // Visitor B's workspace remains active and unaffected
+    const visitorBStillOk = await apiRequest('/api/graduates', { token: visitorBToken });
+    assert.equal(visitorBStillOk.status, 200);
+    assert.equal(visitorBStillOk.json.graduates.length, 1);
+
+    // Live Supabase still contains ONLY the single real graduate record
+    assert.equal(mock.state.tables.users.length, 1);
+    assert.equal(mock.state.tables.graduate_profiles.length, 1);
+    assert.equal(mock.state.tables.referrals.length, 0);
+  } finally {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SECRET_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('13. Integer bounds validation, strict 2-hour absolute demo workspace expiry, and superseded workspace cleanup', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  try {
+    // 13a. Reject fractional/out-of-range graduation_year and expected_salary_rm on registration (400)
+    const badGradYear = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Float Year Test',
+        email: 'float.year.test@example.my',
+        password: 'ValidPassword123!',
+        account_consent: true,
+        graduation_year: 2026.5,
+      },
+    });
+    assert.equal(badGradYear.status, 400);
+
+    const overflowSalary = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Overflow Salary Test',
+        email: 'overflow.salary.test@example.my',
+        password: 'ValidPassword123!',
+        account_consent: true,
+        graduation_year: 2026,
+        expected_salary_rm: 9999999999,
+      },
+    });
+    assert.equal(overflowSalary.status, 400);
+
+    // 13b. Reject fractional salary/year on graduate profile update & fractional headcount on demand
+    const demoGrad = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(demoGrad.status, 200);
+    const demoGradToken = demoGrad.json.token as string;
+    const demoGradId = demoGrad.json.profile.id as string;
+
+    const badPatchSalary = await apiRequest(`/api/graduates/${demoGradId}`, {
+      method: 'PATCH',
+      token: demoGradToken,
+      body: { expected_salary_rm: 3250.75 },
+    });
+    assert.equal(badPatchSalary.status, 400);
+
+    const badPatchYear = await apiRequest(`/api/graduates/${demoGradId}`, {
+      method: 'PATCH',
+      token: demoGradToken,
+      body: { graduation_year: 1900 },
+    });
+    assert.equal(badPatchYear.status, 400);
+
+    // Switch to demo employer and reject fractional headcount
+    const demoEmp = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      token: demoGradToken,
+      body: { role: 'employer' },
+    });
+    assert.equal(demoEmp.status, 200);
+    const badDemandHeadcount = await apiRequest('/api/demands', {
+      method: 'POST',
+      token: demoEmp.json.token,
+      body: {
+        job_title: 'Test Role',
+        headcount: 2.5,
+        required_qualification: 'Bachelor Degree',
+        expected_intake_date: 'Q4 2026',
+      },
+    });
+    assert.equal(badDemandHeadcount.status, 400);
+
+    // 13c. Launching a fresh demo session while holding an old demo token immediately deletes old workspace
+    assert.equal(getDemoWorkspaceCount(), 1);
+    const freshDemo = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      token: demoEmp.json.token,
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(freshDemo.status, 200);
+    assert.equal(getDemoWorkspaceCount(), 1);
+    const oldTokenRejected = await apiRequest('/api/graduates', { token: demoEmp.json.token });
+    assert.equal(oldTokenRejected.status, 401);
+
+    // 13d. Strict absolute 2-hour max demo workspace lifetime even if actively accessed mid-session
+    clearAllDemoWorkspaces();
+    const t0 = 1_700_000_000_000;
+    const wsId = createDemoWorkspace(t0);
+    // Accessed at 1h 50m -> still alive
+    assert.equal(hasDemoWorkspace(wsId, t0 + 110 * 60 * 1000), true);
+    // At 2h 01m from creation (only 11 minutes since last access!) -> MUST be expired
+    assert.equal(hasDemoWorkspace(wsId, t0 + DEMO_WORKSPACE_TTL_MS + 60 * 1000), false);
+    assert.equal(getDemoWorkspaceCount(), 0);
+
+    // Also verify pruneExpiredDemoWorkspaces cleans up aged workspaces
+    const ws2 = createDemoWorkspace(t0);
+    assert.equal(hasDemoWorkspace(ws2, t0 + 60 * 60 * 1000), true);
+    assert.equal(pruneExpiredDemoWorkspaces(t0 + DEMO_WORKSPACE_TTL_MS + 1), 1);
+    assert.equal(getDemoWorkspaceCount(), 0);
+  } finally {
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+  }
+});
+

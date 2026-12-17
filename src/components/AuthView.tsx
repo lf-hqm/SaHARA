@@ -32,6 +32,7 @@ interface AuthViewProps {
   focusDemo?: boolean;
   onBackHome: () => void;
   onStartGraduateWizard: () => void;
+  onOpenDemoModal: (initialRole?: UserRole) => void;
   onAuthenticated: (auth: AuthResponse) => void;
 }
 
@@ -43,6 +44,7 @@ export function AuthView({
   focusDemo = false,
   onBackHome,
   onStartGraduateWizard,
+  onOpenDemoModal,
   onAuthenticated,
 }: AuthViewProps) {
   const t = TRANSLATIONS[locale];
@@ -509,6 +511,34 @@ export function AuthView({
                   )}
                 </section>
               )}
+
+              {/* Discreet Demo Account Access (opens the shared DemoRoleModal) */}
+              <section
+                aria-labelledby="signin-demo-heading"
+                className="flex flex-col gap-3 rounded-2xl border border-[#DFE5EB] bg-white p-5 shadow-2xs sm:flex-row sm:items-center sm:justify-between"
+              >
+                <div className="flex items-start gap-3">
+                  <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#FFF8E6] text-[#B7791F]">
+                    <PlayCircle className="h-5 w-5" aria-hidden="true" />
+                  </span>
+                  <div>
+                    <h2 id="signin-demo-heading" className="text-sm font-bold text-[#0D2942] sm:text-base">
+                      {t.demoModal.signInHeading}
+                    </h2>
+                    <p className="mt-0.5 text-xs sm:text-sm text-[#607080]">
+                      {t.demoModal.signInDesc}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onOpenDemoModal(selectedRole || undefined)}
+                  className="sahara-btn-interactive inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 rounded-[10px] border border-[#008278] bg-[#E6F7F5] px-4 py-2.5 text-sm font-semibold text-[#0D2942] hover:bg-[#008278] hover:text-white transition-colors shrink-0 cursor-pointer"
+                >
+                  <PlayCircle className="h-4 w-4 shrink-0" aria-hidden="true" />
+                  <span>{t.demoModal.signInBtn}</span>
+                </button>
+              </section>
 
               {!isDemoMode && (
                 <div className="flex items-start gap-2.5 rounded-xl border border-[#BEECE8] bg-white p-4 text-xs text-[#607080]">

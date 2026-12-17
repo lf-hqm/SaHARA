@@ -35,6 +35,7 @@ import type {
   PublicUser,
   Referral,
   ReferralStatus,
+  UserRole,
 } from '../shared/types';
 import {
   DemoModeBanner,
@@ -61,6 +62,11 @@ interface EmployerPortalProps {
   onLocaleChange: (loc: Locale) => void;
   onOpenTour: () => void;
   onLogout: () => void;
+  onSwitchDemoRole?: (role: UserRole) => void;
+  onResetDemo?: () => void;
+  demoBusy?: boolean;
+  demoNotice?: string;
+  onDismissDemoNotice?: () => void;
 }
 
 export function EmployerPortal({
@@ -71,7 +77,13 @@ export function EmployerPortal({
   onLocaleChange,
   onOpenTour,
   onLogout,
+  onSwitchDemoRole,
+  onResetDemo,
+  demoBusy = false,
+  demoNotice = '',
+  onDismissDemoNotice,
 }: EmployerPortalProps) {
+  const isDemoSession = Boolean(user.is_demo);
   const t = TRANSLATIONS[locale];
   const ep = t.employerPortal;
   const gp = t.gradPortal;
@@ -141,6 +153,15 @@ export function EmployerPortal({
   useEffect(() => {
     loadAll();
   }, []);
+
+  useEffect(() => {
+    if (!mobileMoreOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMobileMoreOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMoreOpen]);
 
   const handleUpdateReferral = async (refId: string, status: ReferralStatus) => {
     setUpdatingRefId(refId);
@@ -292,7 +313,18 @@ export function EmployerPortal({
 
   return (
     <div className="min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0">
-      {health.is_demo_mode && <DemoModeBanner locale={locale} />}
+      {isDemoSession && (
+        <DemoModeBanner
+          locale={locale}
+          currentRole={user.role}
+          onSwitchDemoRole={onSwitchDemoRole}
+          onResetDemo={onResetDemo}
+          onExitDemo={onLogout}
+          demoBusy={demoBusy}
+          demoNotice={demoNotice}
+          onDismissDemoNotice={onDismissDemoNotice}
+        />
+      )}
 
       <div className="flex min-h-screen">
         {/* Desktop Sidebar */}
@@ -342,7 +374,7 @@ export function EmployerPortal({
           <div className="space-y-3 border-t border-[#DFE5EB] pt-4">
             <LanguageToggle locale={locale} onLocaleChange={onLocaleChange} />
             <StorageStatusNote
-              isDemoMode={health.is_demo_mode}
+              isDemoMode={isDemoSession}
               storageLabel={health.storage_label}
               locale={locale}
             />
@@ -731,6 +763,7 @@ export function EmployerPortal({
                             type="number"
                             min={1}
                             max={200}
+                            step={1}
                             required
                             value={reqForm.headcount}
                             onChange={(e) =>
@@ -1122,7 +1155,7 @@ export function EmployerPortal({
 
             <div className="border-t border-slate-100 pt-3 space-y-3">
               <StorageStatusNote
-                isDemoMode={health.is_demo_mode}
+                isDemoMode={isDemoSession}
                 storageLabel={health.storage_label}
                 locale={locale}
               />
