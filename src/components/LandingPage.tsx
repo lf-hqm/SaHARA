@@ -16,7 +16,7 @@ import {
 import { TRANSLATIONS, type Locale } from '../shared/i18n';
 import { computeHeroParallaxOffset, prefersReducedMotionNow } from '../shared/motion';
 import type { UserRole } from '../shared/types';
-import { LanguageToggle, SaharaBrandMark } from './SharedUI';
+import { LanguageToggle, SaharaBrandMark, SocialMediaLinks } from './SharedUI';
 import { ScrollReveal } from './ScrollReveal';
 import heroCampusImg from '../assets/images/sahara_hero_campus_1797362364242.jpg';
 
@@ -736,27 +736,38 @@ export function LandingPage({
 
       {/* Dark Navy Institutional Footer */}
       <ScrollReveal as="footer" variant="fade" className="border-t border-[#173B56] bg-[#081F33] py-12 text-white">
-        <div className="mx-auto flex max-w-7xl flex-col gap-6 px-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8">
-          <div className="space-y-2">
-            <SaharaBrandMark locale={locale} size="md" showSubtitle variant="dark" />
-            <p className="text-sm font-medium text-[#7BE3DA]">{t.brandTagline}</p>
-            <p className="text-xs text-[#B8C7D6]">{t.footer.credit}</p>
+        <div className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8">
+          <div className="flex flex-col gap-6 sm:flex-row sm:items-center sm:justify-between">
+            <div className="space-y-2">
+              <SaharaBrandMark locale={locale} size="md" showSubtitle variant="dark" />
+              <p className="text-sm font-medium text-[#7BE3DA]">{t.brandTagline}</p>
+              <p className="text-xs text-[#B8C7D6]">{t.footer.credit}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-[#D6E3EE]">
+              <button
+                type="button"
+                onClick={onStartGraduateSignup}
+                className="sahara-btn-interactive inline-flex min-h-11 items-center rounded-lg bg-[#008278] px-4 py-2 font-semibold text-white hover:bg-[#00998D] cursor-pointer"
+              >
+                {t.hero.primaryCta}
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenAuth(undefined, false)}
+                className="inline-flex min-h-11 items-center px-2 font-medium text-[#E2EBF3] transition-colors duration-150 hover:text-white hover:underline cursor-pointer"
+              >
+                {t.nav.signIn}
+              </button>
+            </div>
           </div>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-[#D6E3EE]">
-            <button
-              type="button"
-              onClick={onStartGraduateSignup}
-              className="sahara-btn-interactive inline-flex min-h-11 items-center rounded-lg bg-[#008278] px-4 py-2 font-semibold text-white hover:bg-[#00998D] cursor-pointer"
-            >
-              {t.hero.primaryCta}
-            </button>
-            <button
-              type="button"
-              onClick={() => onOpenAuth(undefined, false)}
-              className="inline-flex min-h-11 items-center px-2 font-medium text-[#E2EBF3] transition-colors duration-150 hover:text-white hover:underline cursor-pointer"
-            >
-              {t.nav.signIn}
-            </button>
+          <div className="mt-8 flex flex-col gap-3 border-t border-[#173B56] pt-6 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-xs font-semibold uppercase tracking-wider text-[#7BE3DA]">
+                {t.social.connectHeading}
+              </p>
+              <p className="mt-0.5 text-xs text-[#B8C7D6]">{t.social.connectSubtext}</p>
+            </div>
+            <SocialMediaLinks locale={locale} placement="landing_footer" variant="dark" />
           </div>
         </div>
       </ScrollReveal>

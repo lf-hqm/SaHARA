@@ -201,6 +201,18 @@ const EN_DICT = {
     credit:
       'Developed by KiNaTECH (Group 4) · Universiti Malaysia Sabah · KT34302 Technopreneurship',
   },
+  social: {
+    connectHeading: 'Connect with Us',
+    connectSubtext: 'Official KiNaTECH channels · @sahara_kinatech',
+    stayConnectedHeading: 'Stay Connected with SaHARA',
+    stayConnectedDesc:
+      'Follow our official channels for career opportunities, announcements and platform updates.',
+    portalCompactDesc: 'Official SaHARA announcements and platform updates (@sahara_kinatech).',
+    navAria: 'Official SaHARA social media channels',
+    followTikTok: 'Follow SaHARA on TikTok (@sahara_kinatech)',
+    followInstagram: 'Follow SaHARA on Instagram (@sahara_kinatech)',
+    followWhatsApp: 'Follow the official SaHARA WhatsApp Channel',
+  },
   gradNav: {
     home: 'Dashboard',
     homeShort: 'Dashboard',
@@ -346,6 +358,11 @@ const EN_DICT = {
     createPasswordLabel: 'Create Password',
     createPasswordPlaceholder: 'At least 8 characters with letters and numbers',
     createPasswordHint: 'Use at least 8 characters with at least one letter and one number.',
+    confirmPasswordLabel: 'Confirm Password',
+    confirmPasswordPlaceholder: 'Re-enter your password',
+    passwordsMatch: 'Passwords match.',
+    showConfirmPasswordAria: 'Show confirm password',
+    hideConfirmPasswordAria: 'Hide confirm password',
     phoneLabel: 'Phone Number',
     optionalTag: '(Optional)',
     phonePlaceholder: 'e.g., 013-8824190',
@@ -477,13 +494,19 @@ const EN_DICT = {
       'Welcome, {name}. You can update your skills, confirm your employment status, view referrals from your career centre, or print your reusable résumé at any time.',
     doneCta: 'Go to My Dashboard',
     errName: 'Please enter your full name.',
+    errEmailRequired: 'Please enter your personal email address.',
     errEmail: 'Please enter a valid personal email address.',
+    errPasswordRequired: 'Please create a password.',
     errPassword:
       'Please create a password with at least 8 characters, including letters and numbers.',
+    errConfirmPasswordRequired: 'Please confirm your password.',
+    errPasswordMismatch: 'Passwords do not match.',
     errInstitution: 'Please enter your university, polytechnic, or college name.',
     errQualification: 'Please choose your qualification level.',
     errProgramme: 'Please enter your programme or field of study.',
     errGradYear: 'Please select your graduation or expected graduation year.',
+    errExpectedSalary:
+      'Please enter a whole-number monthly salary between RM 0 and RM 1,000,000.',
     errPortfolio: 'Please enter a valid portfolio web address.',
     errConsent: 'Please review and agree to how your information will be used before finishing.',
     errSaveProfile: 'We could not save your profile right now. Please try again.',
@@ -773,6 +796,11 @@ const EN_DICT = {
     companyAddedMsg:
       'Company added under Pending Review. Complete background and LOI review before referrals.',
     companyAddErr: 'Could not add company record.',
+    errCompanyName: 'Please enter the company name (at least 2 characters).',
+    errIndustrySector: 'Please enter the industry sector (at least 2 characters).',
+    errCompanyLocation: 'Please enter the company location (at least 2 characters).',
+    errContactPerson: 'Please enter the HR or contact person name.',
+    errContactEmail: 'Please enter a valid contact email address.',
     companyTabsAria: 'Company verification categories',
     tabVerified: 'Verified ({count})',
     tabPending: 'Pending Review ({count})',
@@ -995,6 +1023,8 @@ const EN_DICT = {
     sendingRequest: 'Sending request...',
     submitRequestBtn: 'Submit',
     errJobTitle: 'Please enter a job title for your request.',
+    errHeadcount: 'Please enter a whole number between 1 and 200.',
+    errRequiredQual: 'Please select the required qualification.',
     errIntakeDate: 'Please select your expected intake date.',
     requestSentBanner:
       'Your graduate talent request has been sent. The career centre will review it and coordinate verified referrals.',
@@ -1038,64 +1068,142 @@ const EN_DICT = {
       'Use the EN | BM language selector in the navigation bar at any time to switch between English and Bahasa Melayu.',
   },
   tour: {
-    stepHeader: 'Guided Tour · Step {current} of {total}',
+    stepHeader: 'Step {current} of {total}',
+    welcomeHeader: 'Guided Tour · Step {current} of {total}',
     closeAria: 'Close guided tour',
-    helpfulNote: 'Helpful note:',
+    dialogAria: 'SaHARA interactive guided tour',
+    progressAria: 'Guided tour progress',
+    highlightedBadge: 'Highlighted section',
+    unsavedNavPausedNote:
+      'Navigation to another tab is paused so your unsaved edits remain safely intact.',
+    helpfulNote: 'Helpful tip:',
     skipTour: 'Skip Tour',
-    previous: 'Previous',
+    previous: 'Back',
     next: 'Next',
-    finishTour: 'Finish Tour',
-    graduate: [
-      {
-        title: '1. Complete your career profile in 4 short tabs',
-        body: 'Use your Dashboard checklist or My Profile to fill in your education, skills, project, and job preferences one short tab at a time—no more repeating the same forms.',
-        tip: 'You can skip Final-Year Project or Internship if your course did not include one, and leave expected salary blank if unsure.',
+    startTour: 'Start Tour',
+    finishTour: 'Finish',
+    steps: {
+      grad_welcome: {
+        title: 'Welcome to SaHARA!',
+        body: "Welcome to SaHARA! Let's explore how to build your talent profile and discover career opportunities.",
+        tip: 'This quick walkthrough is instructional only—nothing is submitted or changed while you explore.',
       },
-      {
-        title: '2. Keep your employment status up to date',
-        body: 'Open Employment Status anytime to pick your current situation—seeking employment, employed in or outside your field, self-employed/gig work, or continuing studies.',
-        tip: 'Freelancing, gig projects, and family business work are recognised as valid employment.',
+      grad_dashboard: {
+        title: 'Your Graduate Dashboard',
+        body: 'Track your profile completion percentage, current employment status, active career centre referrals, and Getting Started checklist at a glance.',
+        tip: 'Tap any incomplete checklist item to jump directly to the profile tab that needs attention.',
       },
-      {
-        title: '3. Track referrals and save your PDF résumé',
-        body: 'Check My Referrals to follow recommendations sent by your career centre to verified companies, and open My Résumé to save a clean PDF copy.',
-        tip: 'Your email and phone number are never shared with unapproved companies.',
+      grad_personal_academic: {
+        title: 'Personal & Academic Profile',
+        body: 'Keep your contact information, institution, qualification level, programme, and graduation cohort up to date in one reusable record.',
+        tip: 'Completing this once removes the need to re-fill repetitive forms for career centre referrals.',
       },
-    ],
-    cedec_admin: [
-      {
-        title: '1. Scan graduates like a spreadsheet',
-        body: 'Open Graduate Database to search and filter by course, graduation year, or skill in a familiar spreadsheet table (or switch to Cards anytime).',
-        tip: 'Start on Overview to see "What Needs Your Attention Today" and jump straight to pending reviews.',
+      grad_skills_competency: {
+        title: 'Skills & Competency Profile',
+        body: 'Add your technical skills, practical lab or workshop tools, soft skills, and certifications—plus Final-Year Project or internship details under the next tab—to strengthen talent matching.',
+        tip: 'Use the quick suggestion tags for your discipline or type any tool you have used and press Enter.',
       },
-      {
-        title: '2. Approve companies before referring',
-        body: 'Under Verified Companies, complete the short approval checklist (background review, signed LOI reference, and safety notes) so officers can refer graduates safely.',
-        tip: 'Unapproved or revoked companies are automatically locked in the referral workflow.',
+      grad_resume: {
+        title: 'Auto-Generated Résumé',
+        body: 'Your saved profile automatically populates a clean, structured résumé ready for Print or Save as PDF.',
+        tip: 'Any edits you save in My Profile immediately refresh your résumé layout.',
       },
-      {
-        title: '3. Send 3-step referrals & download Excel spreadsheets',
-        body: 'Click Refer on any graduate to recommend them to a verified company in 3 quick steps, or open Reports to download a clean CSV for Microsoft Excel or Google Sheets.',
-        tip: 'Duplicate emails are removed automatically and exported spreadsheets are formula-safe.',
+      grad_referrals: {
+        title: 'Career Referrals',
+        body: 'Review formal job recommendations sent by your career centre to verified employers and follow every progress stage from Referred to Placed.',
+        tip: 'Your email and phone number are only shared with verified companies approved by your career centre.',
       },
-    ],
-    employer: [
-      {
-        title: '1. Review recommended graduates',
-        body: 'Open Graduate Referral to view candidates formally recommended to your company, complete with skills, final-year project details, and permitted contact information.',
-        tip: 'Picking a new progress stage in the dropdown saves automatically and informs both the career centre and graduate.',
+      grad_employment: {
+        title: 'Employment Status',
+        body: 'Keep your current status updated—whether seeking employment, working in or outside your field, doing freelance/gig work, or continuing studies.',
+        tip: 'Accurate status updates help your career centre prioritise active job seekers and report graduate outcomes fairly.',
       },
-      {
-        title: '2. Share upcoming hiring needs early',
-        body: 'Use Hiring Requests to tell the career centre about upcoming roles ahead of your intake date so officers can match ready local graduates.',
-        tip: 'Include the number of candidates needed, expected start date, and key practical skills.',
+      grad_help: {
+        title: 'Help, Privacy & Tour Replay',
+        body: 'Manage your optional masked employer preview preference, review key platform terms, or replay this guided tour anytime from Help & Settings or the navigation menu.',
+        tip: 'You can switch between English and Bahasa Melayu at any time using the EN | BM selector.',
       },
-      {
-        title: '3. Explore optional Talent Search preview',
-        body: 'Talent Search lets you test skill filtering over graduates who opted in to masked browsing—contact details stay hidden until the career centre approves a formal referral.',
-        tip: 'Company verification is managed strictly by the career centre.',
+      cedec_welcome: {
+        title: 'Welcome to SaHARA!',
+        body: "Welcome to SaHARA! Let's explore how to manage graduate talent, industry partners and career referrals.",
+        tip: 'This walkthrough highlights existing institutional tools without modifying any live or demo records.',
       },
-    ],
+      cedec_overview: {
+        title: 'Dashboard Overview',
+        body: 'Monitor institutional headline metrics—total graduate profiles, active job seekers, referrals in progress, and companies awaiting verification—alongside today’s priority tasks.',
+        tip: 'Click any item under What Needs Your Attention Today to jump straight to that queue.',
+      },
+      cedec_graduates: {
+        title: 'Graduate Database',
+        body: 'Browse registered graduates in a familiar spreadsheet table or switch to Card view, inspect full competency profiles, and initiate referrals directly from any row.',
+        tip: 'Click View Profile on any graduate to inspect education, skills, projects, and referral history in a side drawer.',
+      },
+      cedec_search_filter: {
+        title: 'Search & Filtering',
+        body: 'Search graduates by name, programme, or skill, and combine cohort year, employment status, and More Filters (institution, qualification, location) to shortlist suitable candidates quickly.',
+        tip: 'Use the Needs Update status filter to follow up with graduates whose profiles are incomplete or outdated.',
+      },
+      cedec_partners: {
+        title: 'Industry Partners & Verification',
+        body: 'Review Verified, Pending, and Revoked employers, record background checks and signed Letter of Intent (LOI) references, and approve partners before referrals are enabled.',
+        tip: 'Unapproved or revoked companies are automatically blocked from receiving graduate referrals.',
+      },
+      cedec_matching: {
+        title: 'Employer Requests & Talent Matching',
+        body: 'Review incoming employer hiring requirements—roles, headcount, required skills, and intake dates—and launch Search Matching Graduates to filter matching candidates in the Graduate Database.',
+        tip: 'Update request statuses as you move from Under Review to Matching In Progress and Fulfilled.',
+      },
+      cedec_referrals: {
+        title: 'Guided Graduate Referrals',
+        body: 'Use the 3-step referral workflow to select a graduate, pick an approved company, add officer notes, and track every referral stage in the Referral Log below.',
+        tip: 'Only verified employers with active approval appear in the referral selector.',
+      },
+      cedec_employment: {
+        title: 'Employment Tracking & Reports',
+        body: 'Track graduate employment and gig-work outcomes directly from the Overview breakdown chart, and open Reports to export clean, formula-safe CSV spreadsheets for Excel or Google Sheets.',
+        tip: 'Self-employed, freelance, and gig work are tracked transparently alongside traditional employment.',
+      },
+      cedec_help: {
+        title: 'Help & Tour Replay',
+        body: 'Replay this guided tour whenever needed from Help & Settings, the sidebar Guided Tour button, or the mobile menu.',
+        tip: 'Use the EN | BM language selector anytime to switch interface languages seamlessly.',
+      },
+      emp_welcome: {
+        title: 'Welcome to SaHARA!',
+        body: "Welcome to SaHARA! Let's explore how to manage recruitment requirements and review suitable graduate referrals.",
+        tip: 'This walkthrough is read-only and will not submit requests or alter candidate statuses.',
+      },
+      emp_company: {
+        title: 'Company Profile & Verification',
+        body: 'View your organisation’s verified status, institutional LOI reference, industry sector, location, and primary contact on file with the career centre.',
+        tip: 'Company verification is maintained by the career centre to ensure safe, trusted graduate referrals.',
+      },
+      emp_requirements: {
+        title: 'Recruitment Requirements',
+        body: 'Submit Hiring Requests with the job title, headcount, qualification, required technical skills, and expected intake date so career officers can match ready Sabah graduates.',
+        tip: 'Sharing intake needs early gives career centres time to shortlist and refer matching candidates.',
+      },
+      emp_referrals: {
+        title: 'Candidate Referrals',
+        body: 'Access graduates formally recommended to your organisation by the career centre. You can also explore optional masked Talent Search previews from the sidebar.',
+        tip: 'Only candidates formally referred to your verified company include permitted contact details.',
+      },
+      emp_candidate_info: {
+        title: 'Authorised Candidate Information',
+        body: 'Review each referred candidate’s qualifications, technical skills, Final-Year Project details, career centre notes, and permitted contact details in one structured card.',
+        tip: 'If you have not received referrals yet, recommended candidates will appear here automatically once matched by the career centre.',
+      },
+      emp_recruitment_status: {
+        title: 'Managing Recruitment Status',
+        body: 'Update each candidate’s progress stage—Shortlisted, Interview Scheduled, Offer Extended, Placed, or Declined—and save brief recruitment notes to keep both the career centre and graduate informed.',
+        tip: 'Avoid entering sensitive personal ID numbers such as MyKad in recruitment notes.',
+      },
+      emp_help: {
+        title: 'Help & Tour Replay',
+        body: 'Replay this Employer Portal walkthrough anytime from Help, the sidebar Guided Tour control, or the mobile menu.',
+        tip: 'Switch between English and Bahasa Melayu anytime using the EN | BM language toggle.',
+      },
+    },
   },
   sharedUi: {
     startingApp: 'Starting SaHARA...',
@@ -1390,6 +1498,18 @@ const BM_DICT: TranslationDictionary = {
     credit:
       'Dibangunkan oleh KiNaTECH (Kumpulan 4) · Universiti Malaysia Sabah · KT34302 Keusahawanan Teknologi',
   },
+  social: {
+    connectHeading: 'Hubungi Kami',
+    connectSubtext: 'Saluran rasmi KiNaTECH · @sahara_kinatech',
+    stayConnectedHeading: 'Kekal Berhubung dengan SaHARA',
+    stayConnectedDesc:
+      'Ikuti saluran rasmi kami untuk peluang kerjaya, pengumuman dan perkembangan terkini platform.',
+    portalCompactDesc: 'Pengumuman rasmi dan perkembangan terkini SaHARA (@sahara_kinatech).',
+    navAria: 'Saluran media sosial rasmi SaHARA',
+    followTikTok: 'Ikuti SaHARA di TikTok (@sahara_kinatech)',
+    followInstagram: 'Ikuti SaHARA di Instagram (@sahara_kinatech)',
+    followWhatsApp: 'Ikuti Saluran WhatsApp rasmi SaHARA',
+  },
   gradNav: {
     home: 'Papan Pemuka',
     homeShort: 'Utama',
@@ -1537,6 +1657,11 @@ const BM_DICT: TranslationDictionary = {
     createPasswordPlaceholder: 'Sekurang-kurangnya 8 aksara dengan huruf dan nombor',
     createPasswordHint:
       'Gunakan sekurang-kurangnya 8 aksara dengan sekurang-kurangnya satu huruf dan satu nombor.',
+    confirmPasswordLabel: 'Sahkan Kata Laluan',
+    confirmPasswordPlaceholder: 'Masukkan semula kata laluan anda',
+    passwordsMatch: 'Kata laluan sepadan.',
+    showConfirmPasswordAria: 'Papar pengesahan kata laluan',
+    hideConfirmPasswordAria: 'Sembunyikan pengesahan kata laluan',
     phoneLabel: 'Nombor Telefon',
     optionalTag: '(Pilihan)',
     phonePlaceholder: 'cth., 013-8824190',
@@ -1669,13 +1794,19 @@ const BM_DICT: TranslationDictionary = {
       'Selamat datang, {name}. Anda boleh mengemas kini kemahiran, mengesahkan status pekerjaan, melihat rujukan daripada pusat kerjaya atau mencetak resume anda pada bila-bila masa.',
     doneCta: 'Ke Papan Pemuka Saya',
     errName: 'Sila masukkan nama penuh anda.',
+    errEmailRequired: 'Sila masukkan alamat e-mel peribadi anda.',
     errEmail: 'Sila masukkan alamat e-mel peribadi yang sah.',
+    errPasswordRequired: 'Sila cipta kata laluan.',
     errPassword:
       'Sila cipta kata laluan sekurang-kurangnya 8 aksara yang mengandungi huruf dan nombor.',
+    errConfirmPasswordRequired: 'Sila sahkan kata laluan anda.',
+    errPasswordMismatch: 'Kata laluan tidak sepadan.',
     errInstitution: 'Sila masukkan nama universiti, politeknik atau kolej anda.',
     errQualification: 'Sila pilih tahap kelayakan anda.',
     errProgramme: 'Sila masukkan program atau bidang pengajian anda.',
     errGradYear: 'Sila pilih tahun graduasi atau jangkaan tahun graduasi anda.',
+    errExpectedSalary:
+      'Sila masukkan jangkaan gaji bulanan dalam nombor bulat antara RM 0 hingga RM 1,000,000.',
     errPortfolio: 'Sila masukkan alamat web portfolio yang sah.',
     errConsent:
       'Sila semak dan bersetuju dengan cara maklumat anda digunakan sebelum melengkapkan pendaftaran.',
@@ -1969,6 +2100,11 @@ const BM_DICT: TranslationDictionary = {
     companyAddedMsg:
       'Syarikat ditambah di bawah Menunggu Semakan. Lengkapkan semakan latar belakang dan LOI sebelum membuat rujukan.',
     companyAddErr: 'Tidak dapat menambah rekod syarikat.',
+    errCompanyName: 'Sila masukkan nama syarikat (sekurang-kurangnya 2 aksara).',
+    errIndustrySector: 'Sila masukkan sektor industri (sekurang-kurangnya 2 aksara).',
+    errCompanyLocation: 'Sila masukkan lokasi syarikat (sekurang-kurangnya 2 aksara).',
+    errContactPerson: 'Sila masukkan nama pegawai HR atau orang hubungan.',
+    errContactEmail: 'Sila masukkan alamat e-mel perhubungan yang sah.',
     companyTabsAria: 'Kategori pengesahan syarikat',
     tabVerified: 'Disahkan ({count})',
     tabPending: 'Menunggu Semakan ({count})',
@@ -2191,6 +2327,8 @@ const BM_DICT: TranslationDictionary = {
     sendingRequest: 'Menghantar permintaan...',
     submitRequestBtn: 'Hantar',
     errJobTitle: 'Sila masukkan nama jawatan bagi permintaan anda.',
+    errHeadcount: 'Sila masukkan nombor bulat antara 1 hingga 200.',
+    errRequiredQual: 'Sila pilih kelayakan yang diperlukan.',
     errIntakeDate: 'Sila pilih tarikh jangkaan kemasukan anda.',
     requestSentBanner:
       'Permintaan bakat graduan anda telah dihantar. Pusat kerjaya akan menyemaknya dan menyelaraskan rujukan yang disahkan.',
@@ -2234,64 +2372,142 @@ const BM_DICT: TranslationDictionary = {
       'Gunakan pemilih bahasa EN | BM pada bar navigasi pada bila-bila masa untuk bertukar antara English dan Bahasa Melayu.',
   },
   tour: {
-    stepHeader: 'Panduan Ringkas · Langkah {current} daripada {total}',
-    closeAria: 'Tutup panduan ringkas',
-    helpfulNote: 'Nota berguna:',
+    stepHeader: 'Langkah {current} daripada {total}',
+    welcomeHeader: 'Panduan Interaktif · Langkah {current} daripada {total}',
+    closeAria: 'Tutup panduan interaktif',
+    dialogAria: 'Panduan interaktif SaHARA',
+    progressAria: 'Kemajuan panduan interaktif',
+    highlightedBadge: 'Bahagian diserlahkan',
+    unsavedNavPausedNote:
+      'Navigasi ke tab lain dijeda supaya perubahan anda yang belum disimpan kekal selamat.',
+    helpfulNote: 'Petua berguna:',
     skipTour: 'Langkau Panduan',
-    previous: 'Sebelumnya',
+    previous: 'Kembali',
     next: 'Seterusnya',
-    finishTour: 'Tamatkan Panduan',
-    graduate: [
-      {
-        title: '1. Lengkapkan profil kerjaya anda dalam 4 tab ringkas',
-        body: 'Gunakan senarai semak Papan Pemuka atau Profil Saya untuk mengisi pendidikan, kemahiran, projek dan keutamaan pekerjaan satu tab pada satu masa—tidak perlu mengisi borang berulang kali.',
-        tip: 'Anda boleh melangkau Projek Tahun Akhir atau Latihan Industri jika kursus anda tidak merangkuminya, dan biarkan jangkaan gaji kosong jika tidak pasti.',
+    startTour: 'Mulakan Panduan',
+    finishTour: 'Tamat',
+    steps: {
+      grad_welcome: {
+        title: 'Selamat Datang ke SaHARA!',
+        body: 'Selamat datang ke SaHARA! Mari terokai cara membina profil bakat anda dan meneroka peluang kerjaya.',
+        tip: 'Panduan ringkas ini bersifat penerangan sahaja—tiada borang akan dihantar atau data diubah semasa anda meneroka.',
       },
-      {
-        title: '2. Pastikan status pekerjaan anda sentiasa dikemas kini',
-        body: 'Buka Status Pekerjaan pada bila-bila masa untuk memilih situasi semasa anda—sedang mencari pekerjaan, bekerja dalam atau di luar bidang, bekerja sendiri/kerja gig atau melanjutkan pengajian.',
-        tip: 'Kerja bebas, projek gig dan perniagaan keluarga diiktiraf sebagai pekerjaan yang sah.',
+      grad_dashboard: {
+        title: 'Papan Pemuka Graduan Anda',
+        body: 'Pantau peratusan kelengkapan profil, status pekerjaan semasa, rujukan pusat kerjaya yang aktif serta Senarai Semak Permulaan dalam satu paparan ringkas.',
+        tip: 'Ketik mana-mana item senarai semak yang belum lengkap untuk terus ke tab profil berkaitan.',
       },
-      {
-        title: '3. Pantau rujukan dan simpan resume PDF anda',
-        body: 'Semak Rujukan Saya untuk mengikuti syor yang dihantar oleh pusat kerjaya kepada syarikat yang disahkan, dan buka Resume Saya untuk menyimpan salinan PDF yang kemas.',
-        tip: 'E-mel dan nombor telefon anda tidak pernah dikongsi dengan syarikat yang belum disahkan.',
+      grad_personal_academic: {
+        title: 'Profil Peribadi & Akademik',
+        body: 'Pastikan maklumat perhubungan, institusi, tahap kelayakan, program pengajian dan kohort graduasi anda sentiasa dikemas kini dalam satu rekod boleh guna semula.',
+        tip: 'Melengkapkan profil sekali sahaja mengelakkan anda daripada mengisi borang yang sama berulang kali.',
       },
-    ],
-    cedec_admin: [
-      {
-        title: '1. Semak graduan semudah hamparan data',
-        body: 'Buka Pangkalan Data Graduan untuk mencari dan menapis mengikut program, tahun graduasi atau kemahiran dalam jadual yang mesra pengguna (atau tukar ke paparan Kad pada bila-bila masa).',
-        tip: 'Mulakan di Ringkasan untuk melihat "Perkara yang Memerlukan Perhatian Hari Ini" dan terus ke semakan tertangguh.',
+      grad_skills_competency: {
+        title: 'Profil Kemahiran & Kompetensi',
+        body: 'Tambah kemahiran teknikal, kemahiran praktikal makmal atau bengkel, kemahiran insaniah dan pensijilan—serta Projek Tahun Akhir atau latihan industri di tab seterusnya—bagi memperkukuh padanan bakat.',
+        tip: 'Gunakan cadangan kemahiran mengikut bidang anda atau taip sebarang alat yang pernah digunakan dan tekan Enter.',
       },
-      {
-        title: '2. Sahkan syarikat sebelum membuat rujukan',
-        body: 'Di bawah Syarikat yang Disahkan, lengkapkan senarai semak pengesahan ringkas (semakan latar belakang, rujukan Surat Hasrat (LOI) dan nota keselamatan) supaya pegawai dapat merujuk graduan dengan selamat.',
-        tip: 'Syarikat yang belum disahkan atau dibatalkan dikunci secara automatik dalam aliran kerja rujukan.',
+      grad_resume: {
+        title: 'Resume Dijana Automatik',
+        body: 'Maklumat profil yang disimpan akan menjana resume berstruktur secara automatik yang sedia untuk dicetak atau disimpan sebagai PDF.',
+        tip: 'Sebarang pengemaskinian yang disimpan dalam Profil Saya akan mengemas kini susun atur resume anda serta-merta.',
       },
-      {
-        title: '3. Hantar rujukan 3 langkah & muat turun laporan Excel',
-        body: 'Klik Rujuk pada mana-mana graduan untuk mengesyorkan mereka kepada syarikat yang disahkan dalam 3 langkah pantas, atau buka Laporan untuk memuat turun fail CSV sedia Microsoft Excel atau Google Sheets.',
-        tip: 'E-mel pendua dibuang secara automatik dan hamparan yang dieksport selamat daripada suntikan formula.',
+      grad_referrals: {
+        title: 'Rujukan Kerjaya',
+        body: 'Semak syor pekerjaan rasmi yang dihantar oleh pusat kerjaya kepada majikan yang disahkan dan ikuti setiap peringkat daripada Dirujuk hingga Berjaya Mendapat Pekerjaan.',
+        tip: 'E-mel dan nombor telefon anda hanya dikongsi dengan syarikat yang disahkan oleh pusat kerjaya anda.',
       },
-    ],
-    employer: [
-      {
-        title: '1. Semak graduan yang disyorkan',
-        body: 'Buka Rujukan Graduan untuk melihat calon yang disyorkan secara rasmi kepada syarikat anda, lengkap dengan kemahiran, projek tahun akhir dan maklumat perhubungan yang dibenarkan.',
-        tip: 'Memilih peringkat perkembangan baharu dalam senarai akan disimpan secara automatik serta memaklumkan pusat kerjaya dan graduan.',
+      grad_employment: {
+        title: 'Status Pekerjaan',
+        body: 'Pastikan status semasa anda sentiasa dikemas kini—sama ada sedang mencari pekerjaan, bekerja dalam atau di luar bidang, bekerja sendiri/kerja gig atau melanjutkan pengajian.',
+        tip: 'Status yang tepat membantu pusat kerjaya mengutamakan pencari kerja aktif dan melaporkan hasil kebolehpasaran graduan dengan adil.',
       },
-      {
-        title: '2. Kongsi keperluan pengambilan lebih awal',
-        body: 'Gunakan Permintaan Bakat untuk memaklumkan pusat kerjaya tentang jawatan akan datang sebelum tarikh kemasukan supaya pegawai dapat memadankan graduan tempatan yang bersedia.',
-        tip: 'Sertakan bilangan calon diperlukan, tarikh jangkaan mula dan kemahiran praktikal utama.',
+      grad_help: {
+        title: 'Bantuan, Privasi & Ulang Panduan',
+        body: 'Urus pilihan pratonton majikan bertopeng, semak glosari istilah platform atau ulang panduan interaktif ini pada bila-bila masa melalui Bantuan & Tetapan atau menu navigasi.',
+        tip: 'Anda boleh bertukar antara English dan Bahasa Melayu pada bila-bila masa menggunakan pemilih EN | BM.',
       },
-      {
-        title: '3. Terokai pratonton Carian Bakat secara pilihan',
-        body: 'Carian Bakat membolehkan anda mencuba penapisan kemahiran ke atas graduan yang memilih masuk untuk paparan bertopeng—maklumat perhubungan kekal tersembunyi sehingga pusat kerjaya meluluskan rujukan rasmi.',
-        tip: 'Pengesahan syarikat diurus sepenuhnya oleh pusat kerjaya.',
+      cedec_welcome: {
+        title: 'Selamat Datang ke SaHARA!',
+        body: 'Selamat datang ke SaHARA! Mari terokai cara mengurus bakat graduan, rakan industri dan rujukan kerjaya.',
+        tip: 'Panduan ini menyerlahkan ciri institusi sedia ada tanpa mengubah sebarang rekod sebenar atau data demo.',
       },
-    ],
+      cedec_overview: {
+        title: 'Ringkasan Papan Pemuka',
+        body: 'Pantau statistik utama institusi—jumlah profil graduan, graduan mencari kerja, rujukan aktif dan syarikat menunggu pengesahan—bersama senarai tugasan keutamaan hari ini.',
+        tip: 'Klik mana-mana item di bawah Perkara yang Memerlukan Perhatian Hari Ini untuk terus ke senarai semakan berkaitan.',
+      },
+      cedec_graduates: {
+        title: 'Pangkalan Data Graduan',
+        body: 'Semak graduan berdaftar dalam jadual hamparan yang mesra pengguna atau tukar ke paparan Kad, teliti profil kompetensi penuh dan mulakan rujukan terus daripada mana-mana baris.',
+        tip: 'Klik Lihat Profil pada mana-mana graduan untuk menyemak pendidikan, kemahiran, projek dan sejarah rujukan dalam laci sisi.',
+      },
+      cedec_search_filter: {
+        title: 'Carian & Penapisan',
+        body: 'Cari graduan mengikut nama, program atau kemahiran serta gabungkan tahun kohort, status pekerjaan dan Penapis Lanjut (institusi, kelayakan, lokasi) untuk menyenarai pendek calon yang sesuai dengan pantas.',
+        tip: 'Gunakan penapis Perlu Kemas Kini untuk membuat susulan dengan graduan yang profilnya belum lengkap atau lama tidak dikemas kini.',
+      },
+      cedec_partners: {
+        title: 'Rakan Industri & Pengesahan',
+        body: 'Urus majikan Disahkan, Menunggu Semakan dan Dibatalkan, rekod semakan latar belakang serta rujukan Surat Hasrat (LOI) dan luluskan rakan sebelum rujukan diaktifkan.',
+        tip: 'Syarikat yang belum disahkan atau dibatalkan disekat secara automatik daripada menerima rujukan graduan.',
+      },
+      cedec_matching: {
+        title: 'Permintaan Majikan & Padanan Bakat',
+        body: 'Semak permintaan pengambilan majikan—jawatan, bilangan calon, kemahiran diperlukan dan tarikh kemasukan—serta gunakan Cari Graduan Sepadan untuk menapis calon yang sesuai dalam Pangkalan Data Graduan.',
+        tip: 'Kemas kini status permintaan daripada Menunggu Semakan kepada Padanan Sedang Dijalankan dan Dipenuhi.',
+      },
+      cedec_referrals: {
+        title: 'Aliran Kerja Rujukan Graduan',
+        body: 'Gunakan aliran rujukan 3 langkah untuk memilih graduan, memilih syarikat yang disahkan, menambah nota pegawai dan memantau setiap peringkat dalam Log Rujukan di bawah.',
+        tip: 'Hanya majikan yang disahkan dengan kelulusan aktif dipaparkan dalam senarai pilihan rujukan.',
+      },
+      cedec_employment: {
+        title: 'Pemantauan Pekerjaan & Laporan',
+        body: 'Pantau hasil pekerjaan dan kerja gig graduan terus melalui carta ringkasan di Ringkasan, serta buka Laporan untuk memuat turun fail CSV bersih yang sedia untuk Excel atau Google Sheets.',
+        tip: 'Kerja sendiri, kerja bebas dan kerja gig dijejak secara telus bersama pekerjaan tradisional.',
+      },
+      cedec_help: {
+        title: 'Bantuan & Ulang Panduan',
+        body: 'Ulang panduan interaktif ini pada bila-bila masa melalui Bantuan & Tetapan, butang Panduan Ringkas di bar sisi atau menu mudah alih.',
+        tip: 'Gunakan pemilih bahasa EN | BM pada bila-bila masa untuk menukar bahasa antara muka dengan lancar.',
+      },
+      emp_welcome: {
+        title: 'Selamat Datang ke SaHARA!',
+        body: 'Selamat datang ke SaHARA! Mari terokai cara mengurus keperluan pengambilan dan menyemak rujukan graduan yang sesuai.',
+        tip: 'Panduan ini bersifat bacaan sahaja dan tidak akan menghantar permintaan atau mengubah status calon.',
+      },
+      emp_company: {
+        title: 'Profil Syarikat & Pengesahan',
+        body: 'Semak status pengesahan organisasi anda, rujukan Surat Hasrat (LOI) institusi, sektor industri, lokasi dan pegawai perhubungan utama yang direkodkan oleh pusat kerjaya.',
+        tip: 'Pengesahan syarikat diurus oleh pusat kerjaya bagi memastikan rujukan graduan yang selamat dan dipercayai.',
+      },
+      emp_requirements: {
+        title: 'Keperluan Pengambilan',
+        body: 'Hantar Permintaan Bakat dengan tajuk jawatan, bilangan calon, kelayakan, kemahiran teknikal diperlukan dan tarikh jangkaan kemasukan supaya pegawai kerjaya dapat memadankan graduan Sabah yang bersedia.',
+        tip: 'Berkongsi keperluan pengambilan lebih awal memberi masa kepada pusat kerjaya menyenarai pendek dan merujuk calon yang sesuai.',
+      },
+      emp_referrals: {
+        title: 'Rujukan Calon',
+        body: 'Akses senarai graduan yang disyorkan secara rasmi kepada organisasi anda oleh pusat kerjaya. Anda juga boleh meneroka pratonton Carian Bakat bertopeng secara pilihan di bar sisi.',
+        tip: 'Hanya calon yang dirujuk secara rasmi kepada syarikat anda yang disahkan akan menyertakan maklumat perhubungan yang dibenarkan.',
+      },
+      emp_candidate_info: {
+        title: 'Maklumat Calon yang Dibenarkan',
+        body: 'Semak kelayakan, kemahiran teknikal, butiran Projek Tahun Akhir, nota pusat kerjaya dan maklumat perhubungan yang dibenarkan bagi setiap calon yang dirujuk dalam satu kad tersusun.',
+        tip: 'Jika belum ada rujukan diterima, calon yang disyorkan akan dipaparkan di sini secara automatik sebaik sahaja dipadankan oleh pusat kerjaya.',
+      },
+      emp_recruitment_status: {
+        title: 'Mengurus Status Pengambilan',
+        body: 'Kemas kini peringkat perkembangan setiap calon—Disenarai Pendek, Temu Duga Dijadualkan, Tawaran Pekerjaan Diberikan, Berjaya Mendapat Pekerjaan atau Ditolak—serta simpan nota pengambilan untuk memaklumkan pusat kerjaya dan graduan.',
+        tip: 'Elakkan memasukkan nombor pengenalan peribadi sensitif seperti MyKad dalam nota pengambilan.',
+      },
+      emp_help: {
+        title: 'Bantuan & Ulang Panduan',
+        body: 'Ulang panduan Portal Majikan ini pada bila-bila masa melalui Bantuan, butang Panduan Ringkas di bar sisi atau menu mudah alih.',
+        tip: 'Tukar antara English dan Bahasa Melayu pada bila-bila masa menggunakan pemilih bahasa EN | BM.',
+      },
+    },
   },
   sharedUi: {
     startingApp: 'Memulakan SaHARA...',
@@ -2658,8 +2874,12 @@ export function formatLocalizedDate(
 }
 
 const BM_ERROR_PATTERNS: Array<[RegExp, string]> = [
+  [/email or password you entered does not match our records/i, 'E-mel atau kata laluan yang anda masukkan tidak sepadan dengan rekod kami. Sila semak butiran anda dan cuba semula.'],
   [/invalid email or password/i, 'E-mel atau kata laluan tidak sah.'],
+  [/company record with this name already exists/i, 'Rekod syarikat dengan nama ini sudah wujud dalam daftar.'],
   [/email is already registered|already exists/i, 'Alamat e-mel ini telah didaftarkan.'],
+  [/whole-number expected monthly salary/i, 'Sila masukkan jangkaan gaji bulanan dalam nombor bulat antara RM 0 hingga RM 1,000,000.'],
+  [/valid number of candidates needed/i, 'Sila masukkan bilangan calon diperlukan yang sah.'],
   [/too many login attempts|rate limit/i, 'Terlalu banyak percubaan log masuk. Sila tunggu sebentar dan cuba semula.'],
   [/unable to connect to sahara/i, 'Tidak dapat menyambung ke SaHARA buat masa ini. Sila semak sambungan internet anda dan cuba semula.'],
   [/could not complete that action/i, 'Tindakan tersebut tidak dapat dilengkapkan. Sila cuba semula.'],

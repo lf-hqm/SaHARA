@@ -15,13 +15,20 @@ import {
 } from 'lucide-react';
 import { api, ApiError, type AuthResponse } from '../lib/apiClient';
 import { TRANSLATIONS, localizeErrorMessage, type Locale } from '../shared/i18n';
+import {
+  validateLoginInput,
+  type LoginFieldErrors,
+  type LoginFieldKey,
+} from '../shared/logic';
 import type { UserRole } from '../shared/types';
 import {
   DemoModeBanner,
   ErrorAlert,
+  InlineFieldError,
   LanguageToggle,
   SaharaBrandMark,
   SaharaLogoEmblem,
+  focusFieldById,
 } from './SharedUI';
 
 interface AuthViewProps {
@@ -57,30 +64,91 @@ export function AuthView({
   const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [demoLoadingRole, setDemoLoadingRole] = useState<UserRole | null>(null);
-  const [error, setError] = useState('');
+  const [pageError, setPageError] = useState<{
+    serverRaw?: string;
+    fallbackKey?: 'errDemoFailed';
+  } | null>(null);
+  const [authError, setAuthError] = useState<{
+    serverRaw?: string;
+    fallbackKey?: 'errSignInFailed';
+  } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<LoginFieldErrors>({});
+  const [touched, setTouched] = useState<Partial<Record<LoginFieldKey, boolean>>>({});
   const [showRecoveryHelp, setShowRecoveryHelp] = useState(false);
+
+  const resolvedPageError = pageError
+    ? pageError.serverRaw
+      ? localizeErrorMessage(pageError.serverRaw, locale)
+      : pageError.fallbackKey
+      ? t.auth[pageError.fallbackKey]
+      : ''
+    : '';
+
+  const resolvedAuthError = authError
+    ? authError.serverRaw
+      ? localizeErrorMessage(authError.serverRaw, locale)
+      : authError.fallbackKey
+      ? t.auth[authError.fallbackKey]
+      : ''
+    : '';
+
+  const resetLoginValidation = () => {
+    setPageError(null);
+    setAuthError(null);
+    setFieldErrors({});
+    setTouched({});
+  };
+
+  const resolveLoginFieldError = (field: LoginFieldKey): string | undefined => {
+    if (field === 'email' && fieldErrors.email === 'invalid_email') {
+      return t.auth.errInvalidEmail;
+    }
+    if (field === 'password' && fieldErrors.password === 'missing_password') {
+      return t.auth.errMissingPassword;
+    }
+    return undefined;
+  };
+
+  const validateSingleLoginField = (
+    field: LoginFieldKey,
+    nextEmail: string,
+    nextPassword: string
+  ) => {
+    const nextErrors = validateLoginInput(nextEmail, nextPassword);
+    setFieldErrors((prev) => {
+      const updated = { ...prev };
+      if (nextErrors[field]) {
+        updated[field] = nextErrors[field];
+      } else {
+        delete updated[field];
+      }
+      return updated;
+    });
+  };
 
   const handleSignIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    setError('');
-    if (!email.trim() || !email.includes('@')) {
-      setError(t.auth.errInvalidEmail);
-      return;
-    }
-    if (!password) {
-      setError(t.auth.errMissingPassword);
+    setAuthError(null);
+    setPageError(null);
+    const validationErrors = validateLoginInput(email, password);
+    if (validationErrors.email || validationErrors.password) {
+      setTouched({ email: true, password: true });
+      setFieldErrors(validationErrors);
+      focusFieldById(validationErrors.email ? 'login-email' : 'login-password');
       return;
     }
 
+    setFieldErrors({});
     setSubmitting(true);
     try {
       const res = await api.login(email.trim(), password);
+      setAuthError(null);
       onAuthenticated(res);
     } catch (err) {
-      setError(
+      setAuthError(
         err instanceof ApiError
-          ? localizeErrorMessage(err.message, locale)
-          : t.auth.errSignInFailed
+          ? { serverRaw: err.message }
+          : { fallbackKey: 'errSignInFailed' }
       );
     } finally {
       setSubmitting(false);
@@ -88,16 +156,17 @@ export function AuthView({
   };
 
   const handleDemoEntry = async (role: UserRole) => {
-    setError('');
+    setPageError(null);
+    setAuthError(null);
     setDemoLoadingRole(role);
     try {
       const res = await api.enterDemo(role);
       onAuthenticated(res);
     } catch (err) {
-      setError(
+      setPageError(
         err instanceof ApiError
-          ? localizeErrorMessage(err.message, locale)
-          : t.auth.errDemoFailed
+          ? { serverRaw: err.message }
+          : { fallbackKey: 'errDemoFailed' }
       );
     } finally {
       setDemoLoadingRole(null);
@@ -152,7 +221,7 @@ export function AuthView({
                   aria-selected={mode === 'account'}
                   onClick={() => {
                     setMode('account');
-                    setError('');
+                    resetLoginValidation();
                   }}
                   className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold transition-colors cursor-pointer sm:px-4 ${
                     mode === 'account'
@@ -168,7 +237,7 @@ export function AuthView({
                   aria-selected={mode === 'demo'}
                   onClick={() => {
                     setMode('demo');
-                    setError('');
+                    resetLoginValidation();
                   }}
                   className={`min-h-11 rounded-lg px-3 py-2 text-sm font-semibold transition-colors cursor-pointer sm:px-4 ${
                     mode === 'demo'
@@ -194,8 +263,12 @@ export function AuthView({
             </div>
           )}
 
-          {error && (
-            <ErrorAlert message={error} locale={locale} onDismiss={() => setError('')} />
+          {resolvedPageError && (
+            <ErrorAlert
+              message={resolvedPageError}
+              locale={locale}
+              onDismiss={() => setPageError(null)}
+            />
           )}
 
           {/* VIEW A: INTERACTIVE DEMO PICKER */}
@@ -312,7 +385,10 @@ export function AuthView({
                       <button
                         key={card.role}
                         type="button"
-                        onClick={() => setSelectedRole(card.role)}
+                        onClick={() => {
+                          setSelectedRole(card.role);
+                          resetLoginValidation();
+                        }}
                         aria-pressed={active}
                         className={`sahara-card-interactive flex flex-col items-start rounded-2xl border p-5 text-left transition-all cursor-pointer ${
                           active
@@ -416,10 +492,30 @@ export function AuthView({
                           type="email"
                           autoComplete="email"
                           required
+                          aria-required="true"
+                          aria-invalid={Boolean(fieldErrors.email) || undefined}
+                          aria-describedby={fieldErrors.email ? 'login-email-error' : undefined}
                           value={email}
-                          onChange={(e) => setEmail(e.target.value)}
+                          onChange={(e) => {
+                            const nextVal = e.target.value;
+                            setEmail(nextVal);
+                            setAuthError(null);
+                            if (fieldErrors.email || touched.email) {
+                              validateSingleLoginField('email', nextVal, password);
+                            }
+                          }}
+                          onBlur={() => {
+                            setTouched((prev) => ({ ...prev, email: true }));
+                            validateSingleLoginField('email', email, password);
+                          }}
                           placeholder={t.auth.emailPlaceholder}
-                          className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base text-[#102536] focus:border-[#008278]"
+                          className={`mt-1.5 min-h-11 w-full rounded-lg border bg-white px-3.5 py-2.5 text-base text-[#102536] focus:border-[#008278] ${
+                            fieldErrors.email ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                          }`}
+                        />
+                        <InlineFieldError
+                          id="login-email-error"
+                          message={resolveLoginFieldError('email')}
                         />
                       </div>
 
@@ -436,10 +532,28 @@ export function AuthView({
                             type={showPassword ? 'text' : 'password'}
                             autoComplete="current-password"
                             required
+                            aria-required="true"
+                            aria-invalid={Boolean(fieldErrors.password) || undefined}
+                            aria-describedby={
+                              fieldErrors.password ? 'login-password-error' : undefined
+                            }
                             value={password}
-                            onChange={(e) => setPassword(e.target.value)}
+                            onChange={(e) => {
+                              const nextVal = e.target.value;
+                              setPassword(nextVal);
+                              setAuthError(null);
+                              if (fieldErrors.password || touched.password) {
+                                validateSingleLoginField('password', email, nextVal);
+                              }
+                            }}
+                            onBlur={() => {
+                              setTouched((prev) => ({ ...prev, password: true }));
+                              validateSingleLoginField('password', email, password);
+                            }}
                             placeholder={t.auth.passwordPlaceholder}
-                            className="min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white py-2.5 pl-3.5 pr-12 text-base text-[#102536] focus:border-[#008278]"
+                            className={`min-h-11 w-full rounded-lg border bg-white py-2.5 pl-3.5 pr-12 text-base text-[#102536] focus:border-[#008278] ${
+                              fieldErrors.password ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                            }`}
                           />
                           <button
                             type="button"
@@ -456,8 +570,20 @@ export function AuthView({
                             )}
                           </button>
                         </div>
+                        <InlineFieldError
+                          id="login-password-error"
+                          message={resolveLoginFieldError('password')}
+                        />
                       </div>
                     </div>
+
+                    {resolvedAuthError && (
+                      <ErrorAlert
+                        message={resolvedAuthError}
+                        locale={locale}
+                        onDismiss={() => setAuthError(null)}
+                      />
+                    )}
 
                     <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pt-2">
                       <button

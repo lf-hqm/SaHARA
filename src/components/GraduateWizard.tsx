@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
   ArrowRight,
   Check,
@@ -21,7 +22,11 @@ import {
   SABAH_LOCATIONS,
   SOFT_SKILL_SUGGESTIONS,
   containsSensitiveIdData,
+  getConfirmPasswordStatus,
+  validateGraduateWizardStep,
   validatePortfolioUrl,
+  type WizardFieldErrorCode,
+  type WizardValidationFieldKey,
 } from '../shared/logic';
 import type { EmploymentStatus, QualificationLevel, TranscriptStatus } from '../shared/types';
 import {
@@ -42,11 +47,13 @@ import {
   ConfirmDialog,
   DemoModeBanner,
   ErrorAlert,
+  InlineFieldError,
   LanguageToggle,
   SaharaBrandMark,
   SkillTagInput,
   SuccessBanner,
   TermHint,
+  focusFieldById,
 } from './SharedUI';
 
 const DRAFT_STORAGE_KEY = 'sahara_grad_wizard_draft_v2';
@@ -128,6 +135,60 @@ const INITIAL_FORM: WizardFormState = {
   employer_preview_consent: false,
 };
 
+type WizardStoredFieldError = WizardFieldErrorCode | { serverRaw: string };
+
+const WIZARD_STEP_FIELDS: Record<1 | 2 | 3 | 4 | 5, WizardValidationFieldKey[]> = {
+  1: ['full_name', 'email', 'password', 'confirm_password', 'phone'],
+  2: ['institution', 'faculty', 'qualification_level', 'programme', 'graduation_year'],
+  3: ['fyp_title', 'fyp_summary', 'internship_org', 'internship_role', 'internship_summary'],
+  4: ['preferred_field', 'expected_salary_rm', 'portfolio_url'],
+  5: ['account_consent'],
+};
+
+const WIZARD_FIELD_STEP_MAP: Record<WizardValidationFieldKey, 1 | 2 | 3 | 4 | 5> = {
+  full_name: 1,
+  email: 1,
+  password: 1,
+  confirm_password: 1,
+  phone: 1,
+  institution: 2,
+  faculty: 2,
+  qualification_level: 2,
+  programme: 2,
+  graduation_year: 2,
+  fyp_title: 3,
+  fyp_summary: 3,
+  internship_org: 3,
+  internship_role: 3,
+  internship_summary: 3,
+  preferred_field: 4,
+  expected_salary_rm: 4,
+  portfolio_url: 4,
+  account_consent: 5,
+};
+
+const WIZARD_FIELD_ELEMENT_IDS: Record<WizardValidationFieldKey, string> = {
+  full_name: 'wiz-name',
+  email: 'wiz-email',
+  password: 'wiz-password',
+  confirm_password: 'wiz-confirm-password',
+  phone: 'wiz-phone',
+  institution: 'wiz-institution',
+  faculty: 'wiz-faculty',
+  qualification_level: 'wiz-qual',
+  programme: 'wiz-programme',
+  graduation_year: 'wiz-year',
+  fyp_title: 'wiz-fyp-title',
+  fyp_summary: 'wiz-fyp-summary',
+  internship_org: 'wiz-int-org',
+  internship_role: 'wiz-int-role',
+  internship_summary: 'wiz-int-summary',
+  preferred_field: 'wiz-pref-field',
+  expected_salary_rm: 'wiz-salary',
+  portfolio_url: 'wiz-portfolio',
+  account_consent: 'wiz-account-consent',
+};
+
 interface GraduateWizardProps {
   locale: Locale;
   onLocaleChange: (loc: Locale) => void;
@@ -152,11 +213,19 @@ export function GraduateWizard({
     try {
       const saved = window.localStorage.getItem(DRAFT_STORAGE_KEY);
       if (saved) {
-        const parsed = JSON.parse(saved) as Partial<WizardFormState>;
-        // Never restore password or explicit consent checkboxes from local storage
+        const parsed = JSON.parse(saved) as Partial<WizardFormState> & {
+          confirmPassword?: unknown;
+          confirm_password?: unknown;
+        };
+        const {
+          confirmPassword: _ignoredConfirmCamel,
+          confirm_password: _ignoredConfirmSnake,
+          ...safeParsed
+        } = parsed;
+        // Never restore passwords or explicit consent checkboxes from local storage
         return {
           ...INITIAL_FORM,
-          ...parsed,
+          ...safeParsed,
           password: '',
           account_consent: false,
           employer_preview_consent: false,
@@ -168,16 +237,147 @@ export function GraduateWizard({
     return INITIAL_FORM;
   });
 
+  // Kept strictly in transient component state so it is never persisted in drafts or sent to API
+  const [confirmPassword, setConfirmPassword] = useState('');
+  const [confirmPasswordTouched, setConfirmPasswordTouched] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const [maxStepReached, setMaxStepReached] = useState(1);
   const [showExtraSkills, setShowExtraSkills] = useState(false);
   const [showOptionalPrefs, setShowOptionalPrefs] = useState(false);
   const [error, setError] = useState('');
+  const [fieldErrors, setFieldErrors] = useState<
+    Partial<Record<WizardValidationFieldKey, WizardStoredFieldError>>
+  >({});
+  const [touchedFields, setTouchedFields] = useState<
+    Partial<Record<WizardValidationFieldKey, boolean>>
+  >({});
   const [draftSavedNotice, setDraftSavedNotice] = useState('');
   const [isDirty, setIsDirty] = useState(false);
   const [leaveConfirmOpen, setLeaveConfirmOpen] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [completedAuth, setCompletedAuth] = useState<AuthResponse | null>(null);
+
+  const clearSensitivePasswordState = () => {
+    setForm((prev) => (prev.password ? { ...prev, password: '' } : prev));
+    setConfirmPassword('');
+    setConfirmPasswordTouched(false);
+    setShowPassword(false);
+    setShowConfirmPassword(false);
+    setFieldErrors((prev) => {
+      if (!prev.password && !prev.confirm_password) return prev;
+      const next = { ...prev };
+      delete next.password;
+      delete next.confirm_password;
+      return next;
+    });
+  };
+
+  const handleExitWizard = () => {
+    clearSensitivePasswordState();
+    onCancel();
+  };
+
+  const confirmPasswordStatus = getConfirmPasswordStatus(
+    form.password,
+    confirmPassword,
+    confirmPasswordTouched
+  );
+
+  const buildValidationInput = (
+    nextForm: WizardFormState = form,
+    nextConfirmPassword: string = confirmPassword
+  ) => ({
+    full_name: nextForm.full_name,
+    email: nextForm.email,
+    password: nextForm.password,
+    confirmPassword: nextConfirmPassword,
+    phone: nextForm.phone,
+    institution: nextForm.institution,
+    faculty: nextForm.faculty,
+    qualification_level: nextForm.qualification_level,
+    programme: nextForm.programme,
+    graduation_year: nextForm.graduation_year,
+    fyp_title: nextForm.fyp_not_applicable ? '' : nextForm.fyp_title,
+    fyp_summary: nextForm.fyp_not_applicable ? '' : nextForm.fyp_summary,
+    internship_org: nextForm.internship_not_applicable ? '' : nextForm.internship_org,
+    internship_role: nextForm.internship_not_applicable ? '' : nextForm.internship_role,
+    internship_summary: nextForm.internship_not_applicable ? '' : nextForm.internship_summary,
+    preferred_field: nextForm.preferred_field,
+    expected_salary_rm: nextForm.expected_salary_rm,
+    portfolio_url: nextForm.portfolio_url,
+    account_consent: nextForm.account_consent,
+  });
+
+  const resolveFieldError = (field: WizardValidationFieldKey): string | undefined => {
+    const raw = fieldErrors[field];
+    if (!raw) return undefined;
+    if (typeof raw === 'object' && 'serverRaw' in raw) {
+      return localizeErrorMessage(raw.serverRaw, locale);
+    }
+    switch (raw) {
+      case 'required_name':
+        return w.errName;
+      case 'required_email':
+        return w.errEmailRequired;
+      case 'invalid_email':
+        return w.errEmail;
+      case 'required_password':
+        return w.errPasswordRequired;
+      case 'weak_password':
+        return w.createPasswordHint;
+      case 'required_confirm_password':
+        return w.errConfirmPasswordRequired;
+      case 'password_mismatch':
+        return w.errPasswordMismatch;
+      case 'required_institution':
+        return w.errInstitution;
+      case 'required_qualification':
+        return w.errQualification;
+      case 'required_programme':
+        return w.errProgramme;
+      case 'required_grad_year':
+        return w.errGradYear;
+      case 'invalid_salary':
+        return w.errExpectedSalary;
+      case 'invalid_portfolio': {
+        const urlCheck = validatePortfolioUrl(form.portfolio_url);
+        return localizeErrorMessage(urlCheck.error || w.errPortfolio, locale);
+      }
+      case 'required_consent':
+        return w.errConsent;
+      case 'pdpa_mykad':
+        return w.errMyKad;
+      default:
+        return undefined;
+    }
+  };
+
+  const revalidateSingleField = (
+    field: WizardValidationFieldKey,
+    nextForm: WizardFormState = form,
+    nextConfirm: string = confirmPassword
+  ) => {
+    const stepNum = WIZARD_FIELD_STEP_MAP[field];
+    const stepErrors = validateGraduateWizardStep(
+      stepNum,
+      buildValidationInput(nextForm, nextConfirm)
+    );
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      if (stepErrors[field]) {
+        next[field] = stepErrors[field];
+      } else {
+        delete next[field];
+      }
+      return next;
+    });
+  };
+
+  const handleFieldBlur = (field: WizardValidationFieldKey) => {
+    setTouchedFields((prev) => ({ ...prev, [field]: true }));
+    revalidateSingleField(field);
+  };
 
   useEffect(() => {
     const beforeUnload = (e: BeforeUnloadEvent) => {
@@ -191,10 +391,43 @@ export function GraduateWizard({
   }, [isDirty, completedAuth]);
 
   const updateField = <K extends keyof WizardFormState>(key: K, value: WizardFormState[K]) => {
-    setForm((prev) => ({ ...prev, [key]: value }));
+    const nextForm = { ...form, [key]: value };
+    setForm(nextForm);
     setIsDirty(true);
     setError('');
     setDraftSavedNotice('');
+
+    if (key in WIZARD_FIELD_STEP_MAP) {
+      const fieldKey = key as WizardValidationFieldKey;
+      if (fieldErrors[fieldKey] || touchedFields[fieldKey]) {
+        revalidateSingleField(fieldKey, nextForm, confirmPassword);
+      }
+    }
+
+    if (key === 'fyp_not_applicable' && value === true) {
+      setFieldErrors((prev) => {
+        if (!prev.fyp_title && !prev.fyp_summary) return prev;
+        const next = { ...prev };
+        delete next.fyp_title;
+        delete next.fyp_summary;
+        return next;
+      });
+    }
+
+    if (key === 'internship_not_applicable' && value === true) {
+      setFieldErrors((prev) => {
+        if (!prev.internship_org && !prev.internship_role && !prev.internship_summary) return prev;
+        const next = { ...prev };
+        delete next.internship_org;
+        delete next.internship_role;
+        delete next.internship_summary;
+        return next;
+      });
+    }
+
+    if (key === 'password' && (confirmPasswordTouched || confirmPassword.length > 0)) {
+      revalidateSingleField('confirm_password', nextForm, confirmPassword);
+    }
   };
 
   const toggleLanguage = (lang: string) => {
@@ -221,61 +454,63 @@ export function GraduateWizard({
     }
   };
 
-  const validateCurrentStep = (targetStep: number): boolean => {
+  const validateStepAndFocus = (targetStep: 1 | 2 | 3 | 4 | 5): boolean => {
     setError('');
-    const pdpa = containsSensitiveIdData(form);
-    if (pdpa.blocked) {
-      setError(localizeErrorMessage(pdpa.reason || w.errMyKad, locale));
+    const stepErrors = validateGraduateWizardStep(targetStep, buildValidationInput());
+    const stepFields = WIZARD_STEP_FIELDS[targetStep];
+
+    setFieldErrors((prev) => {
+      const next = { ...prev };
+      for (const field of stepFields) {
+        if (stepErrors[field]) {
+          next[field] = stepErrors[field];
+        } else {
+          delete next[field];
+        }
+      }
+      return next;
+    });
+
+    if (targetStep === 1 && stepErrors.confirm_password) {
+      setConfirmPasswordTouched(true);
+    }
+
+    const firstInvalidField = stepFields.find((field) => Boolean(stepErrors[field]));
+    if (firstInvalidField) {
+      setTouchedFields((prev) => {
+        const next = { ...prev };
+        for (const field of stepFields) {
+          if (stepErrors[field]) next[field] = true;
+        }
+        return next;
+      });
+
+      const needsStepSwitch = step !== targetStep;
+      const needsExpandOptional =
+        targetStep === 4 &&
+        (Boolean(stepErrors.expected_salary_rm) || Boolean(stepErrors.portfolio_url));
+
+      if (needsStepSwitch) {
+        setStep(targetStep);
+      }
+      if (needsExpandOptional) {
+        setShowOptionalPrefs(true);
+      }
+
+      const targetId = WIZARD_FIELD_ELEMENT_IDS[firstInvalidField];
+      if (needsStepSwitch || needsExpandOptional) {
+        window.setTimeout(() => focusFieldById(targetId), 50);
+      } else {
+        focusFieldById(targetId);
+      }
       return false;
-    }
-
-    if (targetStep === 1) {
-      if (form.full_name.trim().length < 2) {
-        setError(w.errName);
-        return false;
-      }
-      if (!form.email.trim() || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(form.email.trim())) {
-        setError(w.errEmail);
-        return false;
-      }
-      if (form.password.length < 8 || !/[A-Za-z]/.test(form.password) || !/\d/.test(form.password)) {
-        setError(w.errPassword);
-        return false;
-      }
-    }
-
-    if (targetStep === 2) {
-      if (!form.institution.trim()) {
-        setError(w.errInstitution);
-        return false;
-      }
-      if (!form.qualification_level) {
-        setError(w.errQualification);
-        return false;
-      }
-      if (!form.programme.trim()) {
-        setError(w.errProgramme);
-        return false;
-      }
-      if (!form.graduation_year) {
-        setError(w.errGradYear);
-        return false;
-      }
-    }
-
-    if (targetStep === 4 && form.portfolio_url.trim()) {
-      const check = validatePortfolioUrl(form.portfolio_url);
-      if (!check.valid) {
-        setError(localizeErrorMessage(check.error || w.errPortfolio, locale));
-        return false;
-      }
     }
 
     return true;
   };
 
   const goNext = () => {
-    if (!validateCurrentStep(step)) return;
+    if (!validateStepAndFocus(step as 1 | 2 | 3 | 4 | 5)) return;
     const next = Math.min(5, step + 1);
     setStep(next);
     setMaxStepReached((prev) => Math.max(prev, next));
@@ -296,7 +531,7 @@ export function GraduateWizard({
       window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
-    if (targetStep <= maxStepReached && validateCurrentStep(step)) {
+    if (targetStep <= maxStepReached && validateStepAndFocus(step as 1 | 2 | 3 | 4 | 5)) {
       setStep(targetStep);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
@@ -304,11 +539,22 @@ export function GraduateWizard({
 
   const handleSubmitProfile = async () => {
     setError('');
-    if (!validateCurrentStep(1) || !validateCurrentStep(2) || !validateCurrentStep(4)) {
-      return;
+    for (const stepNum of [1, 2, 3, 4, 5] as const) {
+      if (!validateStepAndFocus(stepNum)) {
+        return;
+      }
     }
-    if (!form.account_consent) {
-      setError(w.errConsent);
+
+    const arrayPdpa = containsSensitiveIdData({
+      technical_skills: form.technical_skills,
+      practical_skills: form.practical_skills,
+      soft_skills: form.soft_skills,
+      certifications: form.certifications,
+    });
+    if (arrayPdpa.blocked) {
+      setStep(3);
+      setError(localizeErrorMessage(arrayPdpa.reason || w.errMyKad, locale));
+      window.scrollTo({ top: 0, behavior: 'smooth' });
       return;
     }
 
@@ -354,9 +600,20 @@ export function GraduateWizard({
       } catch {
         // ignore
       }
+      clearSensitivePasswordState();
       setIsDirty(false);
       setCompletedAuth(res);
     } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.status === 409 || /already exists|already registered/i.test(err.message))
+      ) {
+        setFieldErrors((prev) => ({ ...prev, email: { serverRaw: err.message } }));
+        setTouchedFields((prev) => ({ ...prev, email: true }));
+        setStep(1);
+        window.setTimeout(() => focusFieldById('wiz-email'), 50);
+        return;
+      }
       setError(
         err instanceof ApiError
           ? localizeErrorMessage(err.message, locale)
@@ -411,13 +668,13 @@ export function GraduateWizard({
           <SaharaBrandMark
             locale={locale}
             size="sm"
-            onClick={() => (isDirty ? setLeaveConfirmOpen(true) : onCancel())}
+            onClick={() => (isDirty ? setLeaveConfirmOpen(true) : handleExitWizard())}
           />
           <div className="flex items-center gap-1.5 sm:gap-2.5 shrink-0">
             <LanguageToggle locale={locale} onLocaleChange={onLocaleChange} compact />
             <button
               type="button"
-              onClick={() => (isDirty ? setLeaveConfirmOpen(true) : onCancel())}
+              onClick={() => (isDirty ? setLeaveConfirmOpen(true) : handleExitWizard())}
               className="inline-flex min-h-10 sm:min-h-11 items-center gap-1.5 rounded-lg px-2.5 sm:px-3 py-2 text-xs sm:text-sm font-medium text-[#607080] hover:bg-[#F5F7FA] whitespace-nowrap cursor-pointer"
             >
               <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
@@ -499,7 +756,15 @@ export function GraduateWizard({
             <div key={step} className="sahara-page-enter">
             {/* STEP 1: BASIC INFORMATION */}
             {step === 1 && (
-              <div className="space-y-5">
+              <div
+                className="space-y-5"
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && e.target instanceof HTMLInputElement) {
+                    e.preventDefault();
+                    goNext();
+                  }
+                }}
+              >
                 <div>
                   <h2 className="text-xl font-bold text-[#102536]">{w.s1Title}</h2>
                   <p className="mt-1 text-sm text-[#607080]">{w.s1Desc}</p>
@@ -512,11 +777,18 @@ export function GraduateWizard({
                   <input
                     id="wiz-name"
                     type="text"
+                    aria-required="true"
+                    aria-invalid={Boolean(fieldErrors.full_name) || undefined}
+                    aria-describedby={fieldErrors.full_name ? 'wiz-name-error' : undefined}
                     value={form.full_name}
                     onChange={(e) => updateField('full_name', e.target.value)}
+                    onBlur={() => handleFieldBlur('full_name')}
                     placeholder={w.fullNamePlaceholder}
-                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                    className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                      fieldErrors.full_name ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                    }`}
                   />
+                  <InlineFieldError id="wiz-name-error" message={resolveFieldError('full_name')} />
                 </div>
 
                 <div>
@@ -526,11 +798,18 @@ export function GraduateWizard({
                   <input
                     id="wiz-email"
                     type="email"
+                    aria-required="true"
+                    aria-invalid={Boolean(fieldErrors.email) || undefined}
+                    aria-describedby={fieldErrors.email ? 'wiz-email-error' : undefined}
                     value={form.email}
                     onChange={(e) => updateField('email', e.target.value)}
+                    onBlur={() => handleFieldBlur('email')}
                     placeholder={w.personalEmailPlaceholder}
-                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                    className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                      fieldErrors.email ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                    }`}
                   />
+                  <InlineFieldError id="wiz-email-error" message={resolveFieldError('email')} />
                 </div>
 
                 <div>
@@ -544,10 +823,17 @@ export function GraduateWizard({
                     <input
                       id="wiz-password"
                       type={showPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      aria-required="true"
+                      aria-invalid={Boolean(fieldErrors.password) || undefined}
+                      aria-describedby="wiz-password-feedback"
                       value={form.password}
                       onChange={(e) => updateField('password', e.target.value)}
+                      onBlur={() => handleFieldBlur('password')}
                       placeholder={w.createPasswordPlaceholder}
-                      className="min-h-11 w-full rounded-lg border border-[#CBD5E1] py-2.5 pl-3.5 pr-12 text-base"
+                      className={`min-h-11 w-full rounded-lg border py-2.5 pl-3.5 pr-12 text-base ${
+                        fieldErrors.password ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
                     />
                     <button
                       type="button"
@@ -555,12 +841,116 @@ export function GraduateWizard({
                       aria-label={
                         showPassword ? t.auth.hidePasswordAria : t.auth.showPasswordAria
                       }
+                      aria-pressed={showPassword}
                       className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-10 w-10 items-center justify-center rounded-md text-[#607080] hover:bg-[#F5F7FA] cursor-pointer"
                     >
                       {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
                     </button>
                   </div>
-                  <p className="mt-1.5 text-xs text-[#607080]">{w.createPasswordHint}</p>
+                  {fieldErrors.password ? (
+                    <p
+                      id="wiz-password-feedback"
+                      role="status"
+                      aria-live="polite"
+                      className="mt-1.5 flex items-start gap-1.5 text-xs font-medium text-[#C24141]"
+                    >
+                      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{resolveFieldError('password')}</span>
+                    </p>
+                  ) : (
+                    <p id="wiz-password-feedback" className="mt-1.5 text-xs text-[#607080]">
+                      {w.createPasswordHint}
+                    </p>
+                  )}
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="wiz-confirm-password"
+                    className="block text-sm font-semibold text-[#102536]"
+                  >
+                    {w.confirmPasswordLabel} <span className="text-[#C24141]">*</span>
+                  </label>
+                  <div className="relative mt-1.5">
+                    <input
+                      id="wiz-confirm-password"
+                      type={showConfirmPassword ? 'text' : 'password'}
+                      autoComplete="new-password"
+                      aria-required="true"
+                      aria-invalid={
+                        confirmPasswordStatus === 'missing' || confirmPasswordStatus === 'mismatch'
+                          ? true
+                          : undefined
+                      }
+                      aria-describedby={
+                        confirmPasswordStatus !== 'idle'
+                          ? 'wiz-confirm-password-feedback'
+                          : undefined
+                      }
+                      value={confirmPassword}
+                      onChange={(e) => {
+                        const nextConfirm = e.target.value;
+                        setConfirmPassword(nextConfirm);
+                        setConfirmPasswordTouched(true);
+                        setIsDirty(true);
+                        setError('');
+                        setDraftSavedNotice('');
+                        revalidateSingleField('confirm_password', form, nextConfirm);
+                      }}
+                      onBlur={() => {
+                        setConfirmPasswordTouched(true);
+                        revalidateSingleField('confirm_password', form, confirmPassword);
+                      }}
+                      placeholder={w.confirmPasswordPlaceholder}
+                      className={`min-h-11 w-full rounded-lg border py-2.5 pl-3.5 pr-12 text-base ${
+                        confirmPasswordStatus === 'missing' || confirmPasswordStatus === 'mismatch'
+                          ? 'border-[#C24141]'
+                          : confirmPasswordStatus === 'match'
+                          ? 'border-[#16835D]'
+                          : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowConfirmPassword((v) => !v)}
+                      aria-label={
+                        showConfirmPassword
+                          ? w.hideConfirmPasswordAria
+                          : w.showConfirmPasswordAria
+                      }
+                      aria-pressed={showConfirmPassword}
+                      className="absolute right-1 top-1/2 -translate-y-1/2 inline-flex h-10 w-10 items-center justify-center rounded-md text-[#607080] hover:bg-[#F5F7FA] cursor-pointer"
+                    >
+                      {showConfirmPassword ? (
+                        <EyeOff className="h-4 w-4" />
+                      ) : (
+                        <Eye className="h-4 w-4" />
+                      )}
+                    </button>
+                  </div>
+                  {confirmPasswordStatus === 'missing' && (
+                    <InlineFieldError
+                      id="wiz-confirm-password-feedback"
+                      message={w.errConfirmPasswordRequired}
+                    />
+                  )}
+                  {confirmPasswordStatus === 'mismatch' && (
+                    <InlineFieldError
+                      id="wiz-confirm-password-feedback"
+                      message={w.errPasswordMismatch}
+                    />
+                  )}
+                  {confirmPasswordStatus === 'match' && (
+                    <p
+                      id="wiz-confirm-password-feedback"
+                      role="status"
+                      aria-live="polite"
+                      className="mt-1.5 inline-flex items-center gap-1 text-xs font-medium text-[#16835D]"
+                    >
+                      <Check className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                      <span>{w.passwordsMatch}</span>
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -571,12 +961,23 @@ export function GraduateWizard({
                   <input
                     id="wiz-phone"
                     type="tel"
+                    aria-invalid={Boolean(fieldErrors.phone) || undefined}
+                    aria-describedby={fieldErrors.phone ? 'wiz-phone-error' : 'wiz-phone-hint'}
                     value={form.phone}
                     onChange={(e) => updateField('phone', e.target.value)}
+                    onBlur={() => handleFieldBlur('phone')}
                     placeholder={w.phonePlaceholder}
-                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                    className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                      fieldErrors.phone ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                    }`}
                   />
-                  <p className="mt-1.5 text-xs text-[#607080]">{w.phoneHint}</p>
+                  {fieldErrors.phone ? (
+                    <InlineFieldError id="wiz-phone-error" message={resolveFieldError('phone')} />
+                  ) : (
+                    <p id="wiz-phone-hint" className="mt-1.5 text-xs text-[#607080]">
+                      {w.phoneHint}
+                    </p>
+                  )}
                 </div>
 
                 <div className="flex items-start gap-2.5 rounded-xl border border-[#BEECE8] bg-[#E6F7F5] p-3.5 text-xs text-[#0D2942]">
@@ -606,10 +1007,22 @@ export function GraduateWizard({
                   <input
                     id="wiz-institution"
                     type="text"
+                    aria-required="true"
+                    aria-invalid={Boolean(fieldErrors.institution) || undefined}
+                    aria-describedby={
+                      fieldErrors.institution ? 'wiz-institution-error' : undefined
+                    }
                     value={form.institution}
                     onChange={(e) => updateField('institution', e.target.value)}
+                    onBlur={() => handleFieldBlur('institution')}
                     placeholder={w.institutionPlaceholder}
-                    className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                    className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                      fieldErrors.institution ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                    }`}
+                  />
+                  <InlineFieldError
+                    id="wiz-institution-error"
+                    message={resolveFieldError('institution')}
                   />
                 </div>
 
@@ -624,10 +1037,19 @@ export function GraduateWizard({
                     <input
                       id="wiz-faculty"
                       type="text"
+                      aria-invalid={Boolean(fieldErrors.faculty) || undefined}
+                      aria-describedby={fieldErrors.faculty ? 'wiz-faculty-error' : undefined}
                       value={form.faculty}
                       onChange={(e) => updateField('faculty', e.target.value)}
+                      onBlur={() => handleFieldBlur('faculty')}
                       placeholder={w.facultyPlaceholder}
-                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.faculty ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError
+                      id="wiz-faculty-error"
+                      message={resolveFieldError('faculty')}
                     />
                   </div>
                   <div>
@@ -639,11 +1061,19 @@ export function GraduateWizard({
                     </label>
                     <select
                       id="wiz-qual"
+                      aria-required="true"
+                      aria-invalid={Boolean(fieldErrors.qualification_level) || undefined}
+                      aria-describedby={
+                        fieldErrors.qualification_level ? 'wiz-qual-error' : undefined
+                      }
                       value={form.qualification_level}
                       onChange={(e) =>
                         updateField('qualification_level', e.target.value as QualificationLevel)
                       }
-                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                      onBlur={() => handleFieldBlur('qualification_level')}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border bg-white px-3.5 py-2.5 text-base ${
+                        fieldErrors.qualification_level ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
                     >
                       <option value="">{w.selectQualification}</option>
                       {(
@@ -659,6 +1089,10 @@ export function GraduateWizard({
                         </option>
                       ))}
                     </select>
+                    <InlineFieldError
+                      id="wiz-qual-error"
+                      message={resolveFieldError('qualification_level')}
+                    />
                   </div>
                 </div>
 
@@ -673,10 +1107,20 @@ export function GraduateWizard({
                     <input
                       id="wiz-programme"
                       type="text"
+                      aria-required="true"
+                      aria-invalid={Boolean(fieldErrors.programme) || undefined}
+                      aria-describedby={fieldErrors.programme ? 'wiz-programme-error' : undefined}
                       value={form.programme}
                       onChange={(e) => updateField('programme', e.target.value)}
+                      onBlur={() => handleFieldBlur('programme')}
                       placeholder={w.programmePlaceholder}
-                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.programme ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError
+                      id="wiz-programme-error"
+                      message={resolveFieldError('programme')}
                     />
                   </div>
                   <div>
@@ -685,9 +1129,15 @@ export function GraduateWizard({
                     </label>
                     <select
                       id="wiz-year"
+                      aria-required="true"
+                      aria-invalid={Boolean(fieldErrors.graduation_year) || undefined}
+                      aria-describedby={fieldErrors.graduation_year ? 'wiz-year-error' : undefined}
                       value={form.graduation_year}
                       onChange={(e) => updateField('graduation_year', e.target.value)}
-                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                      onBlur={() => handleFieldBlur('graduation_year')}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border bg-white px-3.5 py-2.5 text-base ${
+                        fieldErrors.graduation_year ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
                     >
                       <option value="">{w.selectYear}</option>
                       {[2027, 2026, 2025, 2024, 2023, 2022].map((yr) => (
@@ -696,6 +1146,10 @@ export function GraduateWizard({
                         </option>
                       ))}
                     </select>
+                    <InlineFieldError
+                      id="wiz-year-error"
+                      message={resolveFieldError('graduation_year')}
+                    />
                   </div>
                 </div>
 
@@ -788,22 +1242,50 @@ export function GraduateWizard({
                   <TermHint term={w.fypTerm} explanation={w.fypExplain} />
                   {!form.fyp_not_applicable && (
                     <div className="space-y-3">
-                      <input
-                        type="text"
-                        aria-label={w.fypTitleAria}
-                        value={form.fyp_title}
-                        onChange={(e) => updateField('fyp_title', e.target.value)}
-                        placeholder={w.fypTitlePlaceholder}
-                        className="min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
-                      />
-                      <textarea
-                        rows={2}
-                        aria-label={w.fypSummaryAria}
-                        value={form.fyp_summary}
-                        onChange={(e) => updateField('fyp_summary', e.target.value)}
-                        placeholder={w.fypSummaryPlaceholder}
-                        className="w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
-                      />
+                      <div>
+                        <input
+                          id="wiz-fyp-title"
+                          type="text"
+                          aria-label={w.fypTitleAria}
+                          aria-invalid={Boolean(fieldErrors.fyp_title) || undefined}
+                          aria-describedby={
+                            fieldErrors.fyp_title ? 'wiz-fyp-title-error' : undefined
+                          }
+                          value={form.fyp_title}
+                          onChange={(e) => updateField('fyp_title', e.target.value)}
+                          onBlur={() => handleFieldBlur('fyp_title')}
+                          placeholder={w.fypTitlePlaceholder}
+                          className={`min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                            fieldErrors.fyp_title ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                          }`}
+                        />
+                        <InlineFieldError
+                          id="wiz-fyp-title-error"
+                          message={resolveFieldError('fyp_title')}
+                        />
+                      </div>
+                      <div>
+                        <textarea
+                          id="wiz-fyp-summary"
+                          rows={2}
+                          aria-label={w.fypSummaryAria}
+                          aria-invalid={Boolean(fieldErrors.fyp_summary) || undefined}
+                          aria-describedby={
+                            fieldErrors.fyp_summary ? 'wiz-fyp-summary-error' : undefined
+                          }
+                          value={form.fyp_summary}
+                          onChange={(e) => updateField('fyp_summary', e.target.value)}
+                          onBlur={() => handleFieldBlur('fyp_summary')}
+                          placeholder={w.fypSummaryPlaceholder}
+                          className={`w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                            fieldErrors.fyp_summary ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                          }`}
+                        />
+                        <InlineFieldError
+                          id="wiz-fyp-summary-error"
+                          message={resolveFieldError('fyp_summary')}
+                        />
+                      </div>
                     </div>
                   )}
                 </div>
@@ -826,31 +1308,73 @@ export function GraduateWizard({
                   {!form.internship_not_applicable && (
                     <div className="space-y-3">
                       <div className="grid gap-3 sm:grid-cols-2">
-                        <input
-                          type="text"
-                          aria-label={w.internshipOrgAria}
-                          value={form.internship_org}
-                          onChange={(e) => updateField('internship_org', e.target.value)}
-                          placeholder={w.internshipOrgPlaceholder}
-                          className="min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                        <div>
+                          <input
+                            id="wiz-int-org"
+                            type="text"
+                            aria-label={w.internshipOrgAria}
+                            aria-invalid={Boolean(fieldErrors.internship_org) || undefined}
+                            aria-describedby={
+                              fieldErrors.internship_org ? 'wiz-int-org-error' : undefined
+                            }
+                            value={form.internship_org}
+                            onChange={(e) => updateField('internship_org', e.target.value)}
+                            onBlur={() => handleFieldBlur('internship_org')}
+                            placeholder={w.internshipOrgPlaceholder}
+                            className={`min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                              fieldErrors.internship_org ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                            }`}
+                          />
+                          <InlineFieldError
+                            id="wiz-int-org-error"
+                            message={resolveFieldError('internship_org')}
+                          />
+                        </div>
+                        <div>
+                          <input
+                            id="wiz-int-role"
+                            type="text"
+                            aria-label={w.internshipRoleAria}
+                            aria-invalid={Boolean(fieldErrors.internship_role) || undefined}
+                            aria-describedby={
+                              fieldErrors.internship_role ? 'wiz-int-role-error' : undefined
+                            }
+                            value={form.internship_role}
+                            onChange={(e) => updateField('internship_role', e.target.value)}
+                            onBlur={() => handleFieldBlur('internship_role')}
+                            placeholder={w.internshipRolePlaceholder}
+                            className={`min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                              fieldErrors.internship_role ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                            }`}
+                          />
+                          <InlineFieldError
+                            id="wiz-int-role-error"
+                            message={resolveFieldError('internship_role')}
+                          />
+                        </div>
+                      </div>
+                      <div>
+                        <textarea
+                          id="wiz-int-summary"
+                          rows={2}
+                          aria-label={w.internshipSummaryAria}
+                          aria-invalid={Boolean(fieldErrors.internship_summary) || undefined}
+                          aria-describedby={
+                            fieldErrors.internship_summary ? 'wiz-int-summary-error' : undefined
+                          }
+                          value={form.internship_summary}
+                          onChange={(e) => updateField('internship_summary', e.target.value)}
+                          onBlur={() => handleFieldBlur('internship_summary')}
+                          placeholder={w.internshipSummaryPlaceholder}
+                          className={`w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                            fieldErrors.internship_summary ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                          }`}
                         />
-                        <input
-                          type="text"
-                          aria-label={w.internshipRoleAria}
-                          value={form.internship_role}
-                          onChange={(e) => updateField('internship_role', e.target.value)}
-                          placeholder={w.internshipRolePlaceholder}
-                          className="min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                        <InlineFieldError
+                          id="wiz-int-summary-error"
+                          message={resolveFieldError('internship_summary')}
                         />
                       </div>
-                      <textarea
-                        rows={2}
-                        aria-label={w.internshipSummaryAria}
-                        value={form.internship_summary}
-                        onChange={(e) => updateField('internship_summary', e.target.value)}
-                        placeholder={w.internshipSummaryPlaceholder}
-                        className="w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
-                      />
                     </div>
                   )}
                 </div>
@@ -970,10 +1494,21 @@ export function GraduateWizard({
                     <input
                       id="wiz-pref-field"
                       type="text"
+                      aria-invalid={Boolean(fieldErrors.preferred_field) || undefined}
+                      aria-describedby={
+                        fieldErrors.preferred_field ? 'wiz-pref-field-error' : undefined
+                      }
                       value={form.preferred_field}
                       onChange={(e) => updateField('preferred_field', e.target.value)}
+                      onBlur={() => handleFieldBlur('preferred_field')}
                       placeholder={w.preferredFieldPlaceholder}
-                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.preferred_field ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError
+                      id="wiz-pref-field-error"
+                      message={resolveFieldError('preferred_field')}
                     />
                   </div>
 
@@ -1082,12 +1617,32 @@ export function GraduateWizard({
                             type="number"
                             min={0}
                             step={100}
+                            aria-invalid={Boolean(fieldErrors.expected_salary_rm) || undefined}
+                            aria-describedby={
+                              fieldErrors.expected_salary_rm
+                                ? 'wiz-salary-error'
+                                : 'wiz-salary-hint'
+                            }
                             value={form.expected_salary_rm}
                             onChange={(e) => updateField('expected_salary_rm', e.target.value)}
+                            onBlur={() => handleFieldBlur('expected_salary_rm')}
                             placeholder={w.salaryPlaceholder}
-                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base tabular-nums"
+                            className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base tabular-nums ${
+                              fieldErrors.expected_salary_rm
+                                ? 'border-[#C24141]'
+                                : 'border-[#CBD5E1]'
+                            }`}
                           />
-                          <p className="mt-1 text-xs text-[#607080]">{w.salaryHint}</p>
+                          {fieldErrors.expected_salary_rm ? (
+                            <InlineFieldError
+                              id="wiz-salary-error"
+                              message={resolveFieldError('expected_salary_rm')}
+                            />
+                          ) : (
+                            <p id="wiz-salary-hint" className="mt-1 text-xs text-[#607080]">
+                              {w.salaryHint}
+                            </p>
+                          )}
                         </div>
                       </div>
 
@@ -1129,10 +1684,21 @@ export function GraduateWizard({
                         <input
                           id="wiz-portfolio"
                           type="url"
+                          aria-invalid={Boolean(fieldErrors.portfolio_url) || undefined}
+                          aria-describedby={
+                            fieldErrors.portfolio_url ? 'wiz-portfolio-error' : undefined
+                          }
                           value={form.portfolio_url}
                           onChange={(e) => updateField('portfolio_url', e.target.value)}
+                          onBlur={() => handleFieldBlur('portfolio_url')}
                           placeholder={w.portfolioPlaceholder}
-                          className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                          className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                            fieldErrors.portfolio_url ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                          }`}
+                        />
+                        <InlineFieldError
+                          id="wiz-portfolio-error"
+                          message={resolveFieldError('portfolio_url')}
                         />
                       </div>
                     </div>
@@ -1264,17 +1830,34 @@ export function GraduateWizard({
 
                 {/* Two Separate Consent Checkboxes */}
                 <div className="space-y-3">
-                  <label className="flex items-start gap-3 rounded-xl border border-[#CBD5E1] bg-white p-4 cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={form.account_consent}
-                      onChange={(e) => updateField('account_consent', e.target.checked)}
-                      className="mt-0.5 h-5 w-5 shrink-0 rounded border-[#CBD5E1] text-[#0D2942]"
+                  <div>
+                    <label
+                      className={`flex items-start gap-3 rounded-xl border bg-white p-4 cursor-pointer ${
+                        fieldErrors.account_consent ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    >
+                      <input
+                        id="wiz-account-consent"
+                        type="checkbox"
+                        aria-required="true"
+                        aria-invalid={Boolean(fieldErrors.account_consent) || undefined}
+                        aria-describedby={
+                          fieldErrors.account_consent ? 'wiz-consent-error' : undefined
+                        }
+                        checked={form.account_consent}
+                        onChange={(e) => updateField('account_consent', e.target.checked)}
+                        className="mt-0.5 h-5 w-5 shrink-0 rounded border-[#CBD5E1] text-[#0D2942]"
+                      />
+                      <span className="text-sm leading-relaxed text-[#102536]">
+                        <strong className="font-semibold">{w.consent1Title}</strong>{' '}
+                        {w.consent1Body}
+                      </span>
+                    </label>
+                    <InlineFieldError
+                      id="wiz-consent-error"
+                      message={resolveFieldError('account_consent')}
                     />
-                    <span className="text-sm leading-relaxed text-[#102536]">
-                      <strong className="font-semibold">{w.consent1Title}</strong> {w.consent1Body}
-                    </span>
-                  </label>
+                  </div>
 
                   <label className="flex items-start gap-3 rounded-xl border border-[#DFE5EB] bg-[#F5F7FA] p-4 cursor-pointer">
                     <input
@@ -1355,7 +1938,7 @@ export function GraduateWizard({
         locale={locale}
         onConfirm={() => {
           setLeaveConfirmOpen(false);
-          onCancel();
+          handleExitWizard();
         }}
         onCancel={() => setLeaveConfirmOpen(false)}
       />

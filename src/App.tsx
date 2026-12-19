@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, type AuthResponse } from './lib/apiClient';
 import {
   TRANSLATIONS,
@@ -11,6 +11,15 @@ import {
   prefersReducedMotionNow,
   shouldPlayBrandIntro,
 } from './shared/motion';
+import {
+  clearDemoWorkspaceEpoch,
+  getOrCreateDemoWorkspaceEpoch,
+  readTourPreference,
+  resetDemoWorkspaceEpoch,
+  shouldAutoStartTour,
+  writeTourPreference,
+  type TourPersistenceContext,
+} from './shared/tour';
 import type {
   Company,
   GraduateProfile,
@@ -24,7 +33,11 @@ import { GraduateWizard } from './components/GraduateWizard';
 import { GraduatePortal } from './components/GraduatePortal';
 import { CareerCentrePortal } from './components/CareerCentrePortal';
 import { EmployerPortal } from './components/EmployerPortal';
-import { ProductTour } from './components/ProductTour';
+import {
+  ProductTour,
+  type PortalTourState,
+  type TourNavigationRequest,
+} from './components/ProductTour';
 import { BrandIntroOverlay } from './components/BrandIntroOverlay';
 import { DemoRoleModal } from './components/DemoRoleModal';
 import { LoadingPanel } from './components/SharedUI';
@@ -51,6 +64,17 @@ export default function App() {
   const [profile, setProfile] = useState<GraduateProfile | null>(null);
   const [company, setCompany] = useState<Company | null>(null);
   const [tourOpen, setTourOpen] = useState(false);
+  const [demoWorkspaceEpoch, setDemoWorkspaceEpoch] = useState<string>(() =>
+    getOrCreateDemoWorkspaceEpoch()
+  );
+  const [portalTourMeta, setPortalTourMeta] = useState<{
+    role: UserRole;
+    ready: boolean;
+    activeTab: string;
+    hasActiveModal: boolean;
+    hasUnsavedChanges: boolean;
+  } | null>(null);
+  const portalNavigateRef = useRef<((req: TourNavigationRequest) => void) | null>(null);
 
   // Reusable Demo Role Selection Modal + Isolated Demo Workspace controls
   const [demoModalOpen, setDemoModalOpen] = useState(false);
@@ -111,6 +135,9 @@ export default function App() {
 
         const meRes = meSettled.status === 'fulfilled' ? meSettled.value : null;
         if (meRes?.user) {
+          if (meRes.user.is_demo) {
+            setDemoWorkspaceEpoch(getOrCreateDemoWorkspaceEpoch());
+          }
           setUser(meRes.user);
           setProfile(meRes.profile || null);
           setCompany(meRes.company || null);
@@ -123,6 +150,7 @@ export default function App() {
           if (params.get('autostart') === '1' && healthRes.is_demo_mode) {
             const demoRes = await api.enterDemo('graduate');
             if (!active) return;
+            setDemoWorkspaceEpoch(getOrCreateDemoWorkspaceEpoch());
             setUser(demoRes.user);
             setProfile(demoRes.profile || null);
             setCompany(demoRes.company || null);
@@ -143,12 +171,106 @@ export default function App() {
     };
   }, []);
 
+  const handlePortalTourStateChange = useCallback((state: PortalTourState) => {
+    portalNavigateRef.current = state.navigate;
+    setPortalTourMeta((prev) => {
+      if (
+        prev &&
+        prev.role === state.role &&
+        prev.ready === state.ready &&
+        prev.activeTab === state.activeTab &&
+        prev.hasActiveModal === state.hasActiveModal &&
+        prev.hasUnsavedChanges === state.hasUnsavedChanges
+      ) {
+        return prev;
+      }
+      return {
+        role: state.role,
+        ready: state.ready,
+        activeTab: state.activeTab,
+        hasActiveModal: state.hasActiveModal,
+        hasUnsavedChanges: state.hasUnsavedChanges,
+      };
+    });
+  }, []);
+
+  const buildCurrentTourContext = useCallback((): TourPersistenceContext | null => {
+    if (!user) return null;
+    return {
+      role: user.role,
+      isDemo: Boolean(user.is_demo),
+      userId: user.id,
+      demoWorkspaceEpoch: user.is_demo ? demoWorkspaceEpoch : null,
+    };
+  }, [user, demoWorkspaceEpoch]);
+
+  // Automatically start role-specific onboarding once portal data & DOM are ready
+  useEffect(() => {
+    if (!user || tourOpen || !portalTourMeta) return;
+    const context = buildCurrentTourContext();
+    if (!context) return;
+
+    const shouldStart = shouldAutoStartTour({
+      isPortalView: view === 'portal',
+      isBooting: booting,
+      isIntroVisible: showIntro,
+      isDemoModalOpen: demoModalOpen,
+      portalReady: portalTourMeta.ready,
+      portalRoleMatchesUser: portalTourMeta.role === user.role,
+      hasActiveModal: portalTourMeta.hasActiveModal,
+      hasUnsavedChanges: portalTourMeta.hasUnsavedChanges,
+      preference: readTourPreference(context),
+    });
+
+    if (!shouldStart) return;
+
+    const timer = window.setTimeout(() => {
+      setTourOpen(true);
+    }, 350);
+    return () => window.clearTimeout(timer);
+  }, [
+    view,
+    user,
+    booting,
+    showIntro,
+    demoModalOpen,
+    portalTourMeta,
+    tourOpen,
+    buildCurrentTourContext,
+  ]);
+
+  const handleTourSkipOrDismiss = useCallback(() => {
+    const context = buildCurrentTourContext();
+    if (context) {
+      writeTourPreference(context, 'skipped');
+    }
+    setTourOpen(false);
+  }, [buildCurrentTourContext]);
+
+  const handleTourFinish = useCallback(() => {
+    const context = buildCurrentTourContext();
+    if (context) {
+      writeTourPreference(context, 'completed');
+    }
+    setTourOpen(false);
+  }, [buildCurrentTourContext]);
+
+  const handleTourNavigateStep = useCallback((req: TourNavigationRequest) => {
+    portalNavigateRef.current?.(req);
+  }, []);
+
   const handleOpenDemoModal = useCallback((initialRole?: UserRole) => {
     setDemoModalInitialRole(initialRole || 'graduate');
     setDemoModalOpen(true);
   }, []);
 
   const handleAuthenticated = (auth: AuthResponse) => {
+    if (auth.user?.is_demo) {
+      setDemoWorkspaceEpoch(resetDemoWorkspaceEpoch());
+    }
+    setTourOpen(false);
+    setPortalTourMeta(null);
+    portalNavigateRef.current = null;
     setUser(auth.user);
     setProfile(auth.profile || null);
     setCompany(auth.company || null);
@@ -164,10 +286,12 @@ export default function App() {
     setDemoNoticeKey(null);
     try {
       const auth = await api.switchDemoRole(nextRole);
+      setTourOpen(false);
+      setPortalTourMeta(null);
+      portalNavigateRef.current = null;
       setUser(auth.user);
       setProfile(auth.profile || null);
       setCompany(auth.company || null);
-      setTourOpen(false);
       setDemoVersion((v) => v + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch {
@@ -183,6 +307,9 @@ export default function App() {
     setDemoNoticeKey(null);
     try {
       const res = await api.resetDemoData();
+      setTourOpen(false);
+      setPortalTourMeta(null);
+      portalNavigateRef.current = null;
       setUser(res.user);
       setProfile(res.profile || null);
       setCompany(res.company || null);
@@ -197,10 +324,13 @@ export default function App() {
 
   const handleLogout = async () => {
     await api.logout();
+    clearDemoWorkspaceEpoch();
     setUser(null);
     setProfile(null);
     setCompany(null);
     setTourOpen(false);
+    setPortalTourMeta(null);
+    portalNavigateRef.current = null;
     setDemoNoticeKey(null);
     navigateToView('landing');
     window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -285,6 +415,7 @@ export default function App() {
                   locale={locale}
                   onLocaleChange={setLocale}
                   onOpenTour={() => setTourOpen(true)}
+                  onTourStateChange={handlePortalTourStateChange}
                   onLogout={handleLogout}
                   onSwitchDemoRole={user.is_demo ? handleSwitchDemoRole : undefined}
                   onResetDemo={user.is_demo ? handleResetDemo : undefined}
@@ -301,6 +432,7 @@ export default function App() {
                   locale={locale}
                   onLocaleChange={setLocale}
                   onOpenTour={() => setTourOpen(true)}
+                  onTourStateChange={handlePortalTourStateChange}
                   onLogout={handleLogout}
                   onSwitchDemoRole={user.is_demo ? handleSwitchDemoRole : undefined}
                   onResetDemo={user.is_demo ? handleResetDemo : undefined}
@@ -318,6 +450,7 @@ export default function App() {
                   locale={locale}
                   onLocaleChange={setLocale}
                   onOpenTour={() => setTourOpen(true)}
+                  onTourStateChange={handlePortalTourStateChange}
                   onLogout={handleLogout}
                   onSwitchDemoRole={user.is_demo ? handleSwitchDemoRole : undefined}
                   onResetDemo={user.is_demo ? handleResetDemo : undefined}
@@ -330,8 +463,14 @@ export default function App() {
               <ProductTour
                 role={user.role}
                 locale={locale}
+                onLocaleChange={setLocale}
                 open={tourOpen}
-                onClose={() => setTourOpen(false)}
+                activeTab={portalTourMeta?.activeTab}
+                hasUnsavedChanges={portalTourMeta?.hasUnsavedChanges}
+                onNavigateStep={handleTourNavigateStep}
+                onSkip={handleTourSkipOrDismiss}
+                onFinish={handleTourFinish}
+                onClose={handleTourSkipOrDismiss}
               />
             </>
           )}

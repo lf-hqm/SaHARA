@@ -651,3 +651,453 @@ export function getFirstName(fullName: string | undefined | null): string {
   }
   return parts[0];
 }
+
+export type PasswordPairValidationReason =
+  | 'valid'
+  | 'weak_password'
+  | 'missing_confirmation'
+  | 'mismatch';
+
+export type ConfirmPasswordInlineStatus = 'idle' | 'missing' | 'mismatch' | 'match';
+
+/**
+ * Checks existing SaHARA password strength requirements without trimming or modifying input:
+ * minimum 8 characters, at least one letter, and at least one number.
+ */
+export function isValidRegistrationPassword(password: string): boolean {
+  return (
+    typeof password === 'string' &&
+    password.length >= 8 &&
+    /[A-Za-z]/.test(password) &&
+    /\d/.test(password)
+  );
+}
+
+/**
+ * Validates registration password strength and exact case-sensitive confirmation match
+ * without trimming or altering either input.
+ */
+export function validateRegistrationPasswordPair(
+  password: string,
+  confirmPassword: string
+): { valid: boolean; reason: PasswordPairValidationReason } {
+  if (!isValidRegistrationPassword(password)) {
+    return { valid: false, reason: 'weak_password' };
+  }
+  if (typeof confirmPassword !== 'string' || confirmPassword.length === 0) {
+    return { valid: false, reason: 'missing_confirmation' };
+  }
+  if (password !== confirmPassword) {
+    return { valid: false, reason: 'mismatch' };
+  }
+  return { valid: true, reason: 'valid' };
+}
+
+/**
+ * Computes inline feedback state for the Confirm Password input without showing
+ * premature errors before the user interacts with the confirmation field.
+ */
+export function getConfirmPasswordStatus(
+  password: string,
+  confirmPassword: string,
+  interacted: boolean
+): ConfirmPasswordInlineStatus {
+  if (!interacted && confirmPassword.length === 0) {
+    return 'idle';
+  }
+  if (confirmPassword.length === 0) {
+    return 'missing';
+  }
+  if (password !== confirmPassword) {
+    return 'mismatch';
+  }
+  return 'match';
+}
+
+export function isValidEmailAddress(email: string): boolean {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test((email || '').trim());
+}
+
+/**
+ * Inspects top-level fields of a form payload using the existing PDPA MyKad guard
+ * and identifies the first field containing prohibited identity-card data so errors
+ * can be placed inline next to the offending control.
+ */
+export function findSensitiveIdField(
+  payload: Record<string, unknown>
+): { field: string; reason: string } | null {
+  for (const [key, value] of Object.entries(payload)) {
+    const check = containsSensitiveIdData({ [key]: value });
+    if (check.blocked) {
+      return {
+        field: key,
+        reason:
+          check.reason ||
+          'For your privacy, please remove any MyKad or 12-digit identity card number before saving.',
+      };
+    }
+  }
+  return null;
+}
+
+/**
+ * Validates optional expected monthly salary matching the server rule:
+ * blank/null is allowed; otherwise must be an integer between RM 0 and RM 1,000,000.
+ */
+export function validateExpectedSalary(raw: string | number | null | undefined): {
+  valid: boolean;
+  reason?: 'invalid_salary';
+} {
+  if (raw === null || raw === undefined) return { valid: true };
+  const str = String(raw).trim();
+  if (str === '') return { valid: true };
+  if (!/^-?\d+(\.\d+)?$/.test(str)) {
+    return { valid: false, reason: 'invalid_salary' };
+  }
+  const num = Number(str);
+  if (!Number.isInteger(num) || num < 0 || num > 1_000_000) {
+    return { valid: false, reason: 'invalid_salary' };
+  }
+  return { valid: true };
+}
+
+export type LoginFieldKey = 'email' | 'password';
+export type LoginFieldErrors = Partial<Record<LoginFieldKey, 'invalid_email' | 'missing_password'>>;
+
+export function validateLoginInput(email: string, password: string): LoginFieldErrors {
+  const errors: LoginFieldErrors = {};
+  if (!isValidEmailAddress(email)) {
+    errors.email = 'invalid_email';
+  }
+  if (!password) {
+    errors.password = 'missing_password';
+  }
+  return errors;
+}
+
+export type CompanyVerificationFieldKey =
+  | 'background_checked'
+  | 'loi_reference'
+  | 'reviewed_by'
+  | 'safety_scope_notes';
+
+export type CompanyVerificationFieldErrors = Partial<Record<CompanyVerificationFieldKey, string>>;
+
+/**
+ * Field-level version of validateCompanyVerificationInput that maps every failed
+ * verification check to its exact form field while preserving identical rules.
+ */
+export function validateCompanyVerificationFields(input: {
+  background_checked?: boolean;
+  loi_reference?: string;
+  reviewed_by?: string;
+  safety_scope_notes?: string;
+}): { valid: boolean; fieldErrors: CompanyVerificationFieldErrors } {
+  const fieldErrors: CompanyVerificationFieldErrors = {};
+  if (!input.background_checked) {
+    fieldErrors.background_checked =
+      'Please confirm that an institutional background review has been performed.';
+  }
+  const loi = (input.loi_reference || '').trim();
+  if (loi.length < 4) {
+    fieldErrors.loi_reference =
+      'Please record the genuine Letter of Intent (LOI) or institutional cooperation reference.';
+  } else if (/^(auto|tbd|n\/a|none|test|fake|placeholder)$/i.test(loi)) {
+    fieldErrors.loi_reference =
+      'Please enter a genuine institutional reference code rather than a placeholder.';
+  }
+  if (!(input.reviewed_by || '').trim() || (input.reviewed_by || '').trim().length < 2) {
+    fieldErrors.reviewed_by = 'Please record the name of the reviewing career centre officer.';
+  }
+  if (
+    !(input.safety_scope_notes || '').trim() ||
+    (input.safety_scope_notes || '').trim().length < 8
+  ) {
+    fieldErrors.safety_scope_notes =
+      'Please add brief safety or institutional scope notes for this review.';
+  }
+  return { valid: Object.keys(fieldErrors).length === 0, fieldErrors };
+}
+
+export type NewCompanyFieldKey =
+  | 'name'
+  | 'industry_sector'
+  | 'location'
+  | 'contact_person'
+  | 'contact_email'
+  | 'contact_phone';
+
+export type NewCompanyFieldErrorCode =
+  | 'required_name'
+  | 'required_sector'
+  | 'required_location'
+  | 'required_contact_person'
+  | 'invalid_contact_email'
+  | 'pdpa_mykad';
+
+export function validateNewCompanyInput(input: {
+  name: string;
+  industry_sector: string;
+  location: string;
+  contact_person: string;
+  contact_email: string;
+  contact_phone: string;
+}): Partial<Record<NewCompanyFieldKey, NewCompanyFieldErrorCode>> {
+  const errors: Partial<Record<NewCompanyFieldKey, NewCompanyFieldErrorCode>> = {};
+
+  if (input.name.trim().length < 2) {
+    errors.name = 'required_name';
+  }
+  if (input.industry_sector.trim().length < 2) {
+    errors.industry_sector = 'required_sector';
+  }
+  if (input.location.trim().length < 2) {
+    errors.location = 'required_location';
+  }
+  if (!input.contact_person.trim()) {
+    errors.contact_person = 'required_contact_person';
+  }
+  if (!isValidEmailAddress(input.contact_email)) {
+    errors.contact_email = 'invalid_contact_email';
+  }
+
+  for (const field of [
+    'name',
+    'industry_sector',
+    'location',
+    'contact_person',
+    'contact_email',
+    'contact_phone',
+  ] as const) {
+    if (!errors[field] && containsSensitiveIdData({ [field]: input[field] }).blocked) {
+      errors[field] = 'pdpa_mykad';
+    }
+  }
+
+  return errors;
+}
+
+export type EmployerDemandFieldKey =
+  | 'job_title'
+  | 'headcount'
+  | 'required_qualification'
+  | 'expected_intake_date'
+  | 'salary_range'
+  | 'language_requirements'
+  | 'additional_notes'
+  | 'technical_skills';
+
+export type EmployerDemandFieldErrorCode =
+  | 'invalid_job_title'
+  | 'invalid_headcount'
+  | 'required_qualification'
+  | 'required_intake_date'
+  | 'pdpa_mykad';
+
+export function validateEmployerDemandInput(input: {
+  job_title: string;
+  headcount: string | number;
+  required_qualification: string;
+  expected_intake_date: string;
+  salary_range?: string;
+  language_requirements?: string;
+  additional_notes?: string;
+  technical_skills?: string[];
+}): Partial<Record<EmployerDemandFieldKey, EmployerDemandFieldErrorCode>> {
+  const errors: Partial<Record<EmployerDemandFieldKey, EmployerDemandFieldErrorCode>> = {};
+
+  if (input.job_title.trim().length < 2) {
+    errors.job_title = 'invalid_job_title';
+  }
+
+  const headcountStr = String(input.headcount ?? '').trim();
+  const headcountNum = Number(headcountStr);
+  if (
+    !headcountStr ||
+    !/^\d+$/.test(headcountStr) ||
+    !Number.isInteger(headcountNum) ||
+    headcountNum < 1 ||
+    headcountNum > 200
+  ) {
+    errors.headcount = 'invalid_headcount';
+  }
+
+  if (!input.required_qualification.trim()) {
+    errors.required_qualification = 'required_qualification';
+  }
+
+  if (!input.expected_intake_date.trim()) {
+    errors.expected_intake_date = 'required_intake_date';
+  }
+
+  const pdpaFields: Array<[EmployerDemandFieldKey, unknown]> = [
+    ['job_title', input.job_title],
+    ['salary_range', input.salary_range || ''],
+    ['language_requirements', input.language_requirements || ''],
+    ['additional_notes', input.additional_notes || ''],
+    ['technical_skills', input.technical_skills || []],
+  ];
+  for (const [field, val] of pdpaFields) {
+    if (!errors[field] && containsSensitiveIdData({ [field]: val }).blocked) {
+      errors[field] = 'pdpa_mykad';
+    }
+  }
+
+  return errors;
+}
+
+export type WizardValidationFieldKey =
+  | 'full_name'
+  | 'email'
+  | 'password'
+  | 'confirm_password'
+  | 'phone'
+  | 'institution'
+  | 'faculty'
+  | 'qualification_level'
+  | 'programme'
+  | 'graduation_year'
+  | 'fyp_title'
+  | 'fyp_summary'
+  | 'internship_org'
+  | 'internship_role'
+  | 'internship_summary'
+  | 'preferred_field'
+  | 'expected_salary_rm'
+  | 'portfolio_url'
+  | 'account_consent';
+
+export type WizardFieldErrorCode =
+  | 'required_name'
+  | 'required_email'
+  | 'invalid_email'
+  | 'required_password'
+  | 'weak_password'
+  | 'required_confirm_password'
+  | 'password_mismatch'
+  | 'required_institution'
+  | 'required_qualification'
+  | 'required_programme'
+  | 'required_grad_year'
+  | 'invalid_salary'
+  | 'invalid_portfolio'
+  | 'required_consent'
+  | 'pdpa_mykad';
+
+export interface WizardStepValidationInput {
+  full_name: string;
+  email: string;
+  password: string;
+  confirmPassword: string;
+  phone: string;
+  institution: string;
+  faculty: string;
+  qualification_level: string;
+  programme: string;
+  graduation_year: string;
+  fyp_title: string;
+  fyp_summary: string;
+  internship_org: string;
+  internship_role: string;
+  internship_summary: string;
+  preferred_field: string;
+  expected_salary_rm: string;
+  portfolio_url: string;
+  account_consent: boolean;
+}
+
+export function validateGraduateWizardStep(
+  step: 1 | 2 | 3 | 4 | 5,
+  input: WizardStepValidationInput
+): Partial<Record<WizardValidationFieldKey, WizardFieldErrorCode>> {
+  const errors: Partial<Record<WizardValidationFieldKey, WizardFieldErrorCode>> = {};
+
+  const checkPdpaFields = (fields: WizardValidationFieldKey[]) => {
+    for (const field of fields) {
+      if (errors[field]) continue;
+      const val =
+        field === 'confirm_password'
+          ? input.confirmPassword
+          : input[field as keyof WizardStepValidationInput];
+      if (typeof val === 'string' && containsSensitiveIdData({ [field]: val }).blocked) {
+        errors[field] = 'pdpa_mykad';
+      }
+    }
+  };
+
+  if (step === 1) {
+    if (input.full_name.trim().length < 2) {
+      errors.full_name = 'required_name';
+    }
+    const trimmedEmail = input.email.trim();
+    if (!trimmedEmail) {
+      errors.email = 'required_email';
+    } else if (!isValidEmailAddress(trimmedEmail)) {
+      errors.email = 'invalid_email';
+    }
+
+    if (input.password.length === 0) {
+      errors.password = 'required_password';
+    } else if (!isValidRegistrationPassword(input.password)) {
+      errors.password = 'weak_password';
+    }
+
+    if (input.confirmPassword.length === 0) {
+      errors.confirm_password = 'required_confirm_password';
+    } else if (input.password !== input.confirmPassword) {
+      errors.confirm_password = 'password_mismatch';
+    }
+
+    checkPdpaFields(['full_name', 'email', 'phone']);
+  }
+
+  if (step === 2) {
+    if (!input.institution.trim()) {
+      errors.institution = 'required_institution';
+    }
+    if (!input.qualification_level) {
+      errors.qualification_level = 'required_qualification';
+    }
+    if (!input.programme.trim()) {
+      errors.programme = 'required_programme';
+    }
+    if (!input.graduation_year) {
+      errors.graduation_year = 'required_grad_year';
+    }
+    checkPdpaFields(['institution', 'faculty', 'programme']);
+  }
+
+  if (step === 3) {
+    checkPdpaFields([
+      'fyp_title',
+      'fyp_summary',
+      'internship_org',
+      'internship_role',
+      'internship_summary',
+    ]);
+  }
+
+  if (step === 4) {
+    const salaryCheck = validateExpectedSalary(input.expected_salary_rm);
+    if (!salaryCheck.valid) {
+      errors.expected_salary_rm = 'invalid_salary';
+    }
+    if (input.portfolio_url.trim()) {
+      const urlCheck = validatePortfolioUrl(input.portfolio_url);
+      if (!urlCheck.valid) {
+        errors.portfolio_url = 'invalid_portfolio';
+      }
+    }
+    checkPdpaFields(['preferred_field', 'portfolio_url']);
+  }
+
+  if (step === 5) {
+    if (!input.account_consent) {
+      errors.account_consent = 'required_consent';
+    }
+  }
+
+  return errors;
+}
+
+

@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
   Briefcase,
   Building2,
@@ -26,7 +27,14 @@ import {
   localizeErrorMessage,
   type Locale,
 } from '../shared/i18n';
-import { ALL_REFERRAL_STATUSES, getFirstName } from '../shared/logic';
+import {
+  ALL_REFERRAL_STATUSES,
+  containsSensitiveIdData,
+  getFirstName,
+  validateEmployerDemandInput,
+  type EmployerDemandFieldErrorCode,
+  type EmployerDemandFieldKey,
+} from '../shared/logic';
 import type {
   Company,
   EmployerDemand,
@@ -41,8 +49,10 @@ import {
   DemoModeBanner,
   EmptyState,
   ErrorAlert,
+  InlineFieldError,
   LanguageToggle,
   LoadingPanel,
+  PortalSocialFooter,
   ReferralTimeline,
   SaharaBrandMark,
   SaharaLogoEmblem,
@@ -50,7 +60,30 @@ import {
   StorageStatusNote,
   SuccessBanner,
   VerificationStatusLabel,
+  focusFieldById,
 } from './SharedUI';
+
+const DEMAND_FIELD_IDS: Record<EmployerDemandFieldKey, string> = {
+  job_title: 'req-title',
+  headcount: 'req-headcount',
+  required_qualification: 'req-qual',
+  expected_intake_date: 'req-intake',
+  salary_range: 'req-salary',
+  language_requirements: 'req-lang',
+  technical_skills: 'req-skills',
+  additional_notes: 'req-notes',
+};
+
+const DEMAND_FIELD_ORDER: EmployerDemandFieldKey[] = [
+  'job_title',
+  'headcount',
+  'required_qualification',
+  'expected_intake_date',
+  'salary_range',
+  'language_requirements',
+  'technical_skills',
+  'additional_notes',
+];
 
 type EmpTab = 'overview' | 'referrals' | 'requests' | 'phase2' | 'company' | 'help';
 
@@ -61,6 +94,7 @@ interface EmployerPortalProps {
   locale: Locale;
   onLocaleChange: (loc: Locale) => void;
   onOpenTour: () => void;
+  onTourStateChange?: (state: PortalTourState) => void;
   onLogout: () => void;
   onSwitchDemoRole?: (role: UserRole) => void;
   onResetDemo?: () => void;
@@ -76,6 +110,7 @@ export function EmployerPortal({
   locale,
   onLocaleChange,
   onOpenTour,
+  onTourStateChange,
   onLogout,
   onSwitchDemoRole,
   onResetDemo,
@@ -102,6 +137,7 @@ export function EmployerPortal({
 
   // Referral notes draft map
   const [noteDrafts, setNoteDrafts] = useState<Record<string, string>>({});
+  const [noteFieldErrors, setNoteFieldErrors] = useState<Record<string, boolean>>({});
   const [updatingRefId, setUpdatingRefId] = useState<string | null>(null);
   const [showEmployerGuide, setShowEmployerGuide] = useState(true);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -109,7 +145,7 @@ export function EmployerPortal({
   // Request Graduate Talent form
   const [reqForm, setReqForm] = useState({
     job_title: '',
-    headcount: 1,
+    headcount: '1',
     required_qualification: 'Bachelor Degree or TVET Diploma',
     technical_skills: [] as string[],
     expected_intake_date: '',
@@ -117,6 +153,12 @@ export function EmployerPortal({
     language_requirements: '',
     additional_notes: '',
   });
+  const [reqFieldErrors, setReqFieldErrors] = useState<
+    Partial<Record<EmployerDemandFieldKey, EmployerDemandFieldErrorCode>>
+  >({});
+  const [reqTouched, setReqTouched] = useState<
+    Partial<Record<EmployerDemandFieldKey, boolean>>
+  >({});
   const [submittingReq, setSubmittingReq] = useState(false);
 
   // Phase 2 Preview filters
@@ -154,6 +196,46 @@ export function EmployerPortal({
     loadAll();
   }, []);
 
+  const handleTourNavigate = useCallback((req: TourNavigationRequest) => {
+    if (
+      req.tab === 'overview' ||
+      req.tab === 'referrals' ||
+      req.tab === 'requests' ||
+      req.tab === 'phase2' ||
+      req.tab === 'company' ||
+      req.tab === 'help'
+    ) {
+      setMobileMoreOpen(false);
+      setActiveTab(req.tab);
+    }
+  }, []);
+
+  const hasUnsavedEmpChanges = Boolean(
+    reqForm.job_title.trim() ||
+      reqForm.technical_skills.length > 0 ||
+      reqForm.expected_intake_date ||
+      reqForm.additional_notes.trim() ||
+      referrals.some((r) => (noteDrafts[r.id] || '') !== (r.employer_notes || ''))
+  );
+
+  useEffect(() => {
+    onTourStateChange?.({
+      role: 'employer',
+      ready: !loading,
+      activeTab,
+      hasActiveModal: mobileMoreOpen,
+      hasUnsavedChanges: hasUnsavedEmpChanges,
+      navigate: handleTourNavigate,
+    });
+  }, [
+    onTourStateChange,
+    loading,
+    activeTab,
+    mobileMoreOpen,
+    hasUnsavedEmpChanges,
+    handleTourNavigate,
+  ]);
+
   useEffect(() => {
     if (!mobileMoreOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -163,13 +245,81 @@ export function EmployerPortal({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileMoreOpen]);
 
+  const resolveDemandFieldError = (field: EmployerDemandFieldKey): string | undefined => {
+    const code = reqFieldErrors[field];
+    if (!code) return undefined;
+    switch (code) {
+      case 'invalid_job_title':
+        return ep.errJobTitle;
+      case 'invalid_headcount':
+        return ep.errHeadcount;
+      case 'required_qualification':
+        return ep.errRequiredQual;
+      case 'required_intake_date':
+        return ep.errIntakeDate;
+      case 'pdpa_mykad':
+        return w.errMyKad;
+      default:
+        return undefined;
+    }
+  };
+
+  const updateReqField = <K extends keyof typeof reqForm>(
+    field: K,
+    value: (typeof reqForm)[K]
+  ) => {
+    const nextForm = { ...reqForm, [field]: value };
+    setReqForm(nextForm);
+    setError('');
+    const fieldKey = field as EmployerDemandFieldKey;
+    if (reqFieldErrors[fieldKey] || reqTouched[fieldKey]) {
+      const nextErrors = validateEmployerDemandInput(nextForm);
+      setReqFieldErrors((prev) => {
+        const updated = { ...prev };
+        if (nextErrors[fieldKey]) {
+          updated[fieldKey] = nextErrors[fieldKey];
+        } else {
+          delete updated[fieldKey];
+        }
+        return updated;
+      });
+    }
+  };
+
+  const handleReqBlur = (field: EmployerDemandFieldKey) => {
+    setReqTouched((prev) => ({ ...prev, [field]: true }));
+    const nextErrors = validateEmployerDemandInput(reqForm);
+    setReqFieldErrors((prev) => {
+      const updated = { ...prev };
+      if (nextErrors[field]) {
+        updated[field] = nextErrors[field];
+      } else {
+        delete updated[field];
+      }
+      return updated;
+    });
+  };
+
   const handleUpdateReferral = async (refId: string, status: ReferralStatus) => {
+    const noteText = noteDrafts[refId] || '';
+    if (containsSensitiveIdData({ employer_notes: noteText }).blocked) {
+      setNoteFieldErrors((prev) => ({ ...prev, [refId]: true }));
+      focusFieldById(`emp-note-${refId}`);
+      return;
+    }
+    setNoteFieldErrors((prev) => {
+      if (!prev[refId]) return prev;
+      const next = { ...prev };
+      delete next[refId];
+      return next;
+    });
+
     setUpdatingRefId(refId);
     setError('');
     try {
       await api.updateReferral(refId, {
         status,
-        employer_notes: noteDrafts[refId] || '',
+        employer_notes: noteText,
       });
       setBanner(
         interpolate(ep.referralUpdatedMsg, { status: getReferralStatusLabel(status, locale) })
@@ -189,20 +339,30 @@ export function EmployerPortal({
     setError('');
     setBanner('');
 
-    if (reqForm.job_title.trim().length < 2) {
-      setError(ep.errJobTitle);
-      return;
-    }
-    if (!reqForm.expected_intake_date) {
-      setError(ep.errIntakeDate);
+    const validationErrors = validateEmployerDemandInput(reqForm);
+    const firstInvalid = DEMAND_FIELD_ORDER.find((f) => Boolean(validationErrors[f]));
+    if (firstInvalid) {
+      setReqFieldErrors(validationErrors);
+      setReqTouched({
+        job_title: true,
+        headcount: true,
+        required_qualification: true,
+        expected_intake_date: true,
+        salary_range: true,
+        language_requirements: true,
+        technical_skills: true,
+        additional_notes: true,
+      });
+      focusFieldById(DEMAND_FIELD_IDS[firstInvalid]);
       return;
     }
 
+    setReqFieldErrors({});
     setSubmittingReq(true);
     try {
       await api.createDemand({
         job_title: reqForm.job_title.trim(),
-        headcount: Number(reqForm.headcount) || 1,
+        headcount: Number(reqForm.headcount.trim()),
         required_qualification: reqForm.required_qualification,
         technical_skills: reqForm.technical_skills,
         expected_intake_date: reqForm.expected_intake_date,
@@ -212,7 +372,7 @@ export function EmployerPortal({
       });
       setReqForm({
         job_title: '',
-        headcount: 1,
+        headcount: '1',
         required_qualification: 'Bachelor Degree or TVET Diploma',
         technical_skills: [],
         expected_intake_date: '',
@@ -220,6 +380,7 @@ export function EmployerPortal({
         language_requirements: '',
         additional_notes: '',
       });
+      setReqTouched({});
       setBanner(ep.requestSentBanner);
       await loadAll();
     } catch (err) {
@@ -580,7 +741,7 @@ export function EmployerPortal({
                 {/* TAB 2: GRADUATE REFERRALS */}
                 {activeTab === 'referrals' && (
                   <div className="space-y-6">
-                    <div>
+                    <div data-tour="emp-referrals-section">
                       <p className="text-sm font-semibold text-[#008278]">{ep.referralsKicker}</p>
                       <h1 className="mt-1 text-2xl font-bold text-[#102536]">
                         {interpolate(ep.referralsTitle, { company: company?.name || '' })}
@@ -597,7 +758,7 @@ export function EmployerPortal({
                       />
                     ) : (
                       <div className="space-y-5">
-                        {referrals.map((ref) => (
+                        {referrals.map((ref, refIdx) => (
                           <article
                             key={ref.id}
                             className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4 sm:space-y-5"
@@ -637,7 +798,10 @@ export function EmployerPortal({
                               </div>
                             </div>
 
-                            <div className="grid gap-3 rounded-xl bg-[#F5F7FA] p-3.5 sm:p-4 text-sm sm:grid-cols-2">
+                            <div
+                              data-tour={refIdx === 0 ? 'emp-candidate-info' : undefined}
+                              className="grid gap-3 rounded-xl bg-[#F5F7FA] p-3.5 sm:p-4 text-sm sm:grid-cols-2"
+                            >
                               <p className="break-words">
                                 <strong className="text-[#102536]">{w.summaryTechSkills}</strong>{' '}
                                 {(ref.graduate_skills || []).join(' · ') || cp.noneListed}
@@ -656,7 +820,10 @@ export function EmployerPortal({
 
                             <ReferralTimeline status={ref.status} locale={locale} />
 
-                            <div className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-12 sm:items-end">
+                            <div
+                              data-tour={refIdx === 0 ? 'emp-recruitment-status' : undefined}
+                              className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-12 sm:items-end"
+                            >
                               <div className="sm:col-span-6">
                                 <label
                                   htmlFor={`emp-note-${ref.id}`}
@@ -667,15 +834,38 @@ export function EmployerPortal({
                                 <input
                                   id={`emp-note-${ref.id}`}
                                   type="text"
+                                  aria-invalid={Boolean(noteFieldErrors[ref.id]) || undefined}
+                                  aria-describedby={
+                                    noteFieldErrors[ref.id]
+                                      ? `emp-note-error-${ref.id}`
+                                      : undefined
+                                  }
                                   value={noteDrafts[ref.id] || ''}
-                                  onChange={(e) =>
+                                  onChange={(e) => {
+                                    const nextVal = e.target.value;
                                     setNoteDrafts((prev) => ({
                                       ...prev,
-                                      [ref.id]: e.target.value,
-                                    }))
-                                  }
+                                      [ref.id]: nextVal,
+                                    }));
+                                    if (noteFieldErrors[ref.id]) {
+                                      setNoteFieldErrors((prev) => ({
+                                        ...prev,
+                                        [ref.id]: containsSensitiveIdData({
+                                          employer_notes: nextVal,
+                                        }).blocked,
+                                      }));
+                                    }
+                                  }}
                                   placeholder={ep.recruitmentNotePlaceholder}
-                                  className="mt-1 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-base sm:text-sm"
+                                  className={`mt-1 min-h-11 w-full rounded-lg border px-3 py-2 text-base sm:text-sm ${
+                                    noteFieldErrors[ref.id]
+                                      ? 'border-[#C24141]'
+                                      : 'border-[#CBD5E1]'
+                                  }`}
+                                />
+                                <InlineFieldError
+                                  id={`emp-note-error-${ref.id}`}
+                                  message={noteFieldErrors[ref.id] ? w.errMyKad : undefined}
                                 />
                               </div>
 
@@ -734,7 +924,9 @@ export function EmployerPortal({
                     </div>
 
                     <form
+                      data-tour="emp-hiring-requests"
                       onSubmit={handleSubmitDemand}
+                      noValidate
                       className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5"
                     >
                       <div className="grid gap-4 sm:grid-cols-2">
@@ -746,12 +938,22 @@ export function EmployerPortal({
                             id="req-title"
                             type="text"
                             required
-                            value={reqForm.job_title}
-                            onChange={(e) =>
-                              setReqForm((p) => ({ ...p, job_title: e.target.value }))
+                            aria-required="true"
+                            aria-invalid={Boolean(reqFieldErrors.job_title) || undefined}
+                            aria-describedby={
+                              reqFieldErrors.job_title ? 'req-title-error' : undefined
                             }
+                            value={reqForm.job_title}
+                            onChange={(e) => updateReqField('job_title', e.target.value)}
+                            onBlur={() => handleReqBlur('job_title')}
                             placeholder={ep.jobTitlePlaceholder}
-                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base"
+                            className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2 text-base ${
+                              reqFieldErrors.job_title ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                            }`}
+                          />
+                          <InlineFieldError
+                            id="req-title-error"
+                            message={resolveDemandFieldError('job_title')}
                           />
                         </div>
                         <div>
@@ -765,11 +967,21 @@ export function EmployerPortal({
                             max={200}
                             step={1}
                             required
-                            value={reqForm.headcount}
-                            onChange={(e) =>
-                              setReqForm((p) => ({ ...p, headcount: Number(e.target.value) }))
+                            aria-required="true"
+                            aria-invalid={Boolean(reqFieldErrors.headcount) || undefined}
+                            aria-describedby={
+                              reqFieldErrors.headcount ? 'req-headcount-error' : undefined
                             }
-                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base tabular-nums"
+                            value={reqForm.headcount}
+                            onChange={(e) => updateReqField('headcount', e.target.value)}
+                            onBlur={() => handleReqBlur('headcount')}
+                            className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2 text-base tabular-nums ${
+                              reqFieldErrors.headcount ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                            }`}
+                          />
+                          <InlineFieldError
+                            id="req-headcount-error"
+                            message={resolveDemandFieldError('headcount')}
                           />
                         </div>
                         <div>
@@ -778,11 +990,23 @@ export function EmployerPortal({
                           </label>
                           <select
                             id="req-qual"
+                            aria-required="true"
+                            aria-invalid={
+                              Boolean(reqFieldErrors.required_qualification) || undefined
+                            }
+                            aria-describedby={
+                              reqFieldErrors.required_qualification ? 'req-qual-error' : undefined
+                            }
                             value={reqForm.required_qualification}
                             onChange={(e) =>
-                              setReqForm((p) => ({ ...p, required_qualification: e.target.value }))
+                              updateReqField('required_qualification', e.target.value)
                             }
-                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-base"
+                            onBlur={() => handleReqBlur('required_qualification')}
+                            className={`mt-1.5 min-h-11 w-full rounded-lg border bg-white px-3.5 py-2 text-base ${
+                              reqFieldErrors.required_qualification
+                                ? 'border-[#C24141]'
+                                : 'border-[#CBD5E1]'
+                            }`}
                           >
                             {(
                               [
@@ -798,6 +1022,10 @@ export function EmployerPortal({
                               </option>
                             ))}
                           </select>
+                          <InlineFieldError
+                            id="req-qual-error"
+                            message={resolveDemandFieldError('required_qualification')}
+                          />
                         </div>
                         <div>
                           <label htmlFor="req-intake" className="block text-sm font-semibold">
@@ -807,11 +1035,27 @@ export function EmployerPortal({
                             id="req-intake"
                             type="date"
                             required
+                            aria-required="true"
+                            aria-invalid={
+                              Boolean(reqFieldErrors.expected_intake_date) || undefined
+                            }
+                            aria-describedby={
+                              reqFieldErrors.expected_intake_date ? 'req-intake-error' : undefined
+                            }
                             value={reqForm.expected_intake_date}
                             onChange={(e) =>
-                              setReqForm((p) => ({ ...p, expected_intake_date: e.target.value }))
+                              updateReqField('expected_intake_date', e.target.value)
                             }
-                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base"
+                            onBlur={() => handleReqBlur('expected_intake_date')}
+                            className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2 text-base ${
+                              reqFieldErrors.expected_intake_date
+                                ? 'border-[#C24141]'
+                                : 'border-[#CBD5E1]'
+                            }`}
+                          />
+                          <InlineFieldError
+                            id="req-intake-error"
+                            message={resolveDemandFieldError('expected_intake_date')}
                           />
                         </div>
                         <div>
@@ -821,12 +1065,21 @@ export function EmployerPortal({
                           <input
                             id="req-salary"
                             type="text"
-                            value={reqForm.salary_range}
-                            onChange={(e) =>
-                              setReqForm((p) => ({ ...p, salary_range: e.target.value }))
+                            aria-invalid={Boolean(reqFieldErrors.salary_range) || undefined}
+                            aria-describedby={
+                              reqFieldErrors.salary_range ? 'req-salary-error' : undefined
                             }
+                            value={reqForm.salary_range}
+                            onChange={(e) => updateReqField('salary_range', e.target.value)}
+                            onBlur={() => handleReqBlur('salary_range')}
                             placeholder={ep.salaryRangePlaceholder}
-                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base"
+                            className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2 text-base ${
+                              reqFieldErrors.salary_range ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                            }`}
+                          />
+                          <InlineFieldError
+                            id="req-salary-error"
+                            message={resolveDemandFieldError('salary_range')}
                           />
                         </div>
                         <div>
@@ -836,31 +1089,52 @@ export function EmployerPortal({
                           <input
                             id="req-lang"
                             type="text"
+                            aria-invalid={
+                              Boolean(reqFieldErrors.language_requirements) || undefined
+                            }
+                            aria-describedby={
+                              reqFieldErrors.language_requirements ? 'req-lang-error' : undefined
+                            }
                             value={reqForm.language_requirements}
                             onChange={(e) =>
-                              setReqForm((p) => ({ ...p, language_requirements: e.target.value }))
+                              updateReqField('language_requirements', e.target.value)
                             }
+                            onBlur={() => handleReqBlur('language_requirements')}
                             placeholder={ep.langReqPlaceholder}
-                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base"
+                            className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2 text-base ${
+                              reqFieldErrors.language_requirements
+                                ? 'border-[#C24141]'
+                                : 'border-[#CBD5E1]'
+                            }`}
+                          />
+                          <InlineFieldError
+                            id="req-lang-error"
+                            message={resolveDemandFieldError('language_requirements')}
                           />
                         </div>
                       </div>
 
-                      <SkillTagInput
-                        id="req-skills"
-                        label={ep.techSkillsNeededLabel}
-                        tags={reqForm.technical_skills}
-                        onChange={(tags) => setReqForm((p) => ({ ...p, technical_skills: tags }))}
-                        suggestions={[
-                          'Quality Control',
-                          'PLC',
-                          'AutoCAD',
-                          'Python',
-                          'SQL',
-                          'Laboratory Testing',
-                        ]}
-                        locale={locale}
-                      />
+                      <div>
+                        <SkillTagInput
+                          id="req-skills"
+                          label={ep.techSkillsNeededLabel}
+                          tags={reqForm.technical_skills}
+                          onChange={(tags) => updateReqField('technical_skills', tags)}
+                          suggestions={[
+                            'Quality Control',
+                            'PLC',
+                            'AutoCAD',
+                            'Python',
+                            'SQL',
+                            'Laboratory Testing',
+                          ]}
+                          locale={locale}
+                        />
+                        <InlineFieldError
+                          id="req-skills-error"
+                          message={resolveDemandFieldError('technical_skills')}
+                        />
+                      </div>
 
                       <div>
                         <label htmlFor="req-notes" className="block text-sm font-semibold">
@@ -869,12 +1143,23 @@ export function EmployerPortal({
                         <textarea
                           id="req-notes"
                           rows={2}
-                          value={reqForm.additional_notes}
-                          onChange={(e) =>
-                            setReqForm((p) => ({ ...p, additional_notes: e.target.value }))
+                          aria-invalid={Boolean(reqFieldErrors.additional_notes) || undefined}
+                          aria-describedby={
+                            reqFieldErrors.additional_notes ? 'req-notes-error' : undefined
                           }
+                          value={reqForm.additional_notes}
+                          onChange={(e) => updateReqField('additional_notes', e.target.value)}
+                          onBlur={() => handleReqBlur('additional_notes')}
                           placeholder={ep.additionalNotesPlaceholder}
-                          className="mt-1.5 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base"
+                          className={`mt-1.5 w-full rounded-lg border px-3.5 py-2 text-base ${
+                            reqFieldErrors.additional_notes
+                              ? 'border-[#C24141]'
+                              : 'border-[#CBD5E1]'
+                          }`}
+                        />
+                        <InlineFieldError
+                          id="req-notes-error"
+                          message={resolveDemandFieldError('additional_notes')}
                         />
                       </div>
 
@@ -1018,7 +1303,10 @@ export function EmployerPortal({
                       <h1 className="mt-1 text-2xl font-bold text-[#102536]">{company.name}</h1>
                     </div>
 
-                    <div className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4 text-sm">
+                    <div
+                      data-tour="emp-company-profile"
+                      className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4 text-sm"
+                    >
                       <VerificationStatusLabel
                         status={company.verification_status}
                         loiReference={company.loi_reference}
@@ -1057,7 +1345,10 @@ export function EmployerPortal({
                       <p className="text-sm font-semibold text-[#008278]">{ep.helpKicker}</p>
                       <h1 className="mt-1 text-2xl font-bold text-[#102536]">{ep.helpTitle}</h1>
                     </div>
-                    <div className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4">
+                    <div
+                      data-tour="emp-help-replay"
+                      className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4"
+                    >
                       <p className="text-xs text-[#607080]">{ep.helpLanguageNote}</p>
                       <div className="border-t border-slate-100 pt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
                         <p className="text-sm text-[#607080]">{ep.helpTourBody}</p>
@@ -1076,6 +1367,11 @@ export function EmployerPortal({
               </div>
             )}
           </main>
+          <PortalSocialFooter
+            locale={locale}
+            placement="employer_portal"
+            maxWidthClass="max-w-5xl"
+          />
         </div>
       </div>
 

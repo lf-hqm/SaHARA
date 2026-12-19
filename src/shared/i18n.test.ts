@@ -10,6 +10,7 @@ import {
   localizeErrorMessage,
   translate,
 } from './i18n';
+import { OFFICIAL_SOCIAL_HANDLE, OFFICIAL_SOCIAL_LINKS } from './social';
 
 function collectKeys(obj: unknown, prefix = ''): string[] {
   if (!obj || typeof obj !== 'object') return [];
@@ -153,3 +154,92 @@ test('Homepage demo button, Experience SaHARA modal, and in-dashboard demo contr
   assert.equal(TRANSLATIONS.en.demoBar.exitDemo, 'Exit Demo');
   assert.equal(TRANSLATIONS.bm.demoBar.exitDemo, 'Keluar daripada Demo');
 });
+
+test('Graduate registration Confirm Password translations match exact EN and BM copy', () => {
+  assert.equal(TRANSLATIONS.en.wizard.confirmPasswordLabel, 'Confirm Password');
+  assert.equal(TRANSLATIONS.en.wizard.confirmPasswordPlaceholder, 'Re-enter your password');
+  assert.equal(TRANSLATIONS.en.wizard.errConfirmPasswordRequired, 'Please confirm your password.');
+  assert.equal(TRANSLATIONS.en.wizard.errPasswordMismatch, 'Passwords do not match.');
+  assert.equal(TRANSLATIONS.en.wizard.passwordsMatch, 'Passwords match.');
+  assert.equal(TRANSLATIONS.en.wizard.showConfirmPasswordAria, 'Show confirm password');
+  assert.equal(TRANSLATIONS.en.wizard.hideConfirmPasswordAria, 'Hide confirm password');
+
+  assert.equal(TRANSLATIONS.bm.wizard.confirmPasswordLabel, 'Sahkan Kata Laluan');
+  assert.equal(TRANSLATIONS.bm.wizard.confirmPasswordPlaceholder, 'Masukkan semula kata laluan anda');
+  assert.equal(TRANSLATIONS.bm.wizard.errConfirmPasswordRequired, 'Sila sahkan kata laluan anda.');
+  assert.equal(TRANSLATIONS.bm.wizard.errPasswordMismatch, 'Kata laluan tidak sepadan.');
+  assert.equal(TRANSLATIONS.bm.wizard.passwordsMatch, 'Kata laluan sepadan.');
+  assert.equal(TRANSLATIONS.bm.wizard.showConfirmPasswordAria, 'Papar pengesahan kata laluan');
+  assert.equal(TRANSLATIONS.bm.wizard.hideConfirmPasswordAria, 'Sembunyikan pengesahan kata laluan');
+});
+
+test('Inline form validation translations and BM server error mappings are present in EN and BM', () => {
+  assert.equal(TRANSLATIONS.en.wizard.errEmailRequired, 'Please enter your personal email address.');
+  assert.equal(TRANSLATIONS.bm.wizard.errEmailRequired, 'Sila masukkan alamat e-mel peribadi anda.');
+  assert.equal(TRANSLATIONS.en.wizard.errPasswordRequired, 'Please create a password.');
+  assert.equal(TRANSLATIONS.bm.wizard.errPasswordRequired, 'Sila cipta kata laluan.');
+  assert.ok(TRANSLATIONS.en.wizard.errExpectedSalary.includes('RM 0'));
+  assert.ok(TRANSLATIONS.bm.wizard.errExpectedSalary.includes('RM 0'));
+
+  assert.ok(TRANSLATIONS.bm.cedecPortal.errCompanyName.length > 0);
+  assert.ok(TRANSLATIONS.bm.cedecPortal.errContactEmail.length > 0);
+  assert.ok(TRANSLATIONS.bm.employerPortal.errHeadcount.includes('200'));
+
+  assert.ok(
+    localizeErrorMessage('A company record with this name already exists.', 'bm').includes(
+      'Rekod syarikat dengan nama ini sudah wujud'
+    )
+  );
+  assert.ok(
+    localizeErrorMessage(
+      'Please enter a valid whole-number expected monthly salary between RM 0 and RM 1,000,000.',
+      'bm'
+    ).includes('RM 1,000,000')
+  );
+  assert.ok(
+    localizeErrorMessage('Please enter a valid number of candidates needed (1–200).', 'bm').includes(
+      'bilangan calon diperlukan'
+    )
+  );
+  assert.ok(
+    localizeErrorMessage(
+      'The email or password you entered does not match our records. Please check your details and try again.',
+      'bm'
+    ).includes('tidak sepadan dengan rekod kami')
+  );
+});
+
+test('Official KiNaTECH social media configuration and EN/BM translations match exact URLs and accessible labels', () => {
+  assert.equal(OFFICIAL_SOCIAL_HANDLE, '@sahara_kinatech');
+  assert.equal(OFFICIAL_SOCIAL_LINKS.length, 3);
+
+  const byId = Object.fromEntries(OFFICIAL_SOCIAL_LINKS.map((link) => [link.id, link]));
+  assert.equal(
+    byId.tiktok.url,
+    'https://www.tiktok.com/@sahara_kinatech?_r=1&_t=ZS-9CLQmnkCGl4'
+  );
+  assert.equal(
+    byId.instagram.url,
+    'https://www.instagram.com/sahara_kinatech?knvt=MTJ0dnozemFsdWFseQ=='
+  );
+  assert.equal(
+    byId.whatsapp.url,
+    'https://whatsapp.com/channel/0029VbEl6jq0gcfIyseX8y3m'
+  );
+  assert.equal(byId.tiktok.handle, '@sahara_kinatech');
+  assert.equal(byId.instagram.handle, '@sahara_kinatech');
+  assert.ok(byId.whatsapp.url.startsWith('https://whatsapp.com/channel/'));
+
+  assert.equal(TRANSLATIONS.en.social.connectHeading, 'Connect with Us');
+  assert.equal(TRANSLATIONS.bm.social.connectHeading, 'Hubungi Kami');
+  assert.equal(TRANSLATIONS.en.social.stayConnectedHeading, 'Stay Connected with SaHARA');
+  assert.equal(TRANSLATIONS.bm.social.stayConnectedHeading, 'Kekal Berhubung dengan SaHARA');
+
+  for (const link of OFFICIAL_SOCIAL_LINKS) {
+    assert.ok(TRANSLATIONS.en.social[link.ariaLabelKey].length > 0);
+    assert.ok(TRANSLATIONS.bm.social[link.ariaLabelKey].length > 0);
+  }
+});
+
+
+

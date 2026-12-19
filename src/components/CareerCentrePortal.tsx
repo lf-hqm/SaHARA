@@ -1,4 +1,5 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
   ArrowRight,
   BarChart3,
@@ -47,9 +48,14 @@ import {
   EMPLOYMENT_STATUS_OPTIONS,
   SABAH_LOCATIONS,
   canReceiveReferral,
+  containsSensitiveIdData,
   getFirstName,
   isProfileRequiringUpdate,
-  validateCompanyVerificationInput,
+  validateCompanyVerificationFields,
+  validateNewCompanyInput,
+  type CompanyVerificationFieldKey,
+  type NewCompanyFieldErrorCode,
+  type NewCompanyFieldKey,
 } from '../shared/logic';
 import type {
   AnalyticsSummary,
@@ -68,7 +74,9 @@ import {
   DemoModeBanner,
   EmptyState,
   EmploymentStatusLabel,
+  PortalSocialFooter,
   ErrorAlert,
+  InlineFieldError,
   LanguageToggle,
   LoadingPanel,
   ReferralTimeline,
@@ -78,7 +86,37 @@ import {
   SuccessBanner,
   TermHint,
   VerificationStatusLabel,
+  focusFieldById,
 } from './SharedUI';
+
+type NewCompanyStoredError = NewCompanyFieldErrorCode | { serverRaw: string };
+type ReviewFieldKey = CompanyVerificationFieldKey | 'revocation_reason';
+
+const NEW_COMPANY_FIELD_IDS: Record<NewCompanyFieldKey, string> = {
+  name: 'new-comp-name',
+  industry_sector: 'new-comp-sector',
+  location: 'new-comp-location',
+  contact_person: 'new-comp-contact',
+  contact_email: 'new-comp-email',
+  contact_phone: 'new-comp-phone',
+};
+
+const NEW_COMPANY_FIELD_ORDER: NewCompanyFieldKey[] = [
+  'name',
+  'industry_sector',
+  'location',
+  'contact_person',
+  'contact_email',
+  'contact_phone',
+];
+
+const REVIEW_FIELD_IDS: Record<ReviewFieldKey, string> = {
+  background_checked: 'rev-bg-check',
+  loi_reference: 'rev-loi',
+  reviewed_by: 'rev-officer',
+  safety_scope_notes: 'rev-notes',
+  revocation_reason: 'rev-revoke-reason',
+};
 
 type CedecTab =
   | 'overview'
@@ -95,6 +133,7 @@ interface CareerCentrePortalProps {
   locale: Locale;
   onLocaleChange: (loc: Locale) => void;
   onOpenTour: () => void;
+  onTourStateChange?: (state: PortalTourState) => void;
   onLogout: () => void;
   onSwitchDemoRole?: (role: UserRole) => void;
   onResetDemo?: () => void;
@@ -109,6 +148,7 @@ export function CareerCentrePortal({
   locale,
   onLocaleChange,
   onOpenTour,
+  onTourStateChange,
   onLogout,
   onSwitchDemoRole,
   onResetDemo,
@@ -166,11 +206,15 @@ export function CareerCentrePortal({
     revocation_reason: '',
   });
   const [reviewError, setReviewError] = useState('');
+  const [reviewFieldErrors, setReviewFieldErrors] = useState<
+    Partial<Record<ReviewFieldKey, string>>
+  >({});
   const [confirmCompanyAction, setConfirmCompanyAction] = useState<'approve' | 'revoke' | null>(
     null
   );
   const [companyBusy, setCompanyBusy] = useState(false);
   const [showAddCompany, setShowAddCompany] = useState(false);
+  const [addingCompany, setAddingCompany] = useState(false);
   const [newCompanyForm, setNewCompanyForm] = useState({
     name: '',
     industry_sector: '',
@@ -179,15 +223,74 @@ export function CareerCentrePortal({
     contact_email: '',
     contact_phone: '',
   });
+  const [newCompanyErrors, setNewCompanyErrors] = useState<
+    Partial<Record<NewCompanyFieldKey, NewCompanyStoredError>>
+  >({});
+  const [newCompanyTouched, setNewCompanyTouched] = useState<
+    Partial<Record<NewCompanyFieldKey, boolean>>
+  >({});
 
   // Guided 3-step Referral Wizard state
   const [refStep, setRefStep] = useState(1);
   const [refGradId, setRefGradId] = useState('');
   const [refCompanyId, setRefCompanyId] = useState('');
   const [refPosition, setRefPosition] = useState('');
+
+  const handleTourNavigate = useCallback((req: TourNavigationRequest) => {
+    if (
+      req.tab === 'overview' ||
+      req.tab === 'graduates' ||
+      req.tab === 'companies' ||
+      req.tab === 'referrals' ||
+      req.tab === 'requests' ||
+      req.tab === 'reports' ||
+      req.tab === 'help'
+    ) {
+      setMobileMoreOpen(false);
+      setActiveTab(req.tab);
+    }
+  }, []);
+
+  const hasActiveCedecModal = Boolean(
+    selectedGraduate || reviewingCompany || confirmCompanyAction || mobileMoreOpen
+  );
+  const hasUnsavedCedecChanges = Boolean(
+    showAddCompany ||
+      reviewingCompany ||
+      refGradId ||
+      refCompanyId ||
+      refPosition.trim() ||
+      newCompanyForm.name.trim() ||
+      newCompanyForm.contact_email.trim()
+  );
+
+  useEffect(() => {
+    onTourStateChange?.({
+      role: 'cedec_admin',
+      ready: !loading && Boolean(analytics),
+      activeTab,
+      hasActiveModal: hasActiveCedecModal,
+      hasUnsavedChanges: hasUnsavedCedecChanges,
+      navigate: handleTourNavigate,
+    });
+  }, [
+    onTourStateChange,
+    loading,
+    analytics,
+    activeTab,
+    hasActiveCedecModal,
+    hasUnsavedCedecChanges,
+    handleTourNavigate,
+  ]);
   const [refNotes, setRefNotes] = useState('');
   const [refSending, setRefSending] = useState(false);
   const [refError, setRefError] = useState('');
+  const [refFieldErrors, setRefFieldErrors] = useState<{
+    graduate?: boolean;
+    company?: boolean;
+    position?: 'required' | 'pdpa_mykad';
+    notes?: 'pdpa_mykad';
+  }>({});
 
   // Reports export filters
   const [reportYear, setReportYear] = useState('');
@@ -332,9 +435,27 @@ export function CareerCentrePortal({
     setRefGradId(grad.id);
     setRefStep(2);
     setRefError('');
+    setRefFieldErrors({});
     setSelectedGraduate(null);
     setActiveTab('referrals');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const resolveReviewFieldError = (field: ReviewFieldKey): string | undefined => {
+    const raw = reviewFieldErrors[field];
+    if (!raw) return undefined;
+    if (raw === 'revoke_reason') return cp.revokeReasonErr;
+    if (raw === 'pdpa_mykad') return wz.errMyKad;
+    return localizeErrorMessage(raw, locale);
+  };
+
+  const clearReviewFieldError = (field: ReviewFieldKey) => {
+    setReviewFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
   };
 
   const openCompanyReview = (company: Company) => {
@@ -348,29 +469,54 @@ export function CareerCentrePortal({
       revocation_reason: company.revocation_reason || '',
     });
     setReviewError('');
+    setReviewFieldErrors({});
   };
 
   const handleRequestApproveCompany = () => {
     setReviewError('');
-    const check = validateCompanyVerificationInput({
+    const check = validateCompanyVerificationFields({
       background_checked: reviewForm.background_checked,
       loi_reference: reviewForm.loi_reference,
       reviewed_by: reviewForm.reviewed_by,
       safety_scope_notes: reviewForm.safety_scope_notes,
     });
-    if (!check.valid) {
-      setReviewError(check.errors.map((e) => localizeErrorMessage(e, locale)).join(' '));
+    const nextErrors: Partial<Record<ReviewFieldKey, string>> = { ...check.fieldErrors };
+    for (const key of ['loi_reference', 'reviewed_by', 'safety_scope_notes'] as const) {
+      if (!nextErrors[key] && containsSensitiveIdData({ [key]: reviewForm[key] }).blocked) {
+        nextErrors[key] = 'pdpa_mykad';
+      }
+    }
+
+    const approveOrder: CompanyVerificationFieldKey[] = [
+      'background_checked',
+      'loi_reference',
+      'reviewed_by',
+      'safety_scope_notes',
+    ];
+    const firstInvalid = approveOrder.find((f) => Boolean(nextErrors[f]));
+    if (firstInvalid) {
+      setReviewFieldErrors(nextErrors);
+      focusFieldById(REVIEW_FIELD_IDS[firstInvalid]);
       return;
     }
+    setReviewFieldErrors({});
     setConfirmCompanyAction('approve');
   };
 
   const handleRequestRevokeCompany = () => {
     setReviewError('');
-    if (reviewForm.revocation_reason.trim().length < 6) {
-      setReviewError(cp.revokeReasonErr);
+    const trimmedReason = reviewForm.revocation_reason.trim();
+    if (trimmedReason.length < 6) {
+      setReviewFieldErrors((prev) => ({ ...prev, revocation_reason: 'revoke_reason' }));
+      focusFieldById('rev-revoke-reason');
       return;
     }
+    if (containsSensitiveIdData({ revocation_reason: trimmedReason }).blocked) {
+      setReviewFieldErrors((prev) => ({ ...prev, revocation_reason: 'pdpa_mykad' }));
+      focusFieldById('rev-revoke-reason');
+      return;
+    }
+    clearReviewFieldError('revocation_reason');
     setConfirmCompanyAction('revoke');
   };
 
@@ -420,12 +566,99 @@ export function CareerCentrePortal({
     }
   };
 
+  const resolveNewCompanyFieldError = (field: NewCompanyFieldKey): string | undefined => {
+    const raw = newCompanyErrors[field];
+    if (!raw) return undefined;
+    if (typeof raw === 'object' && 'serverRaw' in raw) {
+      return localizeErrorMessage(raw.serverRaw, locale);
+    }
+    switch (raw) {
+      case 'required_name':
+        return cp.errCompanyName;
+      case 'required_sector':
+        return cp.errIndustrySector;
+      case 'required_location':
+        return cp.errCompanyLocation;
+      case 'required_contact_person':
+        return cp.errContactPerson;
+      case 'invalid_contact_email':
+        return cp.errContactEmail;
+      case 'pdpa_mykad':
+        return wz.errMyKad;
+      default:
+        return undefined;
+    }
+  };
+
+  const updateNewCompanyField = (field: NewCompanyFieldKey, value: string) => {
+    const nextForm = { ...newCompanyForm, [field]: value };
+    setNewCompanyForm(nextForm);
+    setError('');
+    if (newCompanyErrors[field] || newCompanyTouched[field]) {
+      const nextErrors = validateNewCompanyInput(nextForm);
+      setNewCompanyErrors((prev) => {
+        const updated = { ...prev };
+        if (nextErrors[field]) {
+          updated[field] = nextErrors[field];
+        } else {
+          delete updated[field];
+        }
+        return updated;
+      });
+    }
+  };
+
+  const handleNewCompanyBlur = (field: NewCompanyFieldKey) => {
+    setNewCompanyTouched((prev) => ({ ...prev, [field]: true }));
+    const nextErrors = validateNewCompanyInput(newCompanyForm);
+    setNewCompanyErrors((prev) => {
+      const updated = { ...prev };
+      if (nextErrors[field]) {
+        updated[field] = nextErrors[field];
+      } else {
+        delete updated[field];
+      }
+      return updated;
+    });
+  };
+
+  const closeAddCompanyForm = () => {
+    setShowAddCompany(false);
+    setNewCompanyErrors({});
+    setNewCompanyTouched({});
+  };
+
   const handleAddCompany = async (e: React.FormEvent) => {
     e.preventDefault();
     setError('');
+    const validationErrors = validateNewCompanyInput(newCompanyForm);
+    const firstInvalid = NEW_COMPANY_FIELD_ORDER.find((f) => Boolean(validationErrors[f]));
+    if (firstInvalid) {
+      setNewCompanyErrors(validationErrors);
+      setNewCompanyTouched({
+        name: true,
+        industry_sector: true,
+        location: true,
+        contact_person: true,
+        contact_email: true,
+        contact_phone: true,
+      });
+      focusFieldById(NEW_COMPANY_FIELD_IDS[firstInvalid]);
+      return;
+    }
+
+    setNewCompanyErrors({});
+    setAddingCompany(true);
     try {
-      await api.createCompany(newCompanyForm);
-      setShowAddCompany(false);
+      await api.createCompany({
+        name: newCompanyForm.name.trim(),
+        industry_sector: newCompanyForm.industry_sector.trim(),
+        location: newCompanyForm.location.trim(),
+        contact_person: newCompanyForm.contact_person.trim(),
+        contact_email: newCompanyForm.contact_email.trim(),
+        contact_phone: newCompanyForm.contact_phone.trim(),
+      });
+      closeAddCompanyForm();
       setNewCompanyForm({
         name: '',
         industry_sector: '',
@@ -438,9 +671,19 @@ export function CareerCentrePortal({
       setBanner(cp.companyAddedMsg);
       await loadAll();
     } catch (err) {
+      if (
+        err instanceof ApiError &&
+        (err.status === 409 || /already exists/i.test(err.message))
+      ) {
+        setNewCompanyErrors((prev) => ({ ...prev, name: { serverRaw: err.message } }));
+        focusFieldById('new-comp-name');
+        return;
+      }
       setError(
         err instanceof ApiError ? localizeErrorMessage(err.message, locale) : cp.companyAddErr
       );
+    } finally {
+      setAddingCompany(false);
     }
   };
 
@@ -867,7 +1110,10 @@ export function CareerCentrePortal({
                     )}
 
                     {/* 4 Primary Headline Metrics */}
-                    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                    <div
+                      data-tour="cedec-overview-kpis"
+                      className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
+                    >
                       {[
                         { label: cp.kpiTotalGrads, value: analytics.total_graduates },
                         { label: cp.kpiSeeking, value: analytics.seeking_employment },
@@ -941,7 +1187,10 @@ export function CareerCentrePortal({
                         </ul>
                       </section>
 
-                      <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 lg:col-span-7">
+                      <section
+                        data-tour="cedec-employment-tracking"
+                        className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 lg:col-span-7"
+                      >
                         <div className="flex items-start justify-between gap-2">
                           <div className="min-w-0">
                             <h2 className="text-lg font-bold text-[#102536]">
@@ -1117,7 +1366,7 @@ export function CareerCentrePortal({
                 {/* TAB 2: GRADUATE DATABASE */}
                 {activeTab === 'graduates' && (
                   <div className="space-y-6">
-                    <div>
+                    <div data-tour="cedec-graduates-header">
                       <p className="text-sm font-semibold text-[#008278]">{cp.gradDbKicker}</p>
                       <h1 className="mt-1 text-2xl font-bold text-[#102536]">{cp.gradDbTitle}</h1>
                       <p className="mt-1 text-sm text-[#607080]">
@@ -1127,7 +1376,10 @@ export function CareerCentrePortal({
                     </div>
 
                     {/* Search & Filters */}
-                    <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-5 space-y-4">
+                    <section
+                      data-tour="cedec-graduates-filters"
+                      className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-5 space-y-4"
+                    >
                       <div className="grid gap-3 md:grid-cols-12">
                         <div className="relative md:col-span-5">
                           <Search
@@ -1500,7 +1752,10 @@ export function CareerCentrePortal({
                 {/* TAB 3: VERIFIED COMPANIES */}
                 {activeTab === 'companies' && (
                   <div className="space-y-6">
-                    <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+                    <div
+                      data-tour="cedec-companies-section"
+                      className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between"
+                    >
                       <div>
                         <p className="text-sm font-semibold text-[#008278]">{cp.companiesKicker}</p>
                         <h1 className="mt-1 text-2xl font-bold text-[#102536]">
@@ -1522,83 +1777,192 @@ export function CareerCentrePortal({
                     {showAddCompany && (
                       <form
                         onSubmit={handleAddCompany}
+                        noValidate
                         className="rounded-2xl border border-[#BEECE8] bg-white p-4 sm:p-6 space-y-4"
                       >
                         <h2 className="text-base font-bold text-[#102536]">
                           {cp.addCompanyTitle}
                         </h2>
                         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-                          <input
-                            type="text"
-                            required
-                            placeholder={cp.phCompanyName}
-                            value={newCompanyForm.name}
-                            onChange={(e) =>
-                              setNewCompanyForm((p) => ({ ...p, name: e.target.value }))
-                            }
-                            className="min-h-11 rounded-lg border border-[#CBD5E1] px-3 py-2 text-base sm:text-sm"
-                          />
-                          <input
-                            type="text"
-                            required
-                            placeholder={cp.phIndustrySector}
-                            value={newCompanyForm.industry_sector}
-                            onChange={(e) =>
-                              setNewCompanyForm((p) => ({ ...p, industry_sector: e.target.value }))
-                            }
-                            className="min-h-11 rounded-lg border border-[#CBD5E1] px-3 py-2 text-base sm:text-sm"
-                          />
-                          <input
-                            type="text"
-                            required
-                            placeholder={cp.phCompanyLocation}
-                            value={newCompanyForm.location}
-                            onChange={(e) =>
-                              setNewCompanyForm((p) => ({ ...p, location: e.target.value }))
-                            }
-                            className="min-h-11 rounded-lg border border-[#CBD5E1] px-3 py-2 text-base sm:text-sm"
-                          />
-                          <input
-                            type="text"
-                            required
-                            placeholder={cp.phContactPerson}
-                            value={newCompanyForm.contact_person}
-                            onChange={(e) =>
-                              setNewCompanyForm((p) => ({ ...p, contact_person: e.target.value }))
-                            }
-                            className="min-h-11 rounded-lg border border-[#CBD5E1] px-3 py-2 text-base sm:text-sm"
-                          />
-                          <input
-                            type="email"
-                            required
-                            placeholder={cp.phContactEmail}
-                            value={newCompanyForm.contact_email}
-                            onChange={(e) =>
-                              setNewCompanyForm((p) => ({ ...p, contact_email: e.target.value }))
-                            }
-                            className="min-h-11 rounded-lg border border-[#CBD5E1] px-3 py-2 text-base sm:text-sm"
-                          />
-                          <input
-                            type="tel"
-                            placeholder={cp.phContactPhone}
-                            value={newCompanyForm.contact_phone}
-                            onChange={(e) =>
-                              setNewCompanyForm((p) => ({ ...p, contact_phone: e.target.value }))
-                            }
-                            className="min-h-11 rounded-lg border border-[#CBD5E1] px-3 py-2 text-base sm:text-sm"
-                          />
+                          <div>
+                            <input
+                              id="new-comp-name"
+                              type="text"
+                              required
+                              aria-required="true"
+                              aria-label={cp.phCompanyName}
+                              aria-invalid={Boolean(newCompanyErrors.name) || undefined}
+                              aria-describedby={
+                                newCompanyErrors.name ? 'new-comp-name-error' : undefined
+                              }
+                              placeholder={cp.phCompanyName}
+                              value={newCompanyForm.name}
+                              onChange={(e) => updateNewCompanyField('name', e.target.value)}
+                              onBlur={() => handleNewCompanyBlur('name')}
+                              className={`min-h-11 w-full rounded-lg border px-3 py-2 text-base sm:text-sm ${
+                                newCompanyErrors.name ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="new-comp-name-error"
+                              message={resolveNewCompanyFieldError('name')}
+                            />
+                          </div>
+                          <div>
+                            <input
+                              id="new-comp-sector"
+                              type="text"
+                              required
+                              aria-required="true"
+                              aria-label={cp.phIndustrySector}
+                              aria-invalid={Boolean(newCompanyErrors.industry_sector) || undefined}
+                              aria-describedby={
+                                newCompanyErrors.industry_sector
+                                  ? 'new-comp-sector-error'
+                                  : undefined
+                              }
+                              placeholder={cp.phIndustrySector}
+                              value={newCompanyForm.industry_sector}
+                              onChange={(e) =>
+                                updateNewCompanyField('industry_sector', e.target.value)
+                              }
+                              onBlur={() => handleNewCompanyBlur('industry_sector')}
+                              className={`min-h-11 w-full rounded-lg border px-3 py-2 text-base sm:text-sm ${
+                                newCompanyErrors.industry_sector
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="new-comp-sector-error"
+                              message={resolveNewCompanyFieldError('industry_sector')}
+                            />
+                          </div>
+                          <div>
+                            <input
+                              id="new-comp-location"
+                              type="text"
+                              required
+                              aria-required="true"
+                              aria-label={cp.phCompanyLocation}
+                              aria-invalid={Boolean(newCompanyErrors.location) || undefined}
+                              aria-describedby={
+                                newCompanyErrors.location ? 'new-comp-location-error' : undefined
+                              }
+                              placeholder={cp.phCompanyLocation}
+                              value={newCompanyForm.location}
+                              onChange={(e) => updateNewCompanyField('location', e.target.value)}
+                              onBlur={() => handleNewCompanyBlur('location')}
+                              className={`min-h-11 w-full rounded-lg border px-3 py-2 text-base sm:text-sm ${
+                                newCompanyErrors.location ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="new-comp-location-error"
+                              message={resolveNewCompanyFieldError('location')}
+                            />
+                          </div>
+                          <div>
+                            <input
+                              id="new-comp-contact"
+                              type="text"
+                              required
+                              aria-required="true"
+                              aria-label={cp.phContactPerson}
+                              aria-invalid={Boolean(newCompanyErrors.contact_person) || undefined}
+                              aria-describedby={
+                                newCompanyErrors.contact_person
+                                  ? 'new-comp-contact-error'
+                                  : undefined
+                              }
+                              placeholder={cp.phContactPerson}
+                              value={newCompanyForm.contact_person}
+                              onChange={(e) =>
+                                updateNewCompanyField('contact_person', e.target.value)
+                              }
+                              onBlur={() => handleNewCompanyBlur('contact_person')}
+                              className={`min-h-11 w-full rounded-lg border px-3 py-2 text-base sm:text-sm ${
+                                newCompanyErrors.contact_person
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="new-comp-contact-error"
+                              message={resolveNewCompanyFieldError('contact_person')}
+                            />
+                          </div>
+                          <div>
+                            <input
+                              id="new-comp-email"
+                              type="email"
+                              required
+                              aria-required="true"
+                              aria-label={cp.phContactEmail}
+                              aria-invalid={Boolean(newCompanyErrors.contact_email) || undefined}
+                              aria-describedby={
+                                newCompanyErrors.contact_email
+                                  ? 'new-comp-email-error'
+                                  : undefined
+                              }
+                              placeholder={cp.phContactEmail}
+                              value={newCompanyForm.contact_email}
+                              onChange={(e) =>
+                                updateNewCompanyField('contact_email', e.target.value)
+                              }
+                              onBlur={() => handleNewCompanyBlur('contact_email')}
+                              className={`min-h-11 w-full rounded-lg border px-3 py-2 text-base sm:text-sm ${
+                                newCompanyErrors.contact_email
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="new-comp-email-error"
+                              message={resolveNewCompanyFieldError('contact_email')}
+                            />
+                          </div>
+                          <div>
+                            <input
+                              id="new-comp-phone"
+                              type="tel"
+                              aria-label={cp.phContactPhone}
+                              aria-invalid={Boolean(newCompanyErrors.contact_phone) || undefined}
+                              aria-describedby={
+                                newCompanyErrors.contact_phone
+                                  ? 'new-comp-phone-error'
+                                  : undefined
+                              }
+                              placeholder={cp.phContactPhone}
+                              value={newCompanyForm.contact_phone}
+                              onChange={(e) =>
+                                updateNewCompanyField('contact_phone', e.target.value)
+                              }
+                              onBlur={() => handleNewCompanyBlur('contact_phone')}
+                              className={`min-h-11 w-full rounded-lg border px-3 py-2 text-base sm:text-sm ${
+                                newCompanyErrors.contact_phone
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="new-comp-phone-error"
+                              message={resolveNewCompanyFieldError('contact_phone')}
+                            />
+                          </div>
                         </div>
                         <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">
                           <button
                             type="button"
-                            onClick={() => setShowAddCompany(false)}
+                            onClick={closeAddCompanyForm}
                             className="min-h-11 w-full sm:w-auto rounded-lg border border-[#CBD5E1] px-4 py-2 text-sm font-semibold cursor-pointer"
                           >
                             {t.common.cancel}
                           </button>
                           <button
                             type="submit"
-                            className="min-h-11 w-full sm:w-auto rounded-lg bg-[#008278] px-5 py-2 text-sm font-semibold text-white cursor-pointer"
+                            disabled={addingCompany}
+                            className="min-h-11 w-full sm:w-auto rounded-lg bg-[#008278] px-5 py-2 text-sm font-semibold text-white disabled:opacity-60 cursor-pointer"
                           >
                             {cp.savePendingBtn}
                           </button>
@@ -1734,7 +2098,10 @@ export function CareerCentrePortal({
                     </div>
 
                     {/* Streamlined 3-Step Referral Form */}
-                    <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5">
+                    <section
+                      data-tour="cedec-referrals-workflow"
+                      className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5"
+                    >
                       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4">
                         <h2 className="text-lg font-bold text-[#102536]">
                           {interpolate(cp.refStepHeading, {
@@ -1763,22 +2130,40 @@ export function CareerCentrePortal({
                           >
                             {cp.refChooseGradLabel}
                           </label>
-                          <select
-                            id="ref-grad-select"
-                            value={refGradId}
-                            onChange={(e) => setRefGradId(e.target.value)}
-                            className="min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-base"
-                          >
-                            <option value="">{cp.refSelectGradOption}</option>
-                            {graduates.map((g) => (
-                              <option key={g.id} value={g.id}>
-                                {g.full_name} — {g.programme} ({g.graduation_year || cp.tbd}) ·{' '}
-                                {g.employment_status
-                                  ? getEmploymentStatusLabel(g.employment_status, locale)
-                                  : cp.refUnconfirmed}
-                              </option>
-                            ))}
-                          </select>
+                          <div>
+                            <select
+                              id="ref-grad-select"
+                              aria-required="true"
+                              aria-invalid={Boolean(refFieldErrors.graduate) || undefined}
+                              aria-describedby={
+                                refFieldErrors.graduate ? 'ref-grad-select-error' : undefined
+                              }
+                              value={refGradId}
+                              onChange={(e) => {
+                                setRefGradId(e.target.value);
+                                if (e.target.value) {
+                                  setRefFieldErrors((prev) => ({ ...prev, graduate: undefined }));
+                                }
+                              }}
+                              className={`min-h-11 w-full rounded-lg border bg-white px-3.5 py-2 text-base ${
+                                refFieldErrors.graduate ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                              }`}
+                            >
+                              <option value="">{cp.refSelectGradOption}</option>
+                              {graduates.map((g) => (
+                                <option key={g.id} value={g.id}>
+                                  {g.full_name} — {g.programme} ({g.graduation_year || cp.tbd}) ·{' '}
+                                  {g.employment_status
+                                    ? getEmploymentStatusLabel(g.employment_status, locale)
+                                    : cp.refUnconfirmed}
+                                </option>
+                              ))}
+                            </select>
+                            <InlineFieldError
+                              id="ref-grad-select-error"
+                              message={refFieldErrors.graduate ? cp.refErrChooseGrad : undefined}
+                            />
+                          </div>
                         </div>
                       )}
 
@@ -1790,43 +2175,69 @@ export function CareerCentrePortal({
                                 name: selectedRefGrad?.full_name || cp.thisGraduate,
                               })}
                             </p>
-                            <div className="grid gap-3 md:grid-cols-2">
-                              {companies.map((c) => {
-                                const eligible = canReceiveReferral(c);
-                                const chosen = refCompanyId === c.id;
-                                return (
-                                  <button
-                                    key={c.id}
-                                    type="button"
-                                    disabled={!eligible}
-                                    onClick={() => setRefCompanyId(c.id)}
-                                    className={`rounded-xl border p-4 text-left transition-colors ${
-                                      !eligible
-                                        ? 'border-[#DFE5EB] bg-[#F5F7FA] opacity-65 cursor-not-allowed'
-                                        : chosen
-                                        ? 'border-[#0D2942] bg-[#E6F7F5] cursor-pointer'
-                                        : 'border-[#DFE5EB] bg-white hover:border-[#00A99D] cursor-pointer'
-                                    }`}
-                                  >
-                                    <p className="text-sm font-bold text-[#102536]">{c.name}</p>
-                                    <p className="mt-0.5 text-xs text-[#607080]">
-                                      {c.industry_sector} · {c.location}
-                                    </p>
-                                    <div className="mt-2">
-                                      <VerificationStatusLabel
-                                        status={c.verification_status}
-                                        loiReference={c.loi_reference}
-                                        locale={locale}
-                                      />
-                                    </div>
-                                    {!eligible && (
-                                      <p className="mt-1.5 text-xs text-[#C24141]">
-                                        {cp.refCompanyLocked}
+                            <div>
+                              <div
+                                id="ref-company-group"
+                                role="group"
+                                aria-invalid={Boolean(refFieldErrors.company) || undefined}
+                                aria-describedby={
+                                  refFieldErrors.company ? 'ref-company-error' : undefined
+                                }
+                                className={`grid gap-3 md:grid-cols-2 ${
+                                  refFieldErrors.company
+                                    ? 'rounded-xl border border-[#C24141] p-2'
+                                    : ''
+                                }`}
+                              >
+                                {companies.map((c) => {
+                                  const eligible = canReceiveReferral(c);
+                                  const chosen = refCompanyId === c.id;
+                                  return (
+                                    <button
+                                      key={c.id}
+                                      type="button"
+                                      disabled={!eligible}
+                                      onClick={() => {
+                                        setRefCompanyId(c.id);
+                                        setRefFieldErrors((prev) => ({
+                                          ...prev,
+                                          company: undefined,
+                                        }));
+                                      }}
+                                      className={`rounded-xl border p-4 text-left transition-colors ${
+                                        !eligible
+                                          ? 'border-[#DFE5EB] bg-[#F5F7FA] opacity-65 cursor-not-allowed'
+                                          : chosen
+                                          ? 'border-[#0D2942] bg-[#E6F7F5] cursor-pointer'
+                                          : 'border-[#DFE5EB] bg-white hover:border-[#00A99D] cursor-pointer'
+                                      }`}
+                                    >
+                                      <p className="text-sm font-bold text-[#102536]">{c.name}</p>
+                                      <p className="mt-0.5 text-xs text-[#607080]">
+                                        {c.industry_sector} · {c.location}
                                       </p>
-                                    )}
-                                  </button>
-                                );
-                              })}
+                                      <div className="mt-2">
+                                        <VerificationStatusLabel
+                                          status={c.verification_status}
+                                          loiReference={c.loi_reference}
+                                          locale={locale}
+                                        />
+                                      </div>
+                                      {!eligible && (
+                                        <p className="mt-1.5 text-xs text-[#C24141]">
+                                          {cp.refCompanyLocked}
+                                        </p>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                              <InlineFieldError
+                                id="ref-company-error"
+                                message={
+                                  refFieldErrors.company ? cp.refErrChooseCompany : undefined
+                                }
+                              />
                             </div>
                           </div>
 
@@ -1841,10 +2252,67 @@ export function CareerCentrePortal({
                               <input
                                 id="ref-position"
                                 type="text"
+                                aria-required="true"
+                                aria-invalid={Boolean(refFieldErrors.position) || undefined}
+                                aria-describedby={
+                                  refFieldErrors.position ? 'ref-position-error' : undefined
+                                }
                                 value={refPosition}
-                                onChange={(e) => setRefPosition(e.target.value)}
+                                onChange={(e) => {
+                                  const nextVal = e.target.value;
+                                  setRefPosition(nextVal);
+                                  if (refFieldErrors.position) {
+                                    if (nextVal.trim().length < 2) {
+                                      setRefFieldErrors((prev) => ({
+                                        ...prev,
+                                        position: 'required',
+                                      }));
+                                    } else if (
+                                      containsSensitiveIdData({ recommended_position: nextVal })
+                                        .blocked
+                                    ) {
+                                      setRefFieldErrors((prev) => ({
+                                        ...prev,
+                                        position: 'pdpa_mykad',
+                                      }));
+                                    } else {
+                                      setRefFieldErrors((prev) => ({
+                                        ...prev,
+                                        position: undefined,
+                                      }));
+                                    }
+                                  }
+                                }}
+                                onBlur={() => {
+                                  if (refPosition.trim().length > 0 && refPosition.trim().length < 2) {
+                                    setRefFieldErrors((prev) => ({
+                                      ...prev,
+                                      position: 'required',
+                                    }));
+                                  } else if (
+                                    containsSensitiveIdData({ recommended_position: refPosition })
+                                      .blocked
+                                  ) {
+                                    setRefFieldErrors((prev) => ({
+                                      ...prev,
+                                      position: 'pdpa_mykad',
+                                    }));
+                                  }
+                                }}
                                 placeholder={cp.refRolePlaceholder}
-                                className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base"
+                                className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2 text-base ${
+                                  refFieldErrors.position ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                                }`}
+                              />
+                              <InlineFieldError
+                                id="ref-position-error"
+                                message={
+                                  refFieldErrors.position === 'required'
+                                    ? cp.refErrEnterRole
+                                    : refFieldErrors.position === 'pdpa_mykad'
+                                    ? wz.errMyKad
+                                    : undefined
+                                }
                               />
                             </div>
                             <div>
@@ -1857,10 +2325,32 @@ export function CareerCentrePortal({
                               <textarea
                                 id="ref-notes"
                                 rows={2}
+                                aria-invalid={Boolean(refFieldErrors.notes) || undefined}
+                                aria-describedby={
+                                  refFieldErrors.notes ? 'ref-notes-error' : undefined
+                                }
                                 value={refNotes}
-                                onChange={(e) => setRefNotes(e.target.value)}
+                                onChange={(e) => {
+                                  const nextVal = e.target.value;
+                                  setRefNotes(nextVal);
+                                  if (refFieldErrors.notes) {
+                                    setRefFieldErrors((prev) => ({
+                                      ...prev,
+                                      notes: containsSensitiveIdData({ cedec_notes: nextVal })
+                                        .blocked
+                                        ? 'pdpa_mykad'
+                                        : undefined,
+                                    }));
+                                  }
+                                }}
                                 placeholder={cp.refNotesPlaceholder}
-                                className="mt-1.5 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base"
+                                className={`mt-1.5 w-full rounded-lg border px-3.5 py-2 text-base ${
+                                  refFieldErrors.notes ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                                }`}
+                              />
+                              <InlineFieldError
+                                id="ref-notes-error"
+                                message={refFieldErrors.notes ? wz.errMyKad : undefined}
                               />
                             </div>
                           </div>
@@ -1898,7 +2388,11 @@ export function CareerCentrePortal({
                         <button
                           type="button"
                           disabled={refStep === 1}
-                          onClick={() => setRefStep((s) => Math.max(1, s - 1))}
+                          onClick={() => {
+                            setRefError('');
+                            setRefFieldErrors({});
+                            setRefStep((s) => Math.max(1, s - 1));
+                          }}
                           className="min-h-11 w-full sm:w-auto rounded-lg border border-[#CBD5E1] px-4 py-2 text-sm font-semibold disabled:opacity-40 cursor-pointer"
                         >
                           {wz.previousBtn}
@@ -1910,19 +2404,43 @@ export function CareerCentrePortal({
                             onClick={() => {
                               setRefError('');
                               if (refStep === 1 && !refGradId) {
-                                setRefError(cp.refErrChooseGrad);
+                                setRefFieldErrors({ graduate: true });
+                                focusFieldById('ref-grad-select');
                                 return;
                               }
                               if (refStep === 2) {
+                                const step2Errs: {
+                                  company?: boolean;
+                                  position?: 'required' | 'pdpa_mykad';
+                                  notes?: 'pdpa_mykad';
+                                } = {};
                                 if (!refCompanyId) {
-                                  setRefError(cp.refErrChooseCompany);
-                                  return;
+                                  step2Errs.company = true;
                                 }
                                 if (refPosition.trim().length < 2) {
-                                  setRefError(cp.refErrEnterRole);
+                                  step2Errs.position = 'required';
+                                } else if (
+                                  containsSensitiveIdData({ recommended_position: refPosition })
+                                    .blocked
+                                ) {
+                                  step2Errs.position = 'pdpa_mykad';
+                                }
+                                if (containsSensitiveIdData({ cedec_notes: refNotes }).blocked) {
+                                  step2Errs.notes = 'pdpa_mykad';
+                                }
+                                if (step2Errs.company || step2Errs.position || step2Errs.notes) {
+                                  setRefFieldErrors(step2Errs);
+                                  focusFieldById(
+                                    step2Errs.company
+                                      ? 'ref-company-group'
+                                      : step2Errs.position
+                                      ? 'ref-position'
+                                      : 'ref-notes'
+                                  );
                                   return;
                                 }
                               }
+                              setRefFieldErrors({});
                               setRefStep((s) => s + 1);
                             }}
                             className="min-h-11 w-full sm:w-auto rounded-xl bg-[#008278] px-5 py-2 text-sm font-semibold text-white hover:bg-[#006B63] cursor-pointer"
@@ -2005,7 +2523,7 @@ export function CareerCentrePortal({
 
                 {/* TAB 5: EMPLOYER REQUESTS */}
                 {activeTab === 'requests' && (
-                  <div className="space-y-6">
+                  <div data-tour="cedec-requests-section" className="space-y-6">
                     <div>
                       <p className="text-sm font-semibold text-[#008278]">{cp.requestsKicker}</p>
                       <h1 className="mt-1 text-2xl font-bold text-[#102536]">{cp.requestsTitle}</h1>
@@ -2280,7 +2798,10 @@ export function CareerCentrePortal({
                       <p className="text-sm font-semibold text-[#008278]">{cp.helpKicker}</p>
                       <h1 className="mt-1 text-2xl font-bold text-[#102536]">{cp.helpTitle}</h1>
                     </div>
-                    <div className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4">
+                    <div
+                      data-tour="cedec-help-replay"
+                      className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4"
+                    >
                       <p className="text-sm text-[#607080]">{cp.helpLanguageNote}</p>
                       <div className="border-t border-slate-100 pt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                         <p className="text-sm text-[#607080]">{cp.helpTourBody}</p>
@@ -2299,6 +2820,11 @@ export function CareerCentrePortal({
               </div>
             )}
           </main>
+          <PortalSocialFooter
+            locale={locale}
+            placement="career_centre_portal"
+            maxWidthClass="max-w-6xl"
+          />
         </div>
       </div>
 
@@ -2728,19 +3254,37 @@ export function CareerCentrePortal({
             </div>
 
             <div className="space-y-4">
-              <label className="flex items-start gap-3 rounded-xl border border-[#DFE5EB] p-3.5 cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={reviewForm.background_checked}
-                  onChange={(e) =>
-                    setReviewForm((p) => ({ ...p, background_checked: e.target.checked }))
-                  }
-                  className="mt-0.5 h-5 w-5 shrink-0 rounded border-[#CBD5E1] text-[#0D2942]"
+              <div>
+                <label
+                  className={`flex items-start gap-3 rounded-xl border p-3.5 cursor-pointer ${
+                    reviewFieldErrors.background_checked ? 'border-[#C24141]' : 'border-[#DFE5EB]'
+                  }`}
+                >
+                  <input
+                    id="rev-bg-check"
+                    type="checkbox"
+                    aria-required="true"
+                    aria-invalid={Boolean(reviewFieldErrors.background_checked) || undefined}
+                    aria-describedby={
+                      reviewFieldErrors.background_checked ? 'rev-bg-check-error' : undefined
+                    }
+                    checked={reviewForm.background_checked}
+                    onChange={(e) => {
+                      const checked = e.target.checked;
+                      setReviewForm((p) => ({ ...p, background_checked: checked }));
+                      if (checked) clearReviewFieldError('background_checked');
+                    }}
+                    className="mt-0.5 h-5 w-5 shrink-0 rounded border-[#CBD5E1] text-[#0D2942]"
+                  />
+                  <span className="text-sm text-[#102536]">
+                    <strong>{cp.modalStep2Title}</strong> {cp.modalStep2Body}
+                  </span>
+                </label>
+                <InlineFieldError
+                  id="rev-bg-check-error"
+                  message={resolveReviewFieldError('background_checked')}
                 />
-                <span className="text-sm text-[#102536]">
-                  <strong>{cp.modalStep2Title}</strong> {cp.modalStep2Body}
-                </span>
-              </label>
+              </div>
 
               <div>
                 <label htmlFor="rev-loi" className="block text-sm font-semibold text-[#102536]">
@@ -2749,14 +3293,48 @@ export function CareerCentrePortal({
                 <input
                   id="rev-loi"
                   type="text"
-                  value={reviewForm.loi_reference}
-                  onChange={(e) =>
-                    setReviewForm((p) => ({ ...p, loi_reference: e.target.value }))
+                  aria-required="true"
+                  aria-invalid={Boolean(reviewFieldErrors.loi_reference) || undefined}
+                  aria-describedby={
+                    reviewFieldErrors.loi_reference ? 'rev-loi-error' : 'rev-loi-hint'
                   }
+                  value={reviewForm.loi_reference}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setReviewForm((p) => ({ ...p, loi_reference: nextVal }));
+                    if (reviewFieldErrors.loi_reference) {
+                      const recheck = validateCompanyVerificationFields({
+                        ...reviewForm,
+                        loi_reference: nextVal,
+                      });
+                      const errMsg =
+                        recheck.fieldErrors.loi_reference ||
+                        (containsSensitiveIdData({ loi_reference: nextVal }).blocked
+                          ? 'pdpa_mykad'
+                          : undefined);
+                      setReviewFieldErrors((prev) => {
+                        const updated = { ...prev };
+                        if (errMsg) updated.loi_reference = errMsg;
+                        else delete updated.loi_reference;
+                        return updated;
+                      });
+                    }
+                  }}
                   placeholder={cp.modalLoiPlaceholder}
-                  className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base sm:text-sm"
+                  className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2 text-base sm:text-sm ${
+                    reviewFieldErrors.loi_reference ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                  }`}
                 />
-                <p className="mt-1 text-xs text-[#607080]">{cp.modalLoiHint}</p>
+                {reviewFieldErrors.loi_reference ? (
+                  <InlineFieldError
+                    id="rev-loi-error"
+                    message={resolveReviewFieldError('loi_reference')}
+                  />
+                ) : (
+                  <p id="rev-loi-hint" className="mt-1 text-xs text-[#607080]">
+                    {cp.modalLoiHint}
+                  </p>
+                )}
               </div>
 
               <div>
@@ -2766,11 +3344,40 @@ export function CareerCentrePortal({
                 <input
                   id="rev-officer"
                   type="text"
-                  value={reviewForm.reviewed_by}
-                  onChange={(e) =>
-                    setReviewForm((p) => ({ ...p, reviewed_by: e.target.value }))
+                  aria-required="true"
+                  aria-invalid={Boolean(reviewFieldErrors.reviewed_by) || undefined}
+                  aria-describedby={
+                    reviewFieldErrors.reviewed_by ? 'rev-officer-error' : undefined
                   }
-                  className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base sm:text-sm"
+                  value={reviewForm.reviewed_by}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setReviewForm((p) => ({ ...p, reviewed_by: nextVal }));
+                    if (reviewFieldErrors.reviewed_by) {
+                      const recheck = validateCompanyVerificationFields({
+                        ...reviewForm,
+                        reviewed_by: nextVal,
+                      });
+                      const errMsg =
+                        recheck.fieldErrors.reviewed_by ||
+                        (containsSensitiveIdData({ reviewed_by: nextVal }).blocked
+                          ? 'pdpa_mykad'
+                          : undefined);
+                      setReviewFieldErrors((prev) => {
+                        const updated = { ...prev };
+                        if (errMsg) updated.reviewed_by = errMsg;
+                        else delete updated.reviewed_by;
+                        return updated;
+                      });
+                    }
+                  }}
+                  className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2 text-base sm:text-sm ${
+                    reviewFieldErrors.reviewed_by ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                  }`}
+                />
+                <InlineFieldError
+                  id="rev-officer-error"
+                  message={resolveReviewFieldError('reviewed_by')}
                 />
               </div>
 
@@ -2781,12 +3388,41 @@ export function CareerCentrePortal({
                 <textarea
                   id="rev-notes"
                   rows={2}
-                  value={reviewForm.safety_scope_notes}
-                  onChange={(e) =>
-                    setReviewForm((p) => ({ ...p, safety_scope_notes: e.target.value }))
+                  aria-required="true"
+                  aria-invalid={Boolean(reviewFieldErrors.safety_scope_notes) || undefined}
+                  aria-describedby={
+                    reviewFieldErrors.safety_scope_notes ? 'rev-notes-error' : undefined
                   }
+                  value={reviewForm.safety_scope_notes}
+                  onChange={(e) => {
+                    const nextVal = e.target.value;
+                    setReviewForm((p) => ({ ...p, safety_scope_notes: nextVal }));
+                    if (reviewFieldErrors.safety_scope_notes) {
+                      const recheck = validateCompanyVerificationFields({
+                        ...reviewForm,
+                        safety_scope_notes: nextVal,
+                      });
+                      const errMsg =
+                        recheck.fieldErrors.safety_scope_notes ||
+                        (containsSensitiveIdData({ safety_scope_notes: nextVal }).blocked
+                          ? 'pdpa_mykad'
+                          : undefined);
+                      setReviewFieldErrors((prev) => {
+                        const updated = { ...prev };
+                        if (errMsg) updated.safety_scope_notes = errMsg;
+                        else delete updated.safety_scope_notes;
+                        return updated;
+                      });
+                    }
+                  }}
                   placeholder={cp.modalNotesPlaceholder}
-                  className="mt-1.5 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-base sm:text-sm"
+                  className={`mt-1.5 w-full rounded-lg border px-3.5 py-2 text-base sm:text-sm ${
+                    reviewFieldErrors.safety_scope_notes ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                  }`}
+                />
+                <InlineFieldError
+                  id="rev-notes-error"
+                  message={resolveReviewFieldError('safety_scope_notes')}
                 />
               </div>
 
@@ -2816,12 +3452,45 @@ export function CareerCentrePortal({
                       <input
                         id="rev-revoke-reason"
                         type="text"
-                        value={reviewForm.revocation_reason}
-                        onChange={(e) =>
-                          setReviewForm((p) => ({ ...p, revocation_reason: e.target.value }))
+                        aria-required="true"
+                        aria-invalid={Boolean(reviewFieldErrors.revocation_reason) || undefined}
+                        aria-describedby={
+                          reviewFieldErrors.revocation_reason
+                            ? 'rev-revoke-reason-error'
+                            : undefined
                         }
+                        value={reviewForm.revocation_reason}
+                        onChange={(e) => {
+                          const nextVal = e.target.value;
+                          setReviewForm((p) => ({ ...p, revocation_reason: nextVal }));
+                          if (reviewFieldErrors.revocation_reason) {
+                            if (nextVal.trim().length < 6) {
+                              setReviewFieldErrors((prev) => ({
+                                ...prev,
+                                revocation_reason: 'revoke_reason',
+                              }));
+                            } else if (
+                              containsSensitiveIdData({ revocation_reason: nextVal }).blocked
+                            ) {
+                              setReviewFieldErrors((prev) => ({
+                                ...prev,
+                                revocation_reason: 'pdpa_mykad',
+                              }));
+                            } else {
+                              clearReviewFieldError('revocation_reason');
+                            }
+                          }
+                        }}
                         placeholder={cp.modalRevokePlaceholder}
-                        className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-base sm:text-sm"
+                        className={`mt-1.5 min-h-11 w-full rounded-lg border bg-white px-3.5 py-2 text-base sm:text-sm ${
+                          reviewFieldErrors.revocation_reason
+                            ? 'border-[#C24141]'
+                            : 'border-[#CBD5E1]'
+                        }`}
+                      />
+                      <InlineFieldError
+                        id="rev-revoke-reason-error"
+                        message={resolveReviewFieldError('revocation_reason')}
                       />
                     </div>
                     <button

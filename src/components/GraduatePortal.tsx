@@ -1,4 +1,5 @@
-import React, { useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
+import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
   Briefcase,
   Check,
@@ -35,8 +36,11 @@ import {
   PRACTICAL_SKILL_SUGGESTIONS,
   SABAH_LOCATIONS,
   SOFT_SKILL_SUGGESTIONS,
+  containsSensitiveIdData,
+  findSensitiveIdField,
   getFirstName,
   getProfileChecklist,
+  validateExpectedSalary,
   validatePortfolioUrl,
 } from '../shared/logic';
 import type {
@@ -54,8 +58,10 @@ import {
   EmptyState,
   EmploymentStatusLabel,
   ErrorAlert,
+  InlineFieldError,
   LanguageToggle,
   LoadingPanel,
+  PortalSocialFooter,
   ReferralTimeline,
   SaharaBrandMark,
   SaharaLogoEmblem,
@@ -64,7 +70,46 @@ import {
   SuccessBanner,
   TermHint,
   VerificationStatusLabel,
+  focusFieldById,
 } from './SharedUI';
+
+type ProfileFieldKey =
+  | 'full_name'
+  | 'phone'
+  | 'institution'
+  | 'faculty'
+  | 'programme'
+  | 'career_summary'
+  | 'fyp_title'
+  | 'fyp_summary'
+  | 'internship_org'
+  | 'internship_role'
+  | 'internship_summary'
+  | 'preferred_field'
+  | 'expected_salary_rm'
+  | 'portfolio_url';
+
+type ProfileFieldErrorCode = 'invalid_portfolio' | 'invalid_salary' | 'pdpa_mykad';
+
+const PROFILE_FIELD_META: Record<
+  ProfileFieldKey,
+  { section: 'education' | 'experience' | 'preferences'; elementId: string }
+> = {
+  full_name: { section: 'education', elementId: 'prof-name' },
+  phone: { section: 'education', elementId: 'prof-phone' },
+  institution: { section: 'education', elementId: 'prof-inst' },
+  faculty: { section: 'education', elementId: 'prof-fac' },
+  programme: { section: 'education', elementId: 'prof-prog' },
+  career_summary: { section: 'education', elementId: 'prof-summary' },
+  fyp_title: { section: 'experience', elementId: 'prof-fyp-title' },
+  fyp_summary: { section: 'experience', elementId: 'prof-fyp-summary' },
+  internship_org: { section: 'experience', elementId: 'prof-int-org' },
+  internship_role: { section: 'experience', elementId: 'prof-int-role' },
+  internship_summary: { section: 'experience', elementId: 'prof-int-summary' },
+  preferred_field: { section: 'preferences', elementId: 'prof-field' },
+  expected_salary_rm: { section: 'preferences', elementId: 'prof-sal' },
+  portfolio_url: { section: 'preferences', elementId: 'prof-url' },
+};
 
 type GradTab = 'home' | 'profile' | 'status' | 'referrals' | 'resume' | 'help';
 
@@ -75,6 +120,7 @@ interface GraduatePortalProps {
   locale: Locale;
   onLocaleChange: (loc: Locale) => void;
   onOpenTour: () => void;
+  onTourStateChange?: (state: PortalTourState) => void;
   onLogout: () => void;
   onSwitchDemoRole?: (role: UserRole) => void;
   onResetDemo?: () => void;
@@ -90,6 +136,7 @@ export function GraduatePortal({
   locale,
   onLocaleChange,
   onOpenTour,
+  onTourStateChange,
   onLogout,
   onSwitchDemoRole,
   onResetDemo,
@@ -110,10 +157,18 @@ export function GraduatePortal({
 
   // Editable profile state
   const [draft, setDraft] = useState<GraduateProfile | null>(initialProfile);
+  const [salaryInput, setSalaryInput] = useState<string>(
+    initialProfile?.expected_salary_rm !== null && initialProfile?.expected_salary_rm !== undefined
+      ? String(initialProfile.expected_salary_rm)
+      : ''
+  );
   const [disciplinePreset, setDisciplinePreset] = useState('Software Engineering');
   const [profileSaving, setProfileSaving] = useState(false);
   const [profileMessage, setProfileMessage] = useState('');
   const [profileError, setProfileError] = useState('');
+  const [profileFieldErrors, setProfileFieldErrors] = useState<
+    Partial<Record<ProfileFieldKey, ProfileFieldErrorCode>>
+  >({});
   const [profileDirty, setProfileDirty] = useState(false);
   const [profileSection, setProfileSection] = useState<
     'education' | 'skills' | 'experience' | 'preferences'
@@ -127,6 +182,7 @@ export function GraduatePortal({
   const [statusSaving, setStatusSaving] = useState(false);
   const [statusSuccess, setStatusSuccess] = useState('');
   const [statusError, setStatusError] = useState('');
+  const [statusSelectionError, setStatusSelectionError] = useState(false);
 
   // Settings saving
   const [sharingSaving, setSharingSaving] = useState(false);
@@ -141,7 +197,14 @@ export function GraduatePortal({
       const own = grads[0] || initialProfile;
       setProfile(own);
       setDraft(own);
+      setSalaryInput(
+        own?.expected_salary_rm !== null && own?.expected_salary_rm !== undefined
+          ? String(own.expected_salary_rm)
+          : ''
+      );
+      setProfileFieldErrors({});
       setSelectedStatus(own?.employment_status || '');
+      setStatusSelectionError(false);
       setReferrals(refs);
     } catch (err) {
       setLoadError(
@@ -155,6 +218,41 @@ export function GraduatePortal({
   useEffect(() => {
     loadData();
   }, []);
+
+  const handleTourNavigate = useCallback((req: TourNavigationRequest) => {
+    if (
+      req.tab === 'home' ||
+      req.tab === 'profile' ||
+      req.tab === 'status' ||
+      req.tab === 'referrals' ||
+      req.tab === 'resume' ||
+      req.tab === 'help'
+    ) {
+      setActiveTab(req.tab);
+    }
+    if (
+      req.subTab === 'education' ||
+      req.subTab === 'skills' ||
+      req.subTab === 'experience' ||
+      req.subTab === 'preferences'
+    ) {
+      setProfileSection(req.subTab);
+    }
+  }, []);
+
+  const hasUnsavedGradChanges =
+    profileDirty || Boolean(profile && selectedStatus !== (profile.employment_status || ''));
+
+  useEffect(() => {
+    onTourStateChange?.({
+      role: 'graduate',
+      ready: !loading && Boolean(profile),
+      activeTab,
+      hasActiveModal: false,
+      hasUnsavedChanges: hasUnsavedGradChanges,
+      navigate: handleTourNavigate,
+    });
+  }, [onTourStateChange, loading, profile, activeTab, hasUnsavedGradChanges, handleTourNavigate]);
 
   const firstName = getFirstName(profile?.full_name || user.full_name);
   const checklist = getProfileChecklist(profile || {});
@@ -184,11 +282,88 @@ export function GraduatePortal({
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const resolveProfileFieldError = (field: ProfileFieldKey): string | undefined => {
+    const code = profileFieldErrors[field];
+    if (!code) return undefined;
+    if (code === 'invalid_portfolio') {
+      const urlCheck = validatePortfolioUrl(draft?.portfolio_url || '');
+      return localizeErrorMessage(urlCheck.error || w.errPortfolio, locale);
+    }
+    if (code === 'invalid_salary') {
+      return w.errExpectedSalary;
+    }
+    if (code === 'pdpa_mykad') {
+      return w.errMyKad;
+    }
+    return undefined;
+  };
+
+  const validateSingleProfileField = (
+    field: ProfileFieldKey,
+    nextDraft: GraduateProfile,
+    nextSalaryRaw: string = salaryInput
+  ) => {
+    let nextCode: ProfileFieldErrorCode | undefined;
+    if (field === 'expected_salary_rm') {
+      if (!validateExpectedSalary(nextSalaryRaw).valid) {
+        nextCode = 'invalid_salary';
+      }
+    } else if (field === 'portfolio_url') {
+      if (nextDraft.portfolio_url?.trim() && !validatePortfolioUrl(nextDraft.portfolio_url).valid) {
+        nextCode = 'invalid_portfolio';
+      } else if (containsSensitiveIdData({ portfolio_url: nextDraft.portfolio_url }).blocked) {
+        nextCode = 'pdpa_mykad';
+      }
+    } else {
+      const value = nextDraft[field];
+      if (typeof value === 'string' && containsSensitiveIdData({ [field]: value }).blocked) {
+        nextCode = 'pdpa_mykad';
+      }
+    }
+
+    setProfileFieldErrors((prev) => {
+      const next = { ...prev };
+      if (nextCode) {
+        next[field] = nextCode;
+      } else {
+        delete next[field];
+      }
+      return next;
+    });
+  };
+
   const updateDraft = <K extends keyof GraduateProfile>(key: K, value: GraduateProfile[K]) => {
-    setDraft((prev) => (prev ? { ...prev, [key]: value } : prev));
+    const nextDraft = draft ? { ...draft, [key]: value } : null;
+    setDraft(nextDraft);
     setProfileDirty(true);
     setProfileError('');
     setProfileMessage('');
+
+    if (nextDraft && key in PROFILE_FIELD_META) {
+      const fieldKey = key as ProfileFieldKey;
+      if (profileFieldErrors[fieldKey]) {
+        validateSingleProfileField(fieldKey, nextDraft, salaryInput);
+      }
+    }
+    if (key === 'fyp_not_applicable' && value === true) {
+      setProfileFieldErrors((prev) => {
+        if (!prev.fyp_title && !prev.fyp_summary) return prev;
+        const next = { ...prev };
+        delete next.fyp_title;
+        delete next.fyp_summary;
+        return next;
+      });
+    }
+    if (key === 'internship_not_applicable' && value === true) {
+      setProfileFieldErrors((prev) => {
+        if (!prev.internship_org && !prev.internship_role && !prev.internship_summary) return prev;
+        const next = { ...prev };
+        delete next.internship_org;
+        delete next.internship_role;
+        delete next.internship_summary;
+        return next;
+      });
+    }
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
@@ -197,19 +372,83 @@ export function GraduatePortal({
     setProfileError('');
     setProfileMessage('');
 
-    if (draft.portfolio_url?.trim()) {
-      const check = validatePortfolioUrl(draft.portfolio_url);
-      if (!check.valid) {
-        setProfileError(localizeErrorMessage(check.error || w.errPortfolio, locale));
-        return;
+    const nextFieldErrors: Partial<Record<ProfileFieldKey, ProfileFieldErrorCode>> = {};
+
+    const textPayload: Record<string, string> = {
+      full_name: draft.full_name || '',
+      phone: draft.phone || '',
+      institution: draft.institution || '',
+      faculty: draft.faculty || '',
+      programme: draft.programme || '',
+      career_summary: draft.career_summary || '',
+      fyp_title: draft.fyp_not_applicable ? '' : draft.fyp_title || '',
+      fyp_summary: draft.fyp_not_applicable ? '' : draft.fyp_summary || '',
+      internship_org: draft.internship_not_applicable ? '' : draft.internship_org || '',
+      internship_role: draft.internship_not_applicable ? '' : draft.internship_role || '',
+      internship_summary: draft.internship_not_applicable ? '' : draft.internship_summary || '',
+      preferred_field: draft.preferred_field || '',
+      portfolio_url: draft.portfolio_url || '',
+    };
+
+    for (const [field, val] of Object.entries(textPayload)) {
+      if (findSensitiveIdField({ [field]: val })) {
+        nextFieldErrors[field as ProfileFieldKey] = 'pdpa_mykad';
       }
     }
 
+    if (!validateExpectedSalary(salaryInput).valid) {
+      nextFieldErrors.expected_salary_rm = 'invalid_salary';
+    }
+
+    if (draft.portfolio_url?.trim()) {
+      const check = validatePortfolioUrl(draft.portfolio_url);
+      if (!check.valid) {
+        nextFieldErrors.portfolio_url = 'invalid_portfolio';
+      }
+    }
+
+    const orderedFields = Object.keys(PROFILE_FIELD_META) as ProfileFieldKey[];
+    const firstInvalid = orderedFields.find((f) => Boolean(nextFieldErrors[f]));
+    if (firstInvalid) {
+      setProfileFieldErrors(nextFieldErrors);
+      const targetMeta = PROFILE_FIELD_META[firstInvalid];
+      const needsSwitch = profileSection !== targetMeta.section;
+      if (needsSwitch) {
+        setProfileSection(targetMeta.section);
+        window.setTimeout(() => focusFieldById(targetMeta.elementId), 50);
+      } else {
+        focusFieldById(targetMeta.elementId);
+      }
+      return;
+    }
+
+    const arrayPdpa = containsSensitiveIdData({
+      technical_skills: draft.technical_skills,
+      practical_skills: draft.practical_skills,
+      soft_skills: draft.soft_skills,
+      certifications: draft.certifications,
+    });
+    if (arrayPdpa.blocked) {
+      setProfileSection('skills');
+      setProfileError(localizeErrorMessage(arrayPdpa.reason || w.errMyKad, locale));
+      return;
+    }
+
+    setProfileFieldErrors({});
     setProfileSaving(true);
     try {
-      const saved = await api.updateGraduate(draft.id, draft);
+      const payloadToSave: GraduateProfile = {
+        ...draft,
+        expected_salary_rm: salaryInput.trim() === '' ? null : Number(salaryInput.trim()),
+      };
+      const saved = await api.updateGraduate(draft.id, payloadToSave);
       setProfile(saved);
       setDraft(saved);
+      setSalaryInput(
+        saved.expected_salary_rm !== null && saved.expected_salary_rm !== undefined
+          ? String(saved.expected_salary_rm)
+          : ''
+      );
       setSelectedStatus(saved.employment_status);
       setProfileDirty(false);
       setProfileMessage(g.profileSavedMsg);
@@ -227,10 +466,12 @@ export function GraduatePortal({
     setStatusError('');
     setStatusSuccess('');
     if (!selectedStatus) {
-      setStatusError(g.statusPickErr);
+      setStatusSelectionError(true);
+      focusFieldById('grad-status-radiogroup');
       return;
     }
 
+    setStatusSelectionError(false);
     setStatusSaving(true);
     try {
       const saved = await api.patchGraduate(profile.id, {
@@ -508,7 +749,10 @@ export function GraduatePortal({
                     )}
 
                     {/* Key Metrics Strip */}
-                    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+                    <div
+                      data-tour="grad-dashboard-overview"
+                      className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4"
+                    >
                       <div className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-5 shadow-2xs">
                         <p className="text-xs font-medium text-[#607080]">{g.kpiCompletion}</p>
                         <p className="mt-2 font-mono text-2xl sm:text-3xl font-bold text-[#0D2942] tabular-nums">
@@ -646,7 +890,7 @@ export function GraduatePortal({
 
                 {/* TAB 2: MY PROFILE */}
                 {activeTab === 'profile' && draft && (
-                  <form onSubmit={handleSaveProfile} className="space-y-5 sm:space-y-6">
+                  <form onSubmit={handleSaveProfile} noValidate className="space-y-5 sm:space-y-6">
                     <div className="flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
                       <div>
                         <p className="text-sm font-semibold text-[#008278]">{g.profileKicker}</p>
@@ -721,7 +965,10 @@ export function GraduatePortal({
 
                     {/* Basic & Education */}
                     {profileSection === 'education' && (
-                      <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5">
+                      <section
+                        data-tour="grad-profile-education"
+                        className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5"
+                      >
                         <h2 className="text-lg font-bold text-[#102536]">{g.sec1Heading}</h2>
                         <div className="grid gap-4 sm:grid-cols-2">
                           <div>
@@ -731,9 +978,22 @@ export function GraduatePortal({
                             <input
                               id="prof-name"
                               type="text"
+                              aria-invalid={Boolean(profileFieldErrors.full_name) || undefined}
+                              aria-describedby={
+                                profileFieldErrors.full_name ? 'prof-name-error' : undefined
+                              }
                               value={draft.full_name}
                               onChange={(e) => updateDraft('full_name', e.target.value)}
-                              className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                              onBlur={() => validateSingleProfileField('full_name', draft)}
+                              className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                profileFieldErrors.full_name
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="prof-name-error"
+                              message={resolveProfileFieldError('full_name')}
                             />
                           </div>
                           <div>
@@ -743,9 +1003,20 @@ export function GraduatePortal({
                             <input
                               id="prof-phone"
                               type="tel"
+                              aria-invalid={Boolean(profileFieldErrors.phone) || undefined}
+                              aria-describedby={
+                                profileFieldErrors.phone ? 'prof-phone-error' : undefined
+                              }
                               value={draft.phone}
                               onChange={(e) => updateDraft('phone', e.target.value)}
-                              className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                              onBlur={() => validateSingleProfileField('phone', draft)}
+                              className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                profileFieldErrors.phone ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="prof-phone-error"
+                              message={resolveProfileFieldError('phone')}
                             />
                           </div>
                           <div>
@@ -755,9 +1026,22 @@ export function GraduatePortal({
                             <input
                               id="prof-inst"
                               type="text"
+                              aria-invalid={Boolean(profileFieldErrors.institution) || undefined}
+                              aria-describedby={
+                                profileFieldErrors.institution ? 'prof-inst-error' : undefined
+                              }
                               value={draft.institution}
                               onChange={(e) => updateDraft('institution', e.target.value)}
-                              className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                              onBlur={() => validateSingleProfileField('institution', draft)}
+                              className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                profileFieldErrors.institution
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="prof-inst-error"
+                              message={resolveProfileFieldError('institution')}
                             />
                           </div>
                           <div>
@@ -767,9 +1051,22 @@ export function GraduatePortal({
                             <input
                               id="prof-fac"
                               type="text"
+                              aria-invalid={Boolean(profileFieldErrors.faculty) || undefined}
+                              aria-describedby={
+                                profileFieldErrors.faculty ? 'prof-fac-error' : undefined
+                              }
                               value={draft.faculty}
                               onChange={(e) => updateDraft('faculty', e.target.value)}
-                              className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                              onBlur={() => validateSingleProfileField('faculty', draft)}
+                              className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                profileFieldErrors.faculty
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="prof-fac-error"
+                              message={resolveProfileFieldError('faculty')}
                             />
                           </div>
                           <div>
@@ -809,9 +1106,22 @@ export function GraduatePortal({
                             <input
                               id="prof-prog"
                               type="text"
+                              aria-invalid={Boolean(profileFieldErrors.programme) || undefined}
+                              aria-describedby={
+                                profileFieldErrors.programme ? 'prof-prog-error' : undefined
+                              }
                               value={draft.programme}
                               onChange={(e) => updateDraft('programme', e.target.value)}
-                              className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                              onBlur={() => validateSingleProfileField('programme', draft)}
+                              className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                profileFieldErrors.programme
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="prof-prog-error"
+                              message={resolveProfileFieldError('programme')}
                             />
                           </div>
                           <div>
@@ -872,10 +1182,23 @@ export function GraduatePortal({
                           <textarea
                             id="prof-summary"
                             rows={3}
+                            aria-invalid={Boolean(profileFieldErrors.career_summary) || undefined}
+                            aria-describedby={
+                              profileFieldErrors.career_summary ? 'prof-summary-error' : undefined
+                            }
                             value={draft.career_summary}
                             onChange={(e) => updateDraft('career_summary', e.target.value)}
+                            onBlur={() => validateSingleProfileField('career_summary', draft)}
                             placeholder={g.careerSummaryPlaceholder}
-                            className="mt-1.5 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                            className={`mt-1.5 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                              profileFieldErrors.career_summary
+                                ? 'border-[#C24141]'
+                                : 'border-[#CBD5E1]'
+                            }`}
+                          />
+                          <InlineFieldError
+                            id="prof-summary-error"
+                            message={resolveProfileFieldError('career_summary')}
                           />
                         </div>
                       </section>
@@ -883,7 +1206,10 @@ export function GraduatePortal({
 
                     {/* Skills */}
                     {profileSection === 'skills' && (
-                      <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5">
+                      <section
+                        data-tour="grad-profile-skills"
+                        className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5"
+                      >
                         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                           <div>
                             <h2 className="text-lg font-bold text-[#102536]">{g.sec2Heading}</h2>
@@ -962,22 +1288,60 @@ export function GraduatePortal({
                           </div>
                           {!draft.fyp_not_applicable && (
                             <div className="space-y-3">
-                              <input
-                                type="text"
-                                aria-label={g.projectTitleAria}
-                                value={draft.fyp_title}
-                                onChange={(e) => updateDraft('fyp_title', e.target.value)}
-                                placeholder={g.projectTitlePlaceholder}
-                                className="min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
-                              />
-                              <textarea
-                                rows={3}
-                                aria-label={g.projectDescAria}
-                                value={draft.fyp_summary}
-                                onChange={(e) => updateDraft('fyp_summary', e.target.value)}
-                                placeholder={g.projectDescPlaceholder}
-                                className="w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
-                              />
+                              <div>
+                                <input
+                                  id="prof-fyp-title"
+                                  type="text"
+                                  aria-label={g.projectTitleAria}
+                                  aria-invalid={Boolean(profileFieldErrors.fyp_title) || undefined}
+                                  aria-describedby={
+                                    profileFieldErrors.fyp_title
+                                      ? 'prof-fyp-title-error'
+                                      : undefined
+                                  }
+                                  value={draft.fyp_title}
+                                  onChange={(e) => updateDraft('fyp_title', e.target.value)}
+                                  onBlur={() => validateSingleProfileField('fyp_title', draft)}
+                                  placeholder={g.projectTitlePlaceholder}
+                                  className={`min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                    profileFieldErrors.fyp_title
+                                      ? 'border-[#C24141]'
+                                      : 'border-[#CBD5E1]'
+                                  }`}
+                                />
+                                <InlineFieldError
+                                  id="prof-fyp-title-error"
+                                  message={resolveProfileFieldError('fyp_title')}
+                                />
+                              </div>
+                              <div>
+                                <textarea
+                                  id="prof-fyp-summary"
+                                  rows={3}
+                                  aria-label={g.projectDescAria}
+                                  aria-invalid={
+                                    Boolean(profileFieldErrors.fyp_summary) || undefined
+                                  }
+                                  aria-describedby={
+                                    profileFieldErrors.fyp_summary
+                                      ? 'prof-fyp-summary-error'
+                                      : undefined
+                                  }
+                                  value={draft.fyp_summary}
+                                  onChange={(e) => updateDraft('fyp_summary', e.target.value)}
+                                  onBlur={() => validateSingleProfileField('fyp_summary', draft)}
+                                  placeholder={g.projectDescPlaceholder}
+                                  className={`w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                    profileFieldErrors.fyp_summary
+                                      ? 'border-[#C24141]'
+                                      : 'border-[#CBD5E1]'
+                                  }`}
+                                />
+                                <InlineFieldError
+                                  id="prof-fyp-summary-error"
+                                  message={resolveProfileFieldError('fyp_summary')}
+                                />
+                              </div>
                             </div>
                           )}
                         </div>
@@ -1000,31 +1364,99 @@ export function GraduatePortal({
                           {!draft.internship_not_applicable && (
                             <div className="space-y-3">
                               <div className="grid gap-3 sm:grid-cols-2">
-                                <input
-                                  type="text"
-                                  aria-label={g.internshipCompanyAria}
-                                  value={draft.internship_org}
-                                  onChange={(e) => updateDraft('internship_org', e.target.value)}
-                                  placeholder={g.internshipOrgPlaceholder}
-                                  className="min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                                <div>
+                                  <input
+                                    id="prof-int-org"
+                                    type="text"
+                                    aria-label={g.internshipCompanyAria}
+                                    aria-invalid={
+                                      Boolean(profileFieldErrors.internship_org) || undefined
+                                    }
+                                    aria-describedby={
+                                      profileFieldErrors.internship_org
+                                        ? 'prof-int-org-error'
+                                        : undefined
+                                    }
+                                    value={draft.internship_org}
+                                    onChange={(e) => updateDraft('internship_org', e.target.value)}
+                                    onBlur={() =>
+                                      validateSingleProfileField('internship_org', draft)
+                                    }
+                                    placeholder={g.internshipOrgPlaceholder}
+                                    className={`min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                      profileFieldErrors.internship_org
+                                        ? 'border-[#C24141]'
+                                        : 'border-[#CBD5E1]'
+                                    }`}
+                                  />
+                                  <InlineFieldError
+                                    id="prof-int-org-error"
+                                    message={resolveProfileFieldError('internship_org')}
+                                  />
+                                </div>
+                                <div>
+                                  <input
+                                    id="prof-int-role"
+                                    type="text"
+                                    aria-label={g.internshipRoleAria}
+                                    aria-invalid={
+                                      Boolean(profileFieldErrors.internship_role) || undefined
+                                    }
+                                    aria-describedby={
+                                      profileFieldErrors.internship_role
+                                        ? 'prof-int-role-error'
+                                        : undefined
+                                    }
+                                    value={draft.internship_role}
+                                    onChange={(e) => updateDraft('internship_role', e.target.value)}
+                                    onBlur={() =>
+                                      validateSingleProfileField('internship_role', draft)
+                                    }
+                                    placeholder={g.internshipRolePlaceholder}
+                                    className={`min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                      profileFieldErrors.internship_role
+                                        ? 'border-[#C24141]'
+                                        : 'border-[#CBD5E1]'
+                                    }`}
+                                  />
+                                  <InlineFieldError
+                                    id="prof-int-role-error"
+                                    message={resolveProfileFieldError('internship_role')}
+                                  />
+                                </div>
+                              </div>
+                              <div>
+                                <textarea
+                                  id="prof-int-summary"
+                                  rows={3}
+                                  aria-label={g.internshipSummaryAria}
+                                  aria-invalid={
+                                    Boolean(profileFieldErrors.internship_summary) || undefined
+                                  }
+                                  aria-describedby={
+                                    profileFieldErrors.internship_summary
+                                      ? 'prof-int-summary-error'
+                                      : undefined
+                                  }
+                                  value={draft.internship_summary}
+                                  onChange={(e) =>
+                                    updateDraft('internship_summary', e.target.value)
+                                  }
+                                  onBlur={() =>
+                                    validateSingleProfileField('internship_summary', draft)
+                                  }
+                                  placeholder={g.internshipSummaryPlaceholder}
+                                  className={`w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                    profileFieldErrors.internship_summary
+                                      ? 'border-[#C24141]'
+                                      : 'border-[#CBD5E1]'
+                                  }`}
                                 />
-                                <input
-                                  type="text"
-                                  aria-label={g.internshipRoleAria}
-                                  value={draft.internship_role}
-                                  onChange={(e) => updateDraft('internship_role', e.target.value)}
-                                  placeholder={g.internshipRolePlaceholder}
-                                  className="min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                                <InlineFieldError
+                                  id="prof-int-summary-error"
+                                  message={resolveProfileFieldError('internship_summary')}
                                 />
                               </div>
-                              <textarea
-                                rows={3}
-                                aria-label={g.internshipSummaryAria}
-                                value={draft.internship_summary}
-                                onChange={(e) => updateDraft('internship_summary', e.target.value)}
-                                placeholder={g.internshipSummaryPlaceholder}
-                                className="w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
-                              />
                             </div>
                           )}
                         </div>
@@ -1043,9 +1475,22 @@ export function GraduatePortal({
                             <input
                               id="prof-field"
                               type="text"
+                              aria-invalid={Boolean(profileFieldErrors.preferred_field) || undefined}
+                              aria-describedby={
+                                profileFieldErrors.preferred_field ? 'prof-field-error' : undefined
+                              }
                               value={draft.preferred_field}
                               onChange={(e) => updateDraft('preferred_field', e.target.value)}
-                              className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                              onBlur={() => validateSingleProfileField('preferred_field', draft)}
+                              className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                                profileFieldErrors.preferred_field
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
+                            />
+                            <InlineFieldError
+                              id="prof-field-error"
+                              message={resolveProfileFieldError('preferred_field')}
                             />
                           </div>
                           <div>
@@ -1100,16 +1545,47 @@ export function GraduatePortal({
                               type="number"
                               min={0}
                               step={100}
-                              value={draft.expected_salary_rm ?? ''}
-                              onChange={(e) =>
-                                updateDraft(
-                                  'expected_salary_rm',
-                                  e.target.value === '' ? null : Number(e.target.value)
-                                )
+                              aria-invalid={
+                                Boolean(profileFieldErrors.expected_salary_rm) || undefined
                               }
-                              className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base tabular-nums"
+                              aria-describedby={
+                                profileFieldErrors.expected_salary_rm
+                                  ? 'prof-sal-error'
+                                  : 'prof-sal-hint'
+                              }
+                              value={salaryInput}
+                              onChange={(e) => {
+                                const raw = e.target.value;
+                                setSalaryInput(raw);
+                                const parsed = raw.trim() === '' ? null : Number(raw);
+                                const nextDraft = { ...draft, expected_salary_rm: parsed };
+                                setDraft(nextDraft);
+                                setProfileDirty(true);
+                                setProfileError('');
+                                setProfileMessage('');
+                                if (profileFieldErrors.expected_salary_rm) {
+                                  validateSingleProfileField('expected_salary_rm', nextDraft, raw);
+                                }
+                              }}
+                              onBlur={() =>
+                                validateSingleProfileField('expected_salary_rm', draft, salaryInput)
+                              }
+                              className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base tabular-nums ${
+                                profileFieldErrors.expected_salary_rm
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
                             />
-                            <p className="mt-1 text-xs text-[#607080]">{g.salaryHint}</p>
+                            {profileFieldErrors.expected_salary_rm ? (
+                              <InlineFieldError
+                                id="prof-sal-error"
+                                message={resolveProfileFieldError('expected_salary_rm')}
+                              />
+                            ) : (
+                              <p id="prof-sal-hint" className="mt-1 text-xs text-[#607080]">
+                                {g.salaryHint}
+                              </p>
+                            )}
                           </div>
                         </div>
 
@@ -1152,10 +1628,23 @@ export function GraduatePortal({
                           <input
                             id="prof-url"
                             type="url"
+                            aria-invalid={Boolean(profileFieldErrors.portfolio_url) || undefined}
+                            aria-describedby={
+                              profileFieldErrors.portfolio_url ? 'prof-url-error' : undefined
+                            }
                             value={draft.portfolio_url}
                             onChange={(e) => updateDraft('portfolio_url', e.target.value)}
+                            onBlur={() => validateSingleProfileField('portfolio_url', draft)}
                             placeholder="https://linkedin.com/in/your-name"
-                            className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] px-3.5 py-2.5 text-base"
+                            className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                              profileFieldErrors.portfolio_url
+                                ? 'border-[#C24141]'
+                                : 'border-[#CBD5E1]'
+                            }`}
+                          />
+                          <InlineFieldError
+                            id="prof-url-error"
+                            message={resolveProfileFieldError('portfolio_url')}
                           />
                         </div>
                       </section>
@@ -1240,52 +1729,66 @@ export function GraduatePortal({
                       />
                     )}
 
-                    <div
-                      role="radiogroup"
-                      aria-label={g.statusRadioAria}
-                      className="grid gap-3.5"
-                    >
-                      {EMPLOYMENT_STATUS_OPTIONS.map((opt) => {
-                        const active = selectedStatus === opt.value;
-                        const copy = getEmploymentStatusOptionCopy(opt.value, locale);
-                        return (
-                          <button
-                            key={opt.value}
-                            type="button"
-                            role="radio"
-                            aria-checked={active}
-                            onClick={() => {
-                              setSelectedStatus(opt.value);
-                              setStatusSuccess('');
-                              setStatusError('');
-                            }}
-                            className={`flex items-start gap-3.5 rounded-2xl border p-4 sm:p-5 text-left transition-colors cursor-pointer ${
-                              active
-                                ? 'border-[#0D2942] bg-[#E6F7F5]'
-                                : 'border-[#DFE5EB] bg-white hover:border-[#00A99D]'
-                            }`}
-                          >
-                            <span
-                              className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                    <div data-tour="grad-employment-status">
+                      <div
+                        id="grad-status-radiogroup"
+                        role="radiogroup"
+                        aria-label={g.statusRadioAria}
+                        aria-invalid={statusSelectionError || undefined}
+                        aria-describedby={statusSelectionError ? 'grad-status-error' : undefined}
+                        className={`grid gap-3.5 ${
+                          statusSelectionError
+                            ? 'rounded-2xl border border-[#C24141] p-2'
+                            : ''
+                        }`}
+                      >
+                        {EMPLOYMENT_STATUS_OPTIONS.map((opt) => {
+                          const active = selectedStatus === opt.value;
+                          const copy = getEmploymentStatusOptionCopy(opt.value, locale);
+                          return (
+                            <button
+                              key={opt.value}
+                              type="button"
+                              role="radio"
+                              aria-checked={active}
+                              onClick={() => {
+                                setSelectedStatus(opt.value);
+                                setStatusSelectionError(false);
+                                setStatusSuccess('');
+                                setStatusError('');
+                              }}
+                              className={`flex items-start gap-3.5 rounded-2xl border p-4 sm:p-5 text-left transition-colors cursor-pointer ${
                                 active
-                                  ? 'border-[#0D2942] bg-[#008278] text-white'
-                                  : 'border-[#CBD5E1] bg-white'
+                                  ? 'border-[#0D2942] bg-[#E6F7F5]'
+                                  : 'border-[#DFE5EB] bg-white hover:border-[#00A99D]'
                               }`}
-                              aria-hidden="true"
                             >
-                              {active && <Check className="h-3.5 w-3.5" />}
-                            </span>
-                            <div>
-                              <span className="block text-base font-bold text-[#102536]">
-                                {copy.title}
+                              <span
+                                className={`mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 ${
+                                  active
+                                    ? 'border-[#0D2942] bg-[#008278] text-white'
+                                    : 'border-[#CBD5E1] bg-white'
+                                }`}
+                                aria-hidden="true"
+                              >
+                                {active && <Check className="h-3.5 w-3.5" />}
                               </span>
-                              <span className="mt-1 block text-sm leading-relaxed text-[#607080]">
-                                {copy.desc}
-                              </span>
-                            </div>
-                          </button>
-                        );
-                      })}
+                              <div>
+                                <span className="block text-base font-bold text-[#102536]">
+                                  {copy.title}
+                                </span>
+                                <span className="mt-1 block text-sm leading-relaxed text-[#607080]">
+                                  {copy.desc}
+                                </span>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <InlineFieldError
+                        id="grad-status-error"
+                        message={statusSelectionError ? g.statusPickErr : undefined}
+                      />
                     </div>
 
                     <div className="pt-2">
@@ -1306,7 +1809,7 @@ export function GraduatePortal({
 
                 {/* TAB 4: MY REFERRALS */}
                 {activeTab === 'referrals' && (
-                  <div className="space-y-6">
+                  <div data-tour="grad-referrals-section" className="space-y-6">
                     <div>
                       <p className="text-sm font-semibold text-[#008278]">{g.referralsKicker}</p>
                       <h1 className="mt-1 text-2xl font-bold text-[#102536]">{g.referralsTitle}</h1>
@@ -1391,7 +1894,10 @@ export function GraduatePortal({
                 {/* TAB 5: MY RÉSUMÉ */}
                 {activeTab === 'resume' && profile && (
                   <div className="space-y-6">
-                    <div className="no-print flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+                    <div
+                      data-tour="grad-resume-section"
+                      className="no-print flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between"
+                    >
                       <div>
                         <p className="text-sm font-semibold text-[#008278]">{g.resumeKicker}</p>
                         <h1 className="mt-1 text-2xl font-bold text-[#102536]">{g.resumeTitle}</h1>
@@ -1632,7 +2138,10 @@ export function GraduatePortal({
                       </div>
                     </section>
 
-                    <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4">
+                    <section
+                      data-tour="grad-help-replay"
+                      className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4"
+                    >
                       <h2 className="text-base font-bold text-[#102536]">{g.guidedHelpTitle}</h2>
                       <p className="text-xs text-[#607080]">{t.cedecPortal.helpLanguageNote}</p>
                       <div className="border-t border-slate-100 pt-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1658,6 +2167,11 @@ export function GraduatePortal({
               </div>
             )}
           </main>
+          <PortalSocialFooter
+            locale={locale}
+            placement="graduate_portal"
+            maxWidthClass="max-w-5xl"
+          />
         </div>
       </div>
 

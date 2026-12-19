@@ -24,6 +24,11 @@ import {
 import { REFERRAL_PIPELINE_STEPS } from '../shared/logic';
 import type { CompanyVerificationStatus, ReferralStatus, UserRole } from '../shared/types';
 import {
+  OFFICIAL_SOCIAL_LINKS,
+  type SocialLinkPlacement,
+  type SocialPlatformId,
+} from '../shared/social';
+import {
   TRANSLATIONS,
   getEmploymentStatusLabel,
   getReferralStatusLabel,
@@ -707,11 +712,11 @@ export function ErrorAlert({
   return (
     <div
       role="alert"
-      className="sahara-banner-enter flex flex-wrap items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-[#A62E2E]"
+      className="sahara-banner-enter flex items-start justify-between gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-[#A62E2E]"
     >
-      <div className="flex items-start gap-2.5">
+      <div className="flex items-start gap-2.5 min-w-0 flex-1">
         <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#C24141]" aria-hidden="true" />
-        <p className="leading-relaxed">{message}</p>
+        <p className="leading-relaxed break-words">{message}</p>
       </div>
       <div className="flex items-center gap-2 shrink-0">
         {onRetry && (
@@ -737,6 +742,57 @@ export function ErrorAlert({
       </div>
     </div>
   );
+}
+
+export function InlineFieldError({
+  id,
+  message,
+  className = '',
+}: {
+  id: string;
+  message?: string;
+  className?: string;
+}) {
+  if (!message) return null;
+  return (
+    <p
+      id={id}
+      role="status"
+      aria-live="polite"
+      className={`mt-1.5 flex items-start gap-1.5 text-xs font-medium text-[#C24141] ${className}`}
+    >
+      <AlertCircle className="mt-0.5 h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+      <span>{message}</span>
+    </p>
+  );
+}
+
+/**
+ * Smoothly scrolls an invalid form control or field group into view (centered so
+ * sticky headers never obscure it) and moves keyboard focus to it.
+ */
+export function focusFieldById(elementId: string): void {
+  if (typeof document === 'undefined') return;
+  window.requestAnimationFrame(() => {
+    const target = document.getElementById(elementId);
+    if (!target) return;
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLSelectElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLButtonElement
+    ) {
+      target.focus({ preventScroll: true });
+      return;
+    }
+    const focusableChild = target.querySelector<HTMLElement>(
+      'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled])'
+    );
+    if (focusableChild) {
+      focusableChild.focus({ preventScroll: true });
+    }
+  });
 }
 
 export function SuccessBanner({
@@ -927,3 +983,126 @@ export function LoadingPanel({
     </div>
   );
 }
+
+export function SocialPlatformIcon({
+  platform,
+  className = 'h-5 w-5',
+}: {
+  platform: SocialPlatformId;
+  className?: string;
+}) {
+  if (platform === 'tiktok') {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        aria-hidden="true"
+        className={className}
+      >
+        <path d="M19.59 6.69a4.83 4.83 0 0 1-3.77-4.25V2h-3.45v13.67a2.89 2.89 0 0 1-5.2 1.74 2.89 2.89 0 0 1 2.31-4.64 2.93 2.93 0 0 1 .88.13V9.4a6.84 6.84 0 0 0-1-.05A6.33 6.33 0 0 0 5 20.1a6.34 6.34 0 0 0 10.86-4.43v-7a8.16 8.16 0 0 0 4.77 1.52v-3.4a4.85 4.85 0 0 1-1-.1z" />
+      </svg>
+    );
+  }
+  if (platform === 'instagram') {
+    return (
+      <svg
+        viewBox="0 0 24 24"
+        fill="currentColor"
+        aria-hidden="true"
+        className={className}
+      >
+        <path d="M7.75 2h8.5A5.75 5.75 0 0 1 22 7.75v8.5A5.75 5.75 0 0 1 16.25 22h-8.5A5.75 5.75 0 0 1 2 16.25v-8.5A5.75 5.75 0 0 1 7.75 2zm0 1.8A3.95 3.95 0 0 0 3.8 7.75v8.5a3.95 3.95 0 0 0 3.95 3.95h8.5a3.95 3.95 0 0 0 3.95-3.95v-8.5a3.95 3.95 0 0 0-3.95-3.95h-8.5zm8.9 1.6a1.15 1.15 0 1 1 0 2.3 1.15 1.15 0 0 1 0-2.3zM12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0 1.8a3.2 3.2 0 1 0 0 6.4 3.2 3.2 0 0 0 0-6.4z" />
+      </svg>
+    );
+  }
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="currentColor"
+      aria-hidden="true"
+      className={className}
+    >
+      <path d="M12.03 2C6.51 2 2.04 6.47 2.04 11.98c0 1.76.46 3.48 1.33 4.99L2 22l5.17-1.35a9.96 9.96 0 0 0 4.86 1.24h.01c5.51 0 9.98-4.47 9.98-9.98A9.93 9.93 0 0 0 19.1 4.92 9.91 9.91 0 0 0 12.03 2zm5.82 14.15c-.25.7-1.44 1.34-1.99 1.42-.51.08-1.16.11-1.87-.12-.43-.14-.98-.32-1.69-.63-2.97-1.28-4.91-4.29-5.06-4.49-.15-.2-1.21-1.61-1.21-3.07 0-1.46.77-2.18 1.04-2.48.27-.3.6-.37.8-.37.2 0 .4 0 .57.01.18.01.43-.07.67.51.25.6.84 2.06.91 2.21.07.15.12.32.02.52-.1.2-.15.32-.3.5-.15.17-.31.39-.45.52-.15.15-.3.31-.13.61.17.3.77 1.27 1.66 2.06 1.14 1.01 2.1 1.33 2.4 1.48.3.15.47.12.65-.07.17-.2.74-.86.94-1.16.2-.3.4-.25.67-.15.27.1 1.73.82 2.03.97.3.15.5.22.57.35.07.12.07.72-.18 1.42z" />
+    </svg>
+  );
+}
+
+export function SocialMediaLinks({
+  locale,
+  placement,
+  variant = 'light',
+}: {
+  locale: Locale;
+  placement: SocialLinkPlacement;
+  variant?: 'dark' | 'light';
+}) {
+  const s = TRANSLATIONS[locale].social;
+  const linkClass =
+    variant === 'dark'
+      ? 'inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#244E6E] bg-[#0F2C45] text-[#D6E3EE] transition-colors duration-150 hover:border-[#00A99D] hover:bg-[#008278] hover:text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#7BE3DA]'
+      : 'inline-flex h-11 w-11 items-center justify-center rounded-xl border border-[#DFE5EB] bg-white text-[#102536] transition-colors duration-150 hover:border-[#008278] hover:bg-[#E6F7F5] hover:text-[#008278] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#008278]';
+
+  return (
+    <div
+      role="group"
+      aria-label={s.navAria}
+      className="flex flex-wrap items-center gap-2.5"
+    >
+      {OFFICIAL_SOCIAL_LINKS.map((link) => {
+        const label = s[link.ariaLabelKey];
+        return (
+          <a
+            key={link.id}
+            href={link.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-label={label}
+            title={label}
+            data-social-platform={link.id}
+            data-social-placement={placement}
+            className={linkClass}
+          >
+            <SocialPlatformIcon platform={link.id} className="h-5 w-5" />
+          </a>
+        );
+      })}
+    </div>
+  );
+}
+
+export function PortalSocialFooter({
+  locale,
+  placement,
+  maxWidthClass = 'max-w-5xl',
+}: {
+  locale: Locale;
+  placement: Exclude<SocialLinkPlacement, 'landing_footer'>;
+  maxWidthClass?: string;
+}) {
+  const s = TRANSLATIONS[locale].social;
+  const isGraduate = placement === 'graduate_portal';
+
+  return (
+    <footer
+      aria-label={isGraduate ? s.stayConnectedHeading : s.connectHeading}
+      className="no-print border-t border-[#DFE5EB] bg-white/70"
+    >
+      <div
+        className={`mx-auto flex w-full ${maxWidthClass} flex-col gap-3 px-4 py-4 sm:flex-row sm:items-center sm:justify-between sm:px-6 lg:px-8`}
+      >
+        <div className="min-w-0">
+          <p className="text-xs font-bold tracking-tight text-[#0D2942] sm:text-sm">
+            {isGraduate ? s.stayConnectedHeading : s.connectHeading}
+          </p>
+          <p className="mt-0.5 text-xs leading-relaxed text-[#607080]">
+            {isGraduate ? s.stayConnectedDesc : s.portalCompactDesc}
+          </p>
+        </div>
+        <div className="shrink-0">
+          <SocialMediaLinks locale={locale} placement={placement} variant="light" />
+        </div>
+      </div>
+    </footer>
+  );
+}
+
