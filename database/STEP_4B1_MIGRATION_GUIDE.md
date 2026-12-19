@@ -1,8 +1,8 @@
-# SaHARA Step 4B.1 — Database Migration Guide
+# SaHARA Step 4B.1 — Database Migration Guide (Revised 4B.1B)
 
-**Scope:** Database foundation for KiNaTECH Super Admin, Career Centre & Employer manual approval workflow, institution-level data isolation, institution-specific company LOI partnerships, append-only administrative audit logs, least-privilege hardening, missing index restoration, and `register_graduate_atomic` RPC restoration.
+**Scope:** Database foundation for KiNaTECH Super Admin, Career Centre & Employer manual approval workflow, institution-level data isolation, institution-specific company LOI partnerships, append-only administrative audit logs, least-privilege hardening, verified index restoration, and `register_graduate_atomic` RPC restoration.
 
-**Status:** Preparation Only — **DO NOT execute against live production until independently reviewed and explicitly approved by the project owner.**
+**Status:** Preparation Only — **NOT YET AUTHORISED FOR LIVE EXECUTION.** Do not execute against live production until the revised SQL scripts pass independent review, preflight checks pass, and the project owner provides explicit execution approval.
 
 ---
 
@@ -10,157 +10,179 @@
 
 | File | Purpose | Modifies DB? |
 |---|---|---|
-| `database/preflight_step_4b1.sql` | Read-only pre-migration checks (row counts, integrity, privileges, inherited roles, default privileges, functions, event triggers, naming conflicts). | **No (Read-only)** |
-| `database/migration_4b1_admin_foundation.sql` | Targeted, additive, fail-fast PostgreSQL migration script. | **Yes (Manual execution only after review)** |
-| `database/verify_step_4b1.sql` | Read-only post-migration verification queries. | **No (Read-only)** |
-| `database/STEP_4B1_MIGRATION_GUIDE.md` | Execution procedure, compatibility analysis, isolation strategy, atomic approval design, backup/recovery plan, and limitations. | **No (Documentation)** |
+| `database/preflight_step_4b1.sql` | 18 read-only pre-migration checks (version, row counts, integrity, exact scrypt format, M-005 index audit, direct/effective table & column privileges, explicit column ACLs, transitive role memberships & `SET ROLE` paths, default privileges, functions, event triggers, naming conflicts). | **No (Read-only)** |
+| `database/migration_4b1_admin_foundation.sql` | Single-transaction, all-or-nothing, fail-fast additive PostgreSQL migration with mandatory pre-`COMMIT` security & privilege assertions. | **Yes (Manual execution only after owner approval)** |
+| `database/verify_step_4b1.sql` | 12 read-only post-migration verification queries (schema, row counts, validated constraints, valid indexes, direct & effective table/column privileges, explicit column ACLs, PG17 `MAINTAIN`, RPC metadata, event triggers). | **No (Read-only)** |
+| `database/STEP_4B1_MIGRATION_GUIDE.md` | Execution procedure, transaction/locking details, evidence-tiered compatibility analysis, backend enforcement contract, audit log allowlist, backup/recovery procedure, and limitations. | **No (Documentation)** |
 
 ---
 
-## 2. Pre-Migration Backup & Safety Checklist
+## 2. Pre-Migration Backup, Maintenance Window & Safety Checklist (M-012)
 
-Before running `database/migration_4b1_admin_foundation.sql` in the Supabase SQL Editor:
+Do **not** assume paid Supabase backup features (such as automated Point-in-Time Recovery / Pro backups) are enabled on the project. Use a free-tier-compatible logical backup procedure:
 
-1. **Take a Database Backup:**
-   - On Supabase Free / Pro tiers, export a full logical backup of the `public` schema and data before running any DDL (e.g., via `pg_dump --schema=public --format=custom` using a trusted operator machine with the direct PostgreSQL connection string, or via Supabase Dashboard scheduled/manual backups if available on the project tier).
-   - Store the backup securely offline (never commit database dumps or credentials to GitHub).
-2. **Run Read-Only Preflight Checks:**
-   - Execute `database/preflight_step_4b1.sql` in the Supabase SQL Editor.
-   - Verify these **mandatory blocker checks** return `0`:
-     - `invalid_users_company_id = 0`
-     - `duplicate_normalized_user_emails = 0`
-     - `users_with_unexpected_role = 0`
-     - Query 17 (`conflicting_table`, `conflicting_column`, `conflicting_constraint`, `conflicting_index` excluding any already-installed repository indexes if any) = `0` unexpected conflicts.
-   - Record baseline row counts from Query 2 (`users`, `companies`, `graduate_profiles`, `referrals`, `employer_demands`), role distribution (Query 3), and company verification distribution (Query 4) for post-migration comparison.
-   - Inspect Queries 11, 12, 13, and 14 (`has_table_privilege`, column privileges, role memberships, `pg_default_acl`) to confirm no unexpected inherited privilege paths exist.
-3. **Confirm Supabase Schema Exposure & Key Mode:**
-   - Keep `SUPABASE_SECRET_KEY` (`sb_secret_...`) configured server-side only.
-   - Do **not** alter Supabase event triggers (`ensure_rls`, `pgrst_ddl_watch`, `pgrst_drop_watch`, etc.) or unrelated Supabase system schemas (`auth`, `storage`, `realtime`, `extensions`).
+### 2.1 Logical Backup Procedure (No Paid Services Required)
+1. **Schedule a Planned Low-Traffic Maintenance Window:**
+   - Choose an off-peak period (e.g., late evening MYT) when external user testing and campaign sign-ups are inactive.
+   - Coordinate with the team to pause or temporarily avoid concurrent production writes (new registrations, company reviews, referrals, hiring demands) during the brief migration window so no concurrent write traffic collides with DDL locks or diverges from the backup point.
+2. **Create a Logical Backup Offline:**
+   - From a trusted, encrypted operator workstation (never in a public runner or repository), obtain the direct PostgreSQL connection string from the Supabase Dashboard (`Settings -> Database`) and run a custom-format logical dump of the `public` schema:
+     ```bash
+     pg_dump --format=custom --no-owner --no-privileges --schema=public \
+       --file="sahara_public_backup_$(date +%Y%m%d_%H%M%S).dump" \
+       "<DIRECT_POSTGRES_CONNECTION_URI>"
+     ```
+   - Also export a plain-SQL schema + privileges snapshot (`--schema-only --schema=public`, including grants) for side-by-side audit reference.
+   - **Strict Secret Hygiene:** Never commit `.dump` files, `.sql` data exports, database passwords, or connection URIs to GitHub or shared cloud folders. Store the backup in an access-controlled offline/encrypted location.
+3. **Verify Backup Integrity & Restore-Readiness BEFORE Migrating:**
+   - Confirm the dump file is non-empty and record its SHA-256 checksum (`sha256sum sahara_public_backup_*.dump`).
+   - Verify archive readability and complete table-of-contents inspection:
+     ```bash
+     pg_restore --list sahara_public_backup_*.dump
+     ```
+     Confirm all 5 existing tables (`users`, `companies`, `graduate_profiles`, `referrals`, `employer_demands`) and their `TABLE DATA` entries appear cleanly in the TOC without archive errors.
+   - Where a disposable local or temporary staging PostgreSQL database is available, perform a dry-run restore (`pg_restore --dbname="<DISPOSABLE_TEST_DB>" sahara_public_backup_*.dump`) to verify restore readiness without touching production.
 
----
-
-## 3. Execution Order & Locking Expectations
-
-1. Run `database/preflight_step_4b1.sql` (read-only) and verify all checks pass.
-2. Run `database/migration_4b1_admin_foundation.sql` as `postgres` in the Supabase SQL Editor.
-   - The main DDL runs inside a single `BEGIN ... COMMIT` transaction with `SET LOCAL lock_timeout = '5s'` and `SET LOCAL statement_timeout = '30s'`.
-   - If any precondition fails (missing core table, pre-existing conflicting table/column, orphaned `company_id`, duplicate normalized email, unexpected `users.role` constraint), the entire transaction rolls back cleanly with zero partial changes.
-   - **Locking behaviour:**
-     - `ALTER TABLE ... ADD COLUMN ... DEFAULT <constant>` in PostgreSQL 11+ is a fast metadata-only operation (no table rewrite) holding `ACCESS EXCLUSIVE` for milliseconds.
-     - `ALTER TABLE public.users ADD CONSTRAINT fk_users_company_id ... NOT VALID` takes a brief `SHARE ROW EXCLUSIVE` lock without scanning rows.
-     - After `COMMIT`, `ALTER TABLE public.users VALIDATE CONSTRAINT fk_users_company_id` acquires only `SHARE UPDATE EXCLUSIVE` on `public.users` and `ROW SHARE` on `public.companies`, allowing concurrent application reads and writes during validation.
-     - `CREATE INDEX` statements acquire `SHARE` lock briefly (milliseconds on MVP-sized tables).
-3. Run `database/verify_step_4b1.sql` (read-only) and confirm:
-   - All 9 tables exist with expected column counts and `rls_enabled = true`.
-   - Row counts match preflight counts identically (`super_admin = 0`, `institutions = 0`, `account_requests = 0`, `institution_company_partnerships = 0`, `admin_audit_logs = 0`).
-   - Query 3 unvalidated-constraints check returns `0 rows`.
-   - Query 5 RLS policies check returns `0 rows` (no permissive public policies).
-   - Query 7 privilege-anomaly check returns `0 rows` (confirming `TRUNCATE` is removed from `anon`, `authenticated`, `PUBLIC`, and `service_role`, and `admin_audit_logs` grants only `SELECT, INSERT` to `service_role`).
-   - Query 8 confirms `register_graduate_atomic(p_user jsonb, p_profile jsonb)` is `SECURITY INVOKER`, pinned to `search_path=pg_catalog`, and executable only by `service_role` (and owner).
-   - Query 9 confirms all Supabase event triggers (`ensure_rls`, etc.) remain enabled and unchanged.
-4. Refresh PostgREST schema cache (Supabase's `pgrst_ddl_watch` event trigger normally triggers schema cache reload automatically after DDL; verify via `GET /api/health`).
-
----
-
-## 4. Compatibility Analysis with the Currently Published Application
-
-Every change in `database/migration_4b1_admin_foundation.sql` has been verified against `src/server/db.ts`, `src/server/apiRouter.ts`, `src/server/provision.ts`, `scripts/provision-account.ts`, and `src/shared/types.ts`:
-
-- **Graduate Registration (`POST /api/auth/register` -> `db.registerGraduateAtomically`):**
-  - Previously fell back to `db.createUser()` + `db.upsertGraduate()` because `register_graduate_atomic` was missing from live Supabase.
-  - After migration, `db.registerGraduateAtomically()` will automatically succeed on its primary single-transaction RPC path (`POST /rest/v1/rpc/register_graduate_atomic`).
-  - The restored RPC preserves the exact parameter names `(p_user JSONB, p_profile JSONB)` and JSON return structure `{ user, profile }` (with `password_hash` stripped). `toPublicUser()` in `src/server/apiRouter.ts` explicitly picks only the existing `PublicUser` fields, so extra columns on `v_user` (`account_status`, `session_version`, etc.) are safely ignored until Step 4B.2 consumes them.
-  - The compensating rollback fallback in `src/server/db.ts` remains untouched during Step 4B.1.
-- **User Login (`POST /api/auth/login` -> `db.findUserByEmail`) & Session Check (`GET /api/auth/me`):**
-  - Uses `select=*` on `public.users`. Existing users automatically receive `account_status = 'active'` and `session_version = 1`. Existing `password_hash` values are untouched.
-- **Graduate Profile Updates (`PATCH /api/graduates/:id` -> `db.upsertGraduate`):**
-  - `public.graduate_profiles` retains all 36 existing columns and data types unchanged (`institution` free text preserved).
-- **Companies (`POST /api/companies`, `PATCH /api/companies/:id`):**
-  - New `registration_number` and `website` columns default to `''`, so existing inserts and updates without these fields succeed cleanly. Existing `verification_status`, `loi_reference`, and `background_checked` values remain untouched.
-- **Referrals (`POST /api/referrals`, `PATCH /api/referrals/:id`) & Employer Demands (`POST /api/demands`):**
-  - New `institution_id` (and `referrals.referred_by_user_id`) columns default to `NULL`.
-  - Composite foreign keys `fk_referrals_partnership` and `fk_employer_demands_partnership` use PostgreSQL's default `MATCH SIMPLE` semantics: rows with `institution_id IS NULL` (both legacy rows and inserts from the current pre-4B.2 backend) remain 100% valid without requiring a partnership row yet. Once Step 4B.2 populates `institution_id`, PostgreSQL enforces partnership existence automatically.
-- **Demo Mode (`POST /api/auth/demo`):**
-  - Runs strictly in isolated per-visitor in-memory workspaces (`AsyncLocalStorage`) and never touches live Supabase tables.
-- **Coordinated Changes Explicitly Deferred to Step 4B.2+:**
-  - Enforcing live `account_status = 'active'` and `session_version` verification in `attachOptionalSession`/`requireAuth`.
-  - Filtering graduate/referral/demand queries by `users.institution_id` and `institution_company_partnerships`.
-  - Restricting `POST /api/demands` to employers with a verified institution-specific LOI partnership.
-  - Creating the atomic account-request approval RPC after reviewing the Step 4B.2 backend API contract.
+### 2.2 Run Read-Only Preflight Checks
+Execute `database/preflight_step_4b1.sql` in the Supabase SQL Editor and confirm:
+- **PostgreSQL version** (`Query 0`): note `server_version_num` (checks whether PG16+ `SET` role option and PG17+ `MAINTAIN` privilege apply).
+- **Mandatory zero-count blockers (`Query 5`):**
+  - `invalid_users_company_id = 0`
+  - `duplicate_normalized_user_emails = 0`
+  - `users_with_unexpected_role = 0`
+  - `existing_super_admin_users = 0`
+- **Index verification (`Queries 8b & 8c` — M-005):**
+  - `Query 8b` returns `0` invalid/unready indexes.
+  - `Query 8c` shows every one of the 7 restored repository indexes as either `READY: missing and safe to restore` or `OK: exact compatible index already exists` — **zero** `BLOCKER` rows for incompatible same-named indexes or redundant differently-named equivalent indexes.
+- **Privilege verification (`Queries 10–16` — M-006 & M-009):**
+  - `Query 12` (explicit column-level ACLs from `pg_attribute.attacl`) returns `0` rows.
+  - `Query 13` (effective column privileges for `public`/`anon`/`authenticated`) returns `0` rows.
+  - `Query 14` (direct & transitive inherited role memberships and `SET ROLE` paths) confirms no unexpected role membership grants `anon` or `authenticated` access to `service_role` or privileged roles. *(If unexpected inherited privileges exist, treat them as a blocker and investigate before migrating; do NOT modify Supabase-managed role memberships automatically.)*
+- **Naming conflicts (`Query 18`):** returns `0` rows (including `0` existing `register_graduate_atomic` overloads).
+- Record baseline counts from `Queries 2, 3, and 4` for post-migration comparison.
 
 ---
 
-## 5. Institution-Level Data Isolation & Legacy Record Handling
+## 3. Revised Transaction Strategy & Locking Implications (M-003)
 
-### Single Source of Truth (No Conflicting Institution IDs)
-- **`users.institution_id`** is the **sole canonical verified institution column** for both `cedec_admin` officers and `graduate` accounts.
-- **`graduate_profiles`** does **not** add a duplicate `institution_id` column because `graduate_profiles.user_id` already has a `UNIQUE NOT NULL` 1-to-1 foreign key to `users.id`. This guarantees zero possibility of conflicting institution assignments between `users` and `graduate_profiles`.
-- **`graduate_profiles.institution`** remains strictly a preserved free-text display/self-reported column and is **never** treated as a verified institutional association.
-- **`companies`** remain platform-wide shared entities. Institution-specific LOI/background verification is stored in **`institution_company_partnerships(institution_id, company_id)`**. A verified partnership with one institution never grants access to another institution.
-- **`referrals.institution_id`** and **`employer_demands.institution_id`** record which institution owns each referral or hiring request, backed by `MATCH SIMPLE` composite foreign keys to `institution_company_partnerships(institution_id, company_id)`.
+`database/migration_4b1_admin_foundation.sql` executes as a **single all-or-nothing transaction (`BEGIN; ... COMMIT;`)** with `SET LOCAL lock_timeout = '5s'` and `SET LOCAL statement_timeout = '30s'`.
 
-### How Unassigned Legacy Records Will Be Handled in Step 4B.2+
-- This migration **does not** auto-assign any existing users, graduates, referrals, or demands to UMS, and **does not** auto-copy `companies.verification_status` into `institution_company_partnerships`.
-- When backend institution scoping is enabled in Step 4B.2+:
-  1. **Fail-Closed Default:** A `cedec_admin` officer assigned to institution `X` queries **only** records where `institution_id = X`. Records with `institution_id IS NULL` are **never** returned to any external or assigned officer (preventing cross-institution PDPA leakage).
-  2. **Unassigned Officers Blocked Safely:** Any legacy `cedec_admin` with `users.institution_id IS NULL` is blocked from viewing institutional datasets until KiNaTECH Super Admin explicitly assigns their verified `institution_id`.
-  3. **Controlled Manual Reconciliation:** Existing legacy UMS records remain completely preserved in PostgreSQL and can be mapped explicitly after the project owner approves the initial UMS institution record and verifies which legacy rows belong to UMS.
+- **Why Single-Transaction Execution Is Appropriate Here:**
+  - SaHARA is an early-stage university MVP database with small table row counts. Validating `fk_users_company_id` directly inside the transaction scans only the existing `users` rows (milliseconds), avoiding any split-transaction partial-completion state where DDL commits but post-`COMMIT` validation could fail or be skipped.
+  - All 10 precondition checks (Section 0), all DDL and index creations (Sections 1–11), and all 10 mandatory post-DDL security/privilege/RLS/constraint assertions (Section 12) execute **before `COMMIT`**. Any violation rolls back the entire migration automatically with zero partial changes.
+- **Accurate Locking Implications:**
+  - `ALTER TABLE public.users ... ADD CONSTRAINT fk_users_company_id FOREIGN KEY ...` (validated directly) acquires `ACCESS EXCLUSIVE` briefly for `ADD COLUMN`/`DROP CONSTRAINT` and **`SHARE ROW EXCLUSIVE`** on both `public.users` and `public.companies` until `COMMIT`. Concurrent writes (`INSERT`, `UPDATE`, `DELETE`) on affected tables are blocked until the transaction commits; concurrent `SELECT` queries may wait briefly behind `ACCESS EXCLUSIVE` on altered tables.
+  - `CREATE INDEX` acquires `SHARE` lock on the target table (blocks writes until index creation finishes; milliseconds on MVP tables).
+  - Running during the planned low-traffic maintenance window with `lock_timeout = '5s'` ensures that if an unexpected long-running query holds a conflicting lock, the migration aborts cleanly instead of queueing production traffic.
 
 ---
 
-## 6. Deferred Design: Atomic Account Request Approval Transaction (For Step 4B.2 Review)
+## 4. Post-Migration Verification Steps
 
-Per Step 4B.1A requirements, the final approval RPC is intentionally deferred until the Step 4B.2 backend contract is reviewed. When implemented, the database transaction (`approve_account_request_atomic`) MUST execute these steps atomically in a single PostgreSQL transaction:
-
-1. **Actor Validation:** Verify the acting administrator exists in `public.users` with `role = 'super_admin'` and `account_status = 'active'`.
-2. **Row-Level Lock (Anti-Race Condition):** `SELECT * FROM public.account_requests WHERE id = p_request_id FOR UPDATE;` and abort (`409` / `P0001`) if `status <> 'pending'`.
-3. **Duplicate Account Check:** Check `public.users` for `LOWER(BTRIM(email)) = v_request.normalized_email`; abort if an account already exists (never promote or overwrite existing accounts).
-4. **Organisation Resolution:**
-   - For `cedec_admin`: verify target `institution_id` exists and is `active` (or create a verified `public.institutions` row when explicitly approved by Super Admin).
-   - For `employer`: either link to an explicitly verified existing `company_id` chosen by Super Admin, or create a new `public.companies` row forced to `verification_status = 'pending'`, `background_checked = FALSE`.
-5. **Provision User Account:** Insert into `public.users` copying `v_request.password_hash`, setting `role = v_request.requested_role`, `account_status = 'active'`, `session_version = 1`, `approved_at = NOW()`, `approved_by = p_admin_id`, and the resolved `institution_id` or `company_id`.
-6. **Finalize Request & Scrub Hash:** Update `public.account_requests` setting `status = 'approved'`, `password_hash = NULL`, `reviewed_at = NOW()`, `reviewed_by = p_admin_id`, `decision_reason = p_reason`, `approved_user_id = v_new_user_id`, `updated_at = NOW()`. (The `chk_account_requests_password_lifecycle` constraint guarantees `password_hash` cannot remain non-null.)
-7. **Write Audit Log:** Insert a sanitized record into `public.admin_audit_logs` (actor, `'account_request_approved'`, target IDs, sanitized reason, non-sensitive metadata).
-
----
-
-## 7. Optional Separate Proposal: Initial UMS Institution Record (NOT Executed in 4B.1)
-
-No institutions are inserted by `database/migration_4b1_admin_foundation.sql`. If the project owner approves creating an initial UMS record in a subsequent manual step, an example verified record shape is:
-
-- `id`: `'inst-ums'` (or UUID)
-- `institution_code`: `'UMS'`
-- `official_name`: `'Universiti Malaysia Sabah'`
-- `abbreviation`: `'UMS'`
-- `institution_type`: `'public_university'`
-- `official_website`: `'https://www.ums.edu.my'`
-- `location`: `'Kota Kinabalu, Sabah'`
-- `status`: `'active'`
-
-Existing officers, graduates, companies, referrals, and demands would still require explicit owner-approved reconciliation before linking to `'inst-ums'`.
+Immediately after `database/migration_4b1_admin_foundation.sql` commits cleanly:
+1. Run `database/verify_step_4b1.sql` (read-only) in the Supabase SQL Editor and confirm:
+   - `Query 1`: All 9 tables exist with expected column counts (`users: 19`, `companies: 17`, `graduate_profiles: 36`, `referrals: 12`, `employer_demands: 14`, `institutions: 10`, `account_requests: 25`, `institution_company_partnerships: 15`, `admin_audit_logs: 8`) and `rls_enabled = true`.
+   - `Query 2`: Existing row counts match preflight identically; `users_super_admin_count = 0`, `users_with_institution_id = 0`, and all 4 new tables have `0` rows.
+   - `Query 3`: `0` unvalidated constraints across all 9 tables.
+   - `Query 4`: All 7 restored + 17 new indexes exist and `0` invalid/unready indexes exist.
+   - `Query 5`: `0` RLS policies exist on the 9 application tables.
+   - `Queries 6–9`: `0` explicit column ACLs (`Query 8`) and `0` privilege anomalies (`Query 9` — confirming `public`/`anon`/`authenticated` have zero table or column access, `service_role` has zero `TRUNCATE`/`REFERENCES`/`TRIGGER`/`MAINTAIN`, and `admin_audit_logs` grants `service_role` strictly `SELECT, INSERT`).
+   - `Query 10`: `register_graduate_atomic(p_user jsonb, p_profile jsonb)` is `SECURITY INVOKER`, pinned to `search_path=pg_catalog`, and executable only by `service_role` (and authorised DB admins).
+   - `Query 11`: All Supabase event triggers (`ensure_rls`, `pgrst_ddl_watch`, `pgrst_drop_watch`, etc.) remain enabled and unchanged.
+2. Verify `GET /api/health` on the running application returns `ok: true`, `database_status: "supabase_connected"`, `schema_ready: true`.
 
 ---
 
-## 8. Non-Destructive Recovery & Rollback Plan
+## 5. Compatibility Analysis & Verification Status (M-001, M-008, M-010, M-011)
 
-**Never run a destructive rollback (`DROP TABLE`) after new production records have been created.**
+Compatibility statements below are strictly separated by what has actually been verified versus what has **not** yet been executed:
 
-- **Case A — Precondition Fails During Execution:** Because the migration runs inside `BEGIN ... COMMIT`, PostgreSQL automatically rolls back all changes cleanly; the database remains 100% untouched.
-- **Case B — Issue Discovered Immediately After Execution (Zero New Rows in New Tables):**
-  1. Restore from the pre-migration `pg_dump` / Supabase backup snapshot taken in Section 2 (preferred, cleanest recovery), **or**
-  2. Keep the additive schema in place while continuing to run the existing backend (all Step 4B.1 additions are backward-compatible with the currently deployed application).
-- **Case C — Issue Discovered After Production Writes Occur:**
-  - Do **not** drop tables or columns. Fix forward with a targeted non-destructive patch or restore only via point-in-time recovery (PITR) with full stakeholder coordination.
+### 5.1 What Has Been Verified (Static Code & SQL Review + Existing Mock Tests)
+- **Static Inspection of `src/server/db.ts` (`registerGraduateAtomically`, lines 969–1048) & `src/server/apiRouter.ts`:**
+  - `db.registerGraduateAtomically()` sends `{ p_user: dbUser, p_profile: dbProfile }` to `/rest/v1/rpc/register_graduate_atomic` and merges `{ ...user, ...(rpcResult?.user || {}) }`. Omitting `password_hash` from the RPC JSONB response (`to_jsonb(v_user) - 'password_hash'`) is compatible with this merge behavior and prevents echoing password hashes back over the network.
+  - `toPublicUser()` (`src/server/apiRouter.ts`, lines 99–119) explicitly picks only the existing 8 `PublicUser` fields (`id, email, full_name, role, company_id, pdpa_consent, pdpa_consent_at, is_demo`), ignoring additive columns (`account_status`, `session_version`, etc.) until Step 4B.2 consumes them.
+  - All 36 `graduate_profiles` columns, types, and defaults in `register_graduate_atomic` match `database/schema.sql` and `profileDraft` in `src/server/apiRouter.ts`. The compensating rollback fallback in `src/server/db.ts` remains untouched.
+- **Static Inspection of `src/server/security.ts` (`hashPassword` & `verifyPassword`, lines 44–65 — M-008):**
+  - `hashPassword()` generates `salt = crypto.randomBytes(16).toString('hex')` (16 random bytes = **32 lowercase hex chars**) and `derived = crypto.scryptSync(password, salt, 64).toString('hex')` (64-byte scrypt key = **128 lowercase hex chars**), formatted as `scrypt:<32-hex-salt>:<128-hex-derived>` (168 characters total).
+  - Both `account_requests.chk_account_requests_password_lifecycle` and `register_graduate_atomic` now enforce this exact format (`^scrypt:[0-9a-f]{32}:[0-9a-f]{128}$`). Existing `users.password_hash` values are never altered.
+- **Static Inspection of Additive Defaults for Existing Writes:**
+  - `users` new columns default safely (`account_status = 'active'`, `session_version = 1`, `institution_id = NULL`, etc.).
+  - `companies` new columns default to `''`.
+  - `referrals.institution_id`, `referrals.referred_by_user_id`, and `employer_demands.institution_id` default to `NULL`; composite FKs (`MATCH SIMPLE`) allow `institution_id IS NULL` so pre-4B.2 writes continue without requiring partnership rows yet.
+  - `account_requests` enforces `pdpa_consent = TRUE AND pdpa_consent_at IS NOT NULL` (M-010); future Step 4C/4D backend routes MUST generate `pdpa_consent_at` server-side upon applicant consent. Existing `users` rows do not receive fabricated consent timestamps.
+- **Existing Automated Tests (`npm test`):** 48/48 existing tests pass against in-memory and local mock PostgREST servers (these do **not** execute PostgreSQL DDL).
+
+### 5.2 What Has NOT Been Tested Yet
+- **Actual Migration Execution Against PostgreSQL:** **NOT TESTED.** No isolated local PostgreSQL instance (`psql`/`postgres`) is available in this build container, and the live Supabase database must not be used as a test environment.
+- **Post-Migration End-to-End Integration Tests Against Real PostgreSQL:** **NOT TESTED** (registration via live RPC, login, profile updates, referrals, demands, and constraint enforcement must be verified against a real staging/target PostgreSQL instance after owner approval).
 
 ---
 
-## 9. Known Security & Operational Limitations
+## 6. Institution-Level Isolation & Mandatory Future Backend Enforcement (M-002)
 
-1. **Privileged Database Owners & `service_role` Scope:**
-   - `public.admin_audit_logs` revokes `UPDATE`, `DELETE`, and `TRUNCATE` from `service_role` at the PostgreSQL privilege layer, providing strong application-level append-only enforcement.
-   - However, database superuser/owner roles (`postgres`, `supabase_admin`) inherently retain full table ownership privileges in PostgreSQL and could still alter audit logs directly via SQL Editor. Operational access to the Supabase Dashboard and `postgres` credentials must therefore remain tightly restricted to authorized KiNaTECH administrators.
-   - Similarly, `service_role` bypasses Row Level Security by design in Supabase; backend Express authorization middleware remains mandatory for all role, status, and institution-isolation checks.
-2. **Default Privileges (`pg_default_acl`):**
-   - This migration intentionally does **not** alter global `ALTER DEFAULT PRIVILEGES` for Supabase system roles so unrelated Supabase schemas/extensions remain untouched. Every future table or function added in later migrations must explicitly enable RLS, revoke `PUBLIC`/`anon`/`authenticated` privileges, and grant minimal privileges to `service_role`.
-3. **Unverified Live SQL Execution in Local Workspace:**
-   - No local PostgreSQL server (`psql`/`postgres`) is installed in this build container, and live database writes are strictly prohibited in Step 4B.1A. Therefore, live execution testing of the SQL scripts must be performed manually by the owner (ideally on a staging/branch Supabase project first, or after backup on the target database).
+- **`users.institution_id`** is the single canonical verified institutional association for officers (`cedec_admin`) and graduates (`graduate`). `graduate_profiles.institution` remains preserved as free-text display data only.
+- **Critical Limitation of Database Foreign Keys:** The composite `MATCH SIMPLE` foreign keys `fk_referrals_partnership` and `fk_employer_demands_partnership` guarantee **only** that a row exists in `public.institution_company_partnerships(institution_id, company_id)` when `institution_id IS NOT NULL`. They do **not** guarantee that the partnership is currently `verified`, that the institution is `active`, or that the graduate/officer belongs to that institution.
+- **Mandatory Step 4B.2+ Backend Enforcement Rules (Deferred — Not Implemented Yet):**
+  1. Target `institution` must have `status = 'active'`.
+  2. Acting Career Centre Officer (`cedec_admin`) must belong to the relevant `institution_id` (`users.institution_id` verified non-null).
+  3. Referred graduate must have a verified `users.institution_id` matching the officer's `institution_id`.
+  4. Relevant `institution_company_partnerships` row must have `verification_status = 'verified'`.
+  5. Partnership must have `background_checked = TRUE` and a valid `loi_reference` (`LENGTH(BTRIM(loi_reference)) >= 4`).
+  6. `revoked` (or `pending`) partnerships must strictly block creation of new referrals and new employer hiring demands.
+  7. `institution_id` must always be derived from the authenticated session / verified server-side records (never blindly trusted from client request bodies).
+  8. Legacy unassigned records (`institution_id IS NULL`) must **never** become globally accessible through any fallback query; they remain preserved for explicit owner-approved reconciliation.
+  9. Cross-institution access must **fail closed** (return empty set or HTTP 403).
+
+---
+
+## 7. Administrative Audit Logs & Backend Metadata Allowlist (M-004)
+
+- `service_role` has strictly `SELECT, INSERT` on `public.admin_audit_logs` (no `UPDATE`, `DELETE`, `TRUNCATE`, `REFERENCES`, `TRIGGER`, or `MAINTAIN`).
+- **Database CHECK Limitation:** The `safe_metadata` JSONB `CHECK` constraint (`NOT (safe_metadata ?| ARRAY[...])`) inspects **top-level keys only**. It is defense-in-depth and does **not** by itself guarantee that nested objects or arbitrary strings are free of secrets or personal data.
+- **Mandatory Step 4B.2+ Backend Allowlist Specification:**
+  - All writes to `admin_audit_logs.safe_metadata` MUST pass through a centralized server-side sanitizer that accepts **only** a strict flat allowlist of non-sensitive operational keys:
+    - `requested_role`, `previous_status`, `new_status`, `previous_session_version`, `new_session_version`, `institution_id`, `company_id`, `institution_created` (boolean), `company_created` (boolean), `request_id`, `target_role`.
+  - **Strictly Prohibited in Audit Logs:** arbitrary request bodies, nested objects containing user input, passwords, password hashes, session tokens, JWTs, API keys, secret keys, private graduate resumes, portfolio URLs, transcripts, phone numbers, or unnecessary personal data.
+
+---
+
+## 8. Deferred Design: Atomic Account Request Approval Transaction (For Step 4B.2 Review)
+
+Final approval RPC creation is deferred until Step 4B.2 backend contract review. Required single-transaction sequence:
+1. Verify acting user is an active `super_admin` (`role = 'super_admin' AND account_status = 'active'`).
+2. Lock request row (`SELECT ... FROM public.account_requests WHERE id = $1 FOR UPDATE`) and abort if `status <> 'pending'`.
+3. Verify zero existing `public.users` rows match `LOWER(BTRIM(email)) = v_request.normalized_email`.
+4. Resolve/create verified `institution` (for `cedec_admin`) or verified/new pending `company` (for `employer`).
+5. Insert into `public.users` copying `v_request.password_hash`, setting `account_status = 'active'`, `session_version = 1`, `approved_at = NOW()`, `approved_by = p_admin_id`.
+6. Update `public.account_requests` setting `status = 'approved'`, **`password_hash = NULL`** (enforced by DB constraint), `reviewed_at`, `reviewed_by`, `decision_reason`, `approved_user_id`.
+7. Insert allowlisted audit record into `public.admin_audit_logs`.
+
+---
+
+## 9. Optional Separate Proposal: Initial UMS Institution Record (NOT Executed in 4B.1)
+
+No institutions are seeded by `database/migration_4b1_admin_foundation.sql`. If approved separately later by the owner:
+- `institution_code`: `'UMS'`, `official_name`: `'Universiti Malaysia Sabah'`, `abbreviation`: `'UMS'`, `institution_type`: `'public_university'`, `official_website`: `'https://www.ums.edu.my'`, `location`: `'Kota Kinabalu, Sabah'`, `status`: `'active'`.
+- Existing officers, graduates, companies, referrals, and demands would still require explicit owner-verified reconciliation.
+
+---
+
+## 10. Recovery Procedures (M-012)
+
+1. **Failed Precondition Check (Section 0 of Migration):**
+   - PostgreSQL rolls back the entire `BEGIN ... COMMIT` transaction automatically. Zero schema or data changes occurred. Diagnose the reported precondition error using `database/preflight_step_4b1.sql` and resolve safely before retrying.
+2. **Failed DDL or Post-DDL Security Assertion (Sections 1–12 of Migration):**
+   - Because the entire migration (including `fk_users_company_id` validation and Section 12 privilege/RLS assertions) executes inside one `BEGIN ... COMMIT` block, any failure rolls back **all** changes cleanly. Zero partial state remains.
+3. **Unexpected Issue Discovered AFTER `COMMIT`:**
+   - **CRITICAL WARNING:** Restoring an older logical backup (`pg_dump`) **overwrites or permanently loses any new production records created after the backup timestamp** (e.g., new graduate registrations, profile updates, referrals, or demands).
+   - **Do NOT perform automatic destructive rollback (`DROP TABLE` or blind backup overwrite).**
+   - **Preferred Recovery Path (when post-migration writes may exist):** Keep the database online or enter maintenance, analyze the exact issue, and apply a reviewed, non-destructive **forward-correction SQL patch**.
+   - **Backup Restoration Only When Strictly Verified Safe:** Only consider restoring the pre-migration `pg_dump` snapshot if you have independently confirmed zero new production writes occurred after the backup (maintenance window still closed) and explicitly approved the restore.
+
+---
+
+## 11. Known Security & Operational Limitations
+
+1. **Privileged Database Owners & `service_role` Scope:** Database owner roles (`postgres`, `supabase_admin`) inherently retain full table ownership over `admin_audit_logs` and can bypass `service_role` privilege restrictions; `service_role` also bypasses RLS by design in Supabase. Strict Supabase Dashboard access control and server-side Express authorization remain mandatory.
+2. **Default Privileges & Supabase-Managed Roles:** This migration intentionally does not alter Supabase-managed role memberships or global `ALTER DEFAULT PRIVILEGES` for system roles. If unexpected inherited privileges are flagged by `preflight_step_4b1.sql` Query 14 or Section 12 assertions, treat them as a blocker and resolve with manual DBA review.
+3. **Unverified Live SQL Execution:** No isolated local PostgreSQL engine is available in this container; SQL execution against a real PostgreSQL 15–17 engine remains **NOT TESTED** until run on an isolated staging database or manually reviewed and approved by the owner.

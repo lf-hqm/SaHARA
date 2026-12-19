@@ -2,15 +2,28 @@
 -- SaHARA Step 4B.1 — Read-Only Pre-Migration Verification (Preflight Checks)
 -- ============================================================================
 -- Purpose:
---   Inspect live database integrity, constraints, indexes, permissions,
---   default privileges, inherited roles, functions, event triggers, and
---   naming conflicts BEFORE running database/migration_4b1_admin_foundation.sql.
+--   Inspect live database version, integrity, constraints, index definitions,
+--   direct & effective table/column privileges, explicit column ACLs, direct
+--   and transitive inherited role memberships / SET ROLE paths, default
+--   privileges, functions, event triggers, and naming conflicts BEFORE running
+--   database/migration_4b1_admin_foundation.sql.
+--
+-- Compatibility:
+--   Compatible with PostgreSQL 15, 16, and 17+ (version-gates PG16+ SET role
+--   checks and PG17+ MAINTAIN privilege checks).
 --
 -- Safety:
 --   100% READ-ONLY. Contains SELECT queries only. Never modifies schema,
---   privileges, or records. Safe to execute in Supabase SQL Editor.
---   Avoids printing password hashes, credentials, or sensitive user PII.
+--   privileges, or records. Never prints password hashes, credentials, or PII.
 -- ============================================================================
+
+-- ----------------------------------------------------------------------------
+-- 0. Server PostgreSQL version (informational — determines PG16/PG17 features)
+-- ----------------------------------------------------------------------------
+SELECT
+  current_setting('server_version') AS server_version,
+  current_setting('server_version_num')::INTEGER AS server_version_num,
+  current_user AS executing_role;
 
 -- ----------------------------------------------------------------------------
 -- 1. Existing public tables & column counts (expected: 5 core tables, 83 cols)
@@ -70,7 +83,7 @@ GROUP BY verification_status, background_checked
 ORDER BY verification_status, background_checked;
 
 -- ----------------------------------------------------------------------------
--- 5. Data integrity checks (must return 0 before running migration)
+-- 5. Data integrity checks (blockers must return 0 before running migration)
 -- ----------------------------------------------------------------------------
 -- 5a. Invalid / orphaned users.company_id references (BLOCKER for FK creation)
 SELECT
@@ -83,7 +96,7 @@ WHERE u.company_id IS NOT NULL
 
 UNION ALL
 
--- 5b. Employer users without a company_id association (informational / review)
+-- 5b. Employer users without a company_id association (review)
 SELECT
   'employers_without_company_id',
   COUNT(*)
@@ -125,7 +138,7 @@ WHERE email <> LOWER(BTRIM(email))
 
 UNION ALL
 
--- 5f. Graduate accounts without a linked graduate_profiles record
+-- 5f. Graduate accounts without a linked graduate_profiles record (review)
 SELECT
   'graduates_without_profile',
   COUNT(*)
@@ -136,7 +149,7 @@ WHERE u.role = 'graduate'
 
 UNION ALL
 
--- 5g. Graduate profiles linked to non-graduate users
+-- 5g. Graduate profiles linked to non-graduate users (review)
 SELECT
   'graduate_profiles_with_non_graduate_user',
   COUNT(*)
@@ -146,22 +159,32 @@ WHERE u.role <> 'graduate'
 
 UNION ALL
 
--- 5h. Existing password hashes not matching expected scrypt format (review)
+-- 5h. Existing password hashes not matching exact SaHARA scrypt format:
+--     scrypt:<32 lowercase hex salt (16B)>:<128 lowercase hex derived key (64B)>
 SELECT
   'users_with_unexpected_password_hash_format',
   COUNT(*)
 FROM public.users
 WHERE password_hash IS NULL
-   OR password_hash NOT LIKE 'scrypt:%:%'
+   OR password_hash !~ '^scrypt:[0-9a-f]{32}:[0-9a-f]{128}$'
 
 UNION ALL
 
--- 5i. Unexpected user role values outside ('graduate','cedec_admin','employer')
+-- 5i. Unexpected user role values outside ('graduate','cedec_admin','employer') (BLOCKER)
 SELECT
   'users_with_unexpected_role',
   COUNT(*)
 FROM public.users
 WHERE role NOT IN ('graduate', 'cedec_admin', 'employer')
+
+UNION ALL
+
+-- 5j. Unexpected existing super_admin account (BLOCKER — must be 0 pre-migration)
+SELECT
+  'existing_super_admin_users',
+  COUNT(*)
+FROM public.users
+WHERE role = 'super_admin'
 
 ORDER BY check_name;
 
@@ -180,7 +203,7 @@ GROUP BY 1
 ORDER BY graduate_profile_count DESC, free_text_institution;
 
 -- ----------------------------------------------------------------------------
--- 7. Existing constraints on the 5 core tables (inspect exact names & definitions)
+-- 7. Existing constraints on the 5 core tables (verify exact users.role CHECK)
 -- ----------------------------------------------------------------------------
 SELECT
   cls.relname AS table_name,
@@ -196,16 +219,107 @@ WHERE n.nspname = 'public'
 ORDER BY cls.relname, con.contype, con.conname;
 
 -- ----------------------------------------------------------------------------
--- 8. Existing indexes on the 5 core tables
+-- 8. Existing indexes & M-005 comprehensive restored-index audit
 -- ----------------------------------------------------------------------------
+-- 8a. Full inventory of existing indexes on the 5 core tables (including validity)
 SELECT
-  tablename AS table_name,
-  indexname AS index_name,
-  indexdef
-FROM pg_catalog.pg_indexes
-WHERE schemaname = 'public'
-  AND tablename IN ('users', 'companies', 'graduate_profiles', 'referrals', 'employer_demands')
-ORDER BY tablename, indexname;
+  tbl.relname AS table_name,
+  idx.relname AS index_name,
+  am.amname AS access_method,
+  i.indisunique AS is_unique,
+  i.indisprimary AS is_primary,
+  i.indisvalid AS is_valid,
+  i.indisready AS is_ready,
+  pg_catalog.pg_get_expr(i.indpred, i.indrelid) AS predicate,
+  pg_catalog.pg_get_indexdef(i.indexrelid) AS index_definition
+FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = tbl.relnamespace
+JOIN pg_catalog.pg_am am ON am.oid = idx.relam
+WHERE n.nspname = 'public'
+  AND tbl.relname IN ('users', 'companies', 'graduate_profiles', 'referrals', 'employer_demands')
+ORDER BY tbl.relname, idx.relname;
+
+-- 8b. Check for ANY invalid or unready indexes across schema public (BLOCKER)
+SELECT
+  tbl.relname AS table_name,
+  idx.relname AS invalid_index_name,
+  i.indisvalid,
+  i.indisready
+FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = tbl.relnamespace
+WHERE n.nspname = 'public'
+  AND (NOT i.indisvalid OR NOT i.indisready)
+ORDER BY tbl.relname, idx.relname;
+
+-- 8c. M-005 audit of the 7 restored repository indexes:
+--     Detects same-named incompatible indexes (wrong table, columns, ordering,
+--     uniqueness, predicate, access method, or invalid state) AND detects
+--     differently-named equivalent indexes that would make restoration redundant.
+WITH expected_restored_indexes (index_name, expected_table, expected_key_spec) AS (
+  VALUES
+    ('idx_users_role',                    'users',             '(role)'),
+    ('idx_users_company_id',              'users',             '(company_id)'),
+    ('idx_companies_verification_status', 'companies',         '(verification_status)'),
+    ('idx_graduate_profiles_updated_at',  'graduate_profiles', '(updated_at DESC)'),
+    ('idx_referrals_graduate_id',         'referrals',         '(graduate_id)'),
+    ('idx_referrals_company_id',          'referrals',         '(company_id)'),
+    ('idx_employer_demands_company_id',   'employer_demands',  '(company_id)')
+),
+existing_public_indexes AS (
+  SELECT
+    tbl.relname AS table_name,
+    idx.relname AS index_name,
+    am.amname AS access_method,
+    i.indisunique AS is_unique,
+    i.indisvalid AS is_valid,
+    i.indisready AS is_ready,
+    i.indpred IS NOT NULL AS has_predicate,
+    pg_catalog.pg_get_indexdef(i.indexrelid) AS index_def
+  FROM pg_catalog.pg_index i
+  JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+  JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
+  JOIN pg_catalog.pg_namespace n ON n.oid = tbl.relnamespace
+  JOIN pg_catalog.pg_am am ON am.oid = idx.relam
+  WHERE n.nspname = 'public'
+)
+SELECT
+  e.index_name AS expected_index_name,
+  e.expected_table,
+  e.expected_key_spec,
+  same_name.table_name AS existing_same_name_table,
+  same_name.index_def AS existing_same_name_def,
+  equiv.index_name AS redundant_equivalent_index_name,
+  equiv.index_def AS redundant_equivalent_index_def,
+  CASE
+    WHEN same_name.index_name IS NOT NULL AND (
+      same_name.table_name <> e.expected_table
+      OR same_name.access_method <> 'btree'
+      OR same_name.is_unique <> FALSE
+      OR same_name.has_predicate <> FALSE
+      OR same_name.is_valid <> TRUE
+      OR same_name.is_ready <> TRUE
+      OR same_name.index_def NOT LIKE ('% ON public.' || e.expected_table || ' USING btree ' || e.expected_key_spec)
+    ) THEN 'BLOCKER: same-named index has incompatible definition'
+    WHEN same_name.index_name IS NOT NULL THEN 'OK: exact compatible index already exists'
+    WHEN equiv.index_name IS NOT NULL THEN 'BLOCKER: equivalent index with different name already exists (restoration would be redundant)'
+    ELSE 'READY: missing and safe to restore'
+  END AS audit_status
+FROM expected_restored_indexes e
+LEFT JOIN existing_public_indexes same_name
+  ON same_name.index_name = e.index_name
+LEFT JOIN existing_public_indexes equiv
+  ON equiv.index_name <> e.index_name
+ AND equiv.table_name = e.expected_table
+ AND equiv.access_method = 'btree'
+ AND equiv.has_predicate = FALSE
+ AND equiv.is_valid = TRUE
+ AND equiv.is_ready = TRUE
+ AND equiv.index_def LIKE ('% ON public.' || e.expected_table || ' USING btree ' || e.expected_key_spec)
+ORDER BY e.index_name;
 
 -- ----------------------------------------------------------------------------
 -- 9. Existing RLS policies on public tables (expected: 0 policies)
@@ -222,7 +336,7 @@ WHERE schemaname = 'public'
 ORDER BY tablename, policyname;
 
 -- ----------------------------------------------------------------------------
--- 10. Direct table grants (all privilege types including TRUNCATE, REFERENCES, TRIGGER)
+-- 10. Direct table grants (from information_schema.role_table_grants)
 -- ----------------------------------------------------------------------------
 SELECT
   table_name,
@@ -236,7 +350,7 @@ WHERE table_schema = 'public'
 ORDER BY table_name, grantee, privilege_type;
 
 -- ----------------------------------------------------------------------------
--- 11. Effective table privileges (captures BOTH direct AND inherited grants)
+-- 11. Effective table privileges (direct + PUBLIC + inherited; PG17 MAINTAIN-safe)
 -- ----------------------------------------------------------------------------
 WITH target_tables AS (
   SELECT unnest(ARRAY[
@@ -259,46 +373,144 @@ SELECT
   has_table_privilege(r.role_name, t.tbl, 'DELETE')     AS can_delete,
   has_table_privilege(r.role_name, t.tbl, 'TRUNCATE')   AS can_truncate,
   has_table_privilege(r.role_name, t.tbl, 'REFERENCES') AS can_references,
-  has_table_privilege(r.role_name, t.tbl, 'TRIGGER')    AS can_trigger
+  has_table_privilege(r.role_name, t.tbl, 'TRIGGER')    AS can_trigger,
+  CASE
+    WHEN current_setting('server_version_num')::INTEGER >= 170000
+      THEN has_table_privilege(r.role_name, t.tbl, 'MAINTAIN')
+    ELSE NULL
+  END AS can_maintain_pg17
 FROM target_tables t
 CROSS JOIN target_roles r
 ORDER BY t.tbl, r.role_name;
 
 -- ----------------------------------------------------------------------------
--- 12. Column-level privileges on the 5 core tables (if any exist)
+-- 12. Explicit column-level ACL grants (pg_attribute.attacl ONLY — distinct
+--     from permissions inherited via table-level grants)
 -- ----------------------------------------------------------------------------
 SELECT
-  table_name,
-  column_name,
-  grantee,
-  grantor,
-  privilege_type
-FROM information_schema.column_privileges
-WHERE table_schema = 'public'
-  AND table_name IN ('users', 'companies', 'graduate_profiles', 'referrals', 'employer_demands')
-  AND grantee IN ('PUBLIC', 'anon', 'authenticated', 'service_role')
-ORDER BY table_name, column_name, grantee, privilege_type;
+  cls.relname AS table_name,
+  att.attname AS column_name,
+  CASE
+    WHEN acl.grantee = 0 THEN 'PUBLIC'
+    ELSE pg_catalog.pg_get_userbyid(acl.grantee)
+  END AS grantee,
+  pg_catalog.pg_get_userbyid(acl.grantor) AS grantor,
+  acl.privilege_type,
+  acl.is_grantable
+FROM pg_catalog.pg_attribute att
+JOIN pg_catalog.pg_class cls ON cls.oid = att.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = cls.relnamespace
+CROSS JOIN LATERAL pg_catalog.aclexplode(att.attacl) AS acl
+WHERE n.nspname = 'public'
+  AND cls.relname IN ('users', 'companies', 'graduate_profiles', 'referrals', 'employer_demands')
+  AND att.attnum > 0
+  AND NOT att.attisdropped
+  AND att.attacl IS NOT NULL
+ORDER BY cls.relname, att.attname, grantee, acl.privilege_type;
 
 -- ----------------------------------------------------------------------------
--- 13. Relevant role memberships (inherited privilege paths)
+-- 13. Effective column-level privileges for PUBLIC/anon/authenticated
+--     (expected: 0 rows — catches both explicit column ACLs and table-derived grants)
 -- ----------------------------------------------------------------------------
 SELECT
-  member_role.rolname AS member_role,
-  parent_role.rolname AS inherited_role,
+  cls.relname AS table_name,
+  att.attname AS column_name,
+  r.role_name,
+  has_column_privilege(r.role_name, cls.oid, att.attnum, 'SELECT')     AS can_select,
+  has_column_privilege(r.role_name, cls.oid, att.attnum, 'INSERT')     AS can_insert,
+  has_column_privilege(r.role_name, cls.oid, att.attnum, 'UPDATE')     AS can_update,
+  has_column_privilege(r.role_name, cls.oid, att.attnum, 'REFERENCES') AS can_references
+FROM pg_catalog.pg_attribute att
+JOIN pg_catalog.pg_class cls ON cls.oid = att.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = cls.relnamespace
+CROSS JOIN (SELECT unnest(ARRAY['public', 'anon', 'authenticated']) AS role_name) r
+WHERE n.nspname = 'public'
+  AND cls.relname IN ('users', 'companies', 'graduate_profiles', 'referrals', 'employer_demands')
+  AND att.attnum > 0
+  AND NOT att.attisdropped
+  AND (
+    has_column_privilege(r.role_name, cls.oid, att.attnum, 'SELECT')
+    OR has_column_privilege(r.role_name, cls.oid, att.attnum, 'INSERT')
+    OR has_column_privilege(r.role_name, cls.oid, att.attnum, 'UPDATE')
+    OR has_column_privilege(r.role_name, cls.oid, att.attnum, 'REFERENCES')
+  )
+ORDER BY cls.relname, att.attname, r.role_name;
+
+-- ----------------------------------------------------------------------------
+-- 14. Direct AND transitive inherited role memberships & SET ROLE paths
+--     (PG15-17 compatible; reports paths without modifying Supabase-managed roles)
+-- ----------------------------------------------------------------------------
+WITH RECURSIVE role_graph AS (
+  SELECT
+    m.oid AS start_oid,
+    m.rolname AS start_role,
+    p.oid AS target_oid,
+    p.rolname AS target_role,
+    1 AS depth,
+    ARRAY[m.oid, p.oid] AS visited_oids,
+    m.rolname || ' -> ' || p.rolname AS membership_path,
+    am.admin_option
+  FROM pg_catalog.pg_auth_members am
+  JOIN pg_catalog.pg_roles m ON m.oid = am.member
+  JOIN pg_catalog.pg_roles p ON p.oid = am.roleid
+  WHERE m.rolname IN ('anon', 'authenticated', 'service_role', 'authenticator')
+
+  UNION ALL
+
+  SELECT
+    g.start_oid,
+    g.start_role,
+    p.oid AS target_oid,
+    p.rolname AS target_role,
+    g.depth + 1 AS depth,
+    g.visited_oids || p.oid AS visited_oids,
+    g.membership_path || ' -> ' || p.rolname AS membership_path,
+    am.admin_option
+  FROM role_graph g
+  JOIN pg_catalog.pg_auth_members am ON am.member = g.target_oid
+  JOIN pg_catalog.pg_roles p ON p.oid = am.roleid
+  WHERE NOT (p.oid = ANY(g.visited_oids))
+    AND g.depth < 10
+)
+SELECT
+  g.start_role,
+  g.target_role AS inherited_or_reachable_role,
+  g.depth,
+  g.membership_path,
+  pg_has_role(g.start_oid, g.target_oid, 'MEMBER') AS is_member,
+  pg_has_role(g.start_oid, g.target_oid, 'USAGE')  AS inherits_privileges,
+  CASE
+    WHEN current_setting('server_version_num')::INTEGER >= 160000
+      THEN pg_has_role(g.start_oid, g.target_oid, 'SET')
+    ELSE pg_has_role(g.start_oid, g.target_oid, 'MEMBER')
+  END AS can_set_role,
+  g.admin_option
+FROM role_graph g
+ORDER BY g.start_role, g.depth, g.target_role;
+
+-- Also show which roles are members OF anon, authenticated, or service_role
+SELECT
+  m.rolname AS member_role,
+  p.rolname AS target_role,
+  pg_has_role(m.oid, p.oid, 'USAGE') AS inherits_privileges,
+  CASE
+    WHEN current_setting('server_version_num')::INTEGER >= 160000
+      THEN pg_has_role(m.oid, p.oid, 'SET')
+    ELSE pg_has_role(m.oid, p.oid, 'MEMBER')
+  END AS can_set_role,
   am.admin_option
 FROM pg_catalog.pg_auth_members am
-JOIN pg_catalog.pg_roles member_role ON member_role.oid = am.member
-JOIN pg_catalog.pg_roles parent_role ON parent_role.oid = am.roleid
-WHERE member_role.rolname IN ('anon', 'authenticated', 'service_role', 'authenticator')
-   OR parent_role.rolname IN ('anon', 'authenticated', 'service_role', 'authenticator')
-ORDER BY member_role.rolname, parent_role.rolname;
+JOIN pg_catalog.pg_roles m ON m.oid = am.member
+JOIN pg_catalog.pg_roles p ON p.oid = am.roleid
+WHERE p.rolname IN ('anon', 'authenticated', 'service_role')
+ORDER BY p.rolname, m.rolname;
 
 -- ----------------------------------------------------------------------------
--- 14. Current default privileges in schema public (pg_default_acl)
+-- 15. Current default privileges in schema public (pg_default_acl)
 -- ----------------------------------------------------------------------------
 SELECT
   pg_catalog.pg_get_userbyid(d.defaclrole) AS owner_role,
-  n.nspname AS schema_name,
+  COALESCE(n.nspname, '(all schemas)') AS schema_name,
   CASE d.defaclobjtype
     WHEN 'r' THEN 'TABLES'
     WHEN 'S' THEN 'SEQUENCES'
@@ -314,7 +526,7 @@ WHERE n.nspname = 'public' OR d.defaclnamespace = 0
 ORDER BY owner_role, schema_name, object_type;
 
 -- ----------------------------------------------------------------------------
--- 15. Existing functions in schema public & their execute grants
+-- 16. Existing functions in schema public & their execute grants
 -- ----------------------------------------------------------------------------
 SELECT
   p.proname AS function_name,
@@ -332,7 +544,7 @@ WHERE n.nspname = 'public'
 ORDER BY p.proname;
 
 -- ----------------------------------------------------------------------------
--- 16. Existing event triggers (must remain completely untouched by migration)
+-- 17. Existing event triggers (must remain completely untouched by migration)
 -- ----------------------------------------------------------------------------
 SELECT
   evtname AS trigger_name,
@@ -344,9 +556,9 @@ FROM pg_catalog.pg_event_trigger
 ORDER BY evtname;
 
 -- ----------------------------------------------------------------------------
--- 17. Potential naming conflicts with proposed tables, columns, constraints, indexes
+-- 18. Potential naming conflicts with proposed new tables, columns, constraints,
+--     functions, and new indexes (expected: 0 rows)
 -- ----------------------------------------------------------------------------
--- 17a. Proposed new table names (expected: 0 rows)
 SELECT
   'conflicting_table' AS conflict_type,
   table_name AS object_name
@@ -361,7 +573,6 @@ WHERE table_schema = 'public'
 
 UNION ALL
 
--- 17b. Proposed new column names on existing tables (expected: 0 rows)
 SELECT
   'conflicting_column',
   table_name || '.' || column_name
@@ -379,7 +590,6 @@ WHERE table_schema = 'public'
 
 UNION ALL
 
--- 17c. Proposed constraint names on existing tables (expected: 0 rows)
 SELECT
   'conflicting_constraint',
   cls.relname || '.' || con.conname
@@ -405,20 +615,22 @@ WHERE n.nspname = 'public'
 
 UNION ALL
 
--- 17d. Proposed index names (expected: 0 rows)
 SELECT
-  'conflicting_index',
+  'existing_register_graduate_atomic_function',
+  p.proname || '(' || pg_catalog.pg_get_function_identity_arguments(p.oid) || ')'
+FROM pg_catalog.pg_proc p
+JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+WHERE n.nspname = 'public'
+  AND p.proname = 'register_graduate_atomic'
+
+UNION ALL
+
+SELECT
+  'conflicting_new_index',
   indexname
 FROM pg_catalog.pg_indexes
 WHERE schemaname = 'public'
   AND indexname IN (
-    'idx_users_role',
-    'idx_users_company_id',
-    'idx_companies_verification_status',
-    'idx_graduate_profiles_updated_at',
-    'idx_referrals_graduate_id',
-    'idx_referrals_company_id',
-    'idx_employer_demands_company_id',
     'uq_users_normalized_email',
     'idx_users_account_status',
     'idx_users_institution_id',

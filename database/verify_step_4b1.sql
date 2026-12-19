@@ -6,16 +6,19 @@
 --   - All 9 application tables exist with expected columns and RLS enabled.
 --   - Zero permissive public RLS policies were introduced.
 --   - Existing rows, roles, password hash formats, and company verifications
---     were preserved completely intact.
---   - All constraints are VALIDATED.
---   - All restored and new indexes exist.
---   - Effective table privileges (direct + inherited) match least privilege:
---       * PUBLIC, anon, authenticated: FALSE on all privileges on all 9 tables
---       * service_role: SELECT/INSERT/UPDATE/DELETE only on 8 standard tables
---       * service_role: SELECT/INSERT ONLY (no UPDATE/DELETE/TRUNCATE) on admin_audit_logs
+--     were preserved intact, and zero super_admin or fictional rows were created.
+--   - All constraints across all 9 tables are VALIDATED.
+--   - All 7 restored indexes and 17 new indexes exist, are valid/ready, and match
+--     expected definitions.
+--   - Direct table grants, explicit column ACLs (pg_attribute.attacl), effective
+--     table privileges, effective column privileges, transitive role paths, and
+--     PG17 MAINTAIN privileges match strict least privilege.
 --   - register_graduate_atomic is installed, SECURITY INVOKER, pinned search_path,
---     and executable ONLY by service_role (and database owner).
+--     and executable ONLY by service_role (and authorised DB admins).
 --   - All Supabase event triggers (including ensure_rls) remain intact.
+--
+-- Compatibility:
+--   Compatible with PostgreSQL 15, 16, and 17+.
 --
 -- Safety:
 --   100% READ-ONLY. Contains SELECT queries only.
@@ -69,7 +72,7 @@ SELECT 'users_suspended', COUNT(*) FROM public.users WHERE account_status = 'sus
 UNION ALL
 SELECT 'users_session_version_1', COUNT(*) FROM public.users WHERE session_version = 1
 UNION ALL
-SELECT 'users_with_institution_id', COUNT(*) FROM public.users WHERE institution_id IS NOT NULL
+SELECT 'users_with_institution_id (expected 0)', COUNT(*) FROM public.users WHERE institution_id IS NOT NULL
 UNION ALL
 SELECT 'users_super_admin_count (expected 0)', COUNT(*) FROM public.users WHERE role = 'super_admin'
 UNION ALL
@@ -91,7 +94,7 @@ SELECT 'admin_audit_logs_total (expected 0)', COUNT(*) FROM public.admin_audit_l
 ORDER BY metric;
 
 -- ----------------------------------------------------------------------------
--- 3. Verify all constraints across all 9 tables are validated (convalidated = true)
+-- 3. Verify all constraints across all 9 tables are VALIDATED
 -- ----------------------------------------------------------------------------
 SELECT
   cls.relname AS table_name,
@@ -116,7 +119,7 @@ WHERE n.nspname = 'public'
   )
 ORDER BY cls.relname, con.contype, con.conname;
 
--- Check explicitly for any UNVALIDATED constraints (expected: 0 rows)
+-- Explicitly flag any UNVALIDATED constraints (expected: 0 rows)
 SELECT
   cls.relname AS table_name,
   con.conname AS unvalidated_constraint_name
@@ -127,15 +130,23 @@ WHERE n.nspname = 'public'
   AND NOT con.convalidated;
 
 -- ----------------------------------------------------------------------------
--- 4. Verify all restored and newly created indexes exist
+-- 4. Verify all restored and new indexes exist, are valid, and are ready
 -- ----------------------------------------------------------------------------
 SELECT
-  tablename AS table_name,
-  indexname AS index_name,
-  indexdef
-FROM pg_catalog.pg_indexes
-WHERE schemaname = 'public'
-  AND tablename IN (
+  tbl.relname AS table_name,
+  idx.relname AS index_name,
+  am.amname AS access_method,
+  i.indisunique AS is_unique,
+  i.indisvalid AS is_valid,
+  i.indisready AS is_ready,
+  pg_catalog.pg_get_indexdef(i.indexrelid) AS indexdef
+FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = tbl.relnamespace
+JOIN pg_catalog.pg_am am ON am.oid = idx.relam
+WHERE n.nspname = 'public'
+  AND tbl.relname IN (
     'users',
     'companies',
     'graduate_profiles',
@@ -146,7 +157,18 @@ WHERE schemaname = 'public'
     'institution_company_partnerships',
     'admin_audit_logs'
   )
-ORDER BY tablename, indexname;
+ORDER BY tbl.relname, idx.relname;
+
+-- Explicitly flag any invalid or unready indexes (expected: 0 rows)
+SELECT
+  tbl.relname AS table_name,
+  idx.relname AS invalid_index_name
+FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_class idx ON idx.oid = i.indexrelid
+JOIN pg_catalog.pg_class tbl ON tbl.oid = i.indrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = tbl.relnamespace
+WHERE n.nspname = 'public'
+  AND (NOT i.indisvalid OR NOT i.indisready);
 
 -- ----------------------------------------------------------------------------
 -- 5. Verify zero permissive public RLS policies exist on application tables
@@ -174,13 +196,37 @@ WHERE schemaname = 'public'
 ORDER BY tablename, policyname;
 
 -- ----------------------------------------------------------------------------
--- 6. Verify effective table privileges (captures BOTH direct AND inherited grants)
+-- 6. Direct table grants inventory (information_schema.role_table_grants)
+-- ----------------------------------------------------------------------------
+SELECT
+  table_name,
+  grantee,
+  grantor,
+  privilege_type,
+  is_grantable
+FROM information_schema.role_table_grants
+WHERE table_schema = 'public'
+  AND table_name IN (
+    'users',
+    'companies',
+    'graduate_profiles',
+    'referrals',
+    'employer_demands',
+    'institutions',
+    'account_requests',
+    'institution_company_partnerships',
+    'admin_audit_logs'
+  )
+ORDER BY table_name, grantee, privilege_type;
+
+-- ----------------------------------------------------------------------------
+-- 7. Effective table privileges (direct + PUBLIC + inherited; PG17 MAINTAIN-safe)
 --    Expected:
---      - PUBLIC, anon, authenticated: ALL FALSE across all 9 tables
---      - service_role on 8 standard tables: SELECT/INSERT/UPDATE/DELETE = TRUE,
---        TRUNCATE/REFERENCES/TRIGGER = FALSE
---      - service_role on public.admin_audit_logs: SELECT/INSERT = TRUE,
---        UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER = FALSE
+--      - public, anon, authenticated: ALL FALSE across all 9 tables
+--      - service_role on 8 operational tables: SELECT/INSERT/UPDATE/DELETE = TRUE;
+--        TRUNCATE/REFERENCES/TRIGGER/MAINTAIN = FALSE
+--      - service_role on public.admin_audit_logs: SELECT/INSERT = TRUE;
+--        UPDATE/DELETE/TRUNCATE/REFERENCES/TRIGGER/MAINTAIN = FALSE
 -- ----------------------------------------------------------------------------
 WITH target_tables AS (
   SELECT unnest(ARRAY[
@@ -207,13 +253,53 @@ SELECT
   has_table_privilege(r.role_name, t.tbl, 'DELETE')     AS can_delete,
   has_table_privilege(r.role_name, t.tbl, 'TRUNCATE')   AS can_truncate,
   has_table_privilege(r.role_name, t.tbl, 'REFERENCES') AS can_references,
-  has_table_privilege(r.role_name, t.tbl, 'TRIGGER')    AS can_trigger
+  has_table_privilege(r.role_name, t.tbl, 'TRIGGER')    AS can_trigger,
+  CASE
+    WHEN current_setting('server_version_num')::INTEGER >= 170000
+      THEN has_table_privilege(r.role_name, t.tbl, 'MAINTAIN')
+    ELSE NULL
+  END AS can_maintain_pg17
 FROM target_tables t
 CROSS JOIN target_roles r
 ORDER BY t.tbl, r.role_name;
 
 -- ----------------------------------------------------------------------------
--- 7. Verify zero unexpected privilege anomalies (expected: 0 rows)
+-- 8. Explicit column-level ACL grants (pg_attribute.attacl ONLY; expected: 0 rows)
+-- ----------------------------------------------------------------------------
+SELECT
+  cls.relname AS table_name,
+  att.attname AS column_name,
+  CASE
+    WHEN acl.grantee = 0 THEN 'PUBLIC'
+    ELSE pg_catalog.pg_get_userbyid(acl.grantee)
+  END AS grantee,
+  pg_catalog.pg_get_userbyid(acl.grantor) AS grantor,
+  acl.privilege_type
+FROM pg_catalog.pg_attribute att
+JOIN pg_catalog.pg_class cls ON cls.oid = att.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = cls.relnamespace
+CROSS JOIN LATERAL pg_catalog.aclexplode(att.attacl) AS acl
+WHERE n.nspname = 'public'
+  AND cls.relname IN (
+    'users',
+    'companies',
+    'graduate_profiles',
+    'referrals',
+    'employer_demands',
+    'institutions',
+    'account_requests',
+    'institution_company_partnerships',
+    'admin_audit_logs'
+  )
+  AND att.attnum > 0
+  AND NOT att.attisdropped
+  AND att.attacl IS NOT NULL
+ORDER BY cls.relname, att.attname, grantee, acl.privilege_type;
+
+-- ----------------------------------------------------------------------------
+-- 9. Automated privilege anomaly check (expected: 0 rows)
+--    Checks effective table privileges, explicit column ACLs, effective column
+--    privileges, PG17 MAINTAIN, and append-only audit log enforcement.
 -- ----------------------------------------------------------------------------
 WITH target_tables AS (
   SELECT unnest(ARRAY[
@@ -229,8 +315,8 @@ WITH target_tables AS (
   ]) AS tbl
 )
 SELECT
-  t.tbl AS table_name,
-  'public_or_client_role_has_privilege' AS anomaly
+  t.tbl AS object_name,
+  'public_or_client_role_has_table_privilege:' || r.role_name AS anomaly
 FROM target_tables t
 CROSS JOIN (SELECT unnest(ARRAY['public', 'anon', 'authenticated']) AS role_name) r
 WHERE has_table_privilege(r.role_name, t.tbl, 'SELECT')
@@ -240,16 +326,30 @@ WHERE has_table_privilege(r.role_name, t.tbl, 'SELECT')
    OR has_table_privilege(r.role_name, t.tbl, 'TRUNCATE')
    OR has_table_privilege(r.role_name, t.tbl, 'REFERENCES')
    OR has_table_privilege(r.role_name, t.tbl, 'TRIGGER')
+   OR (
+     CASE
+       WHEN current_setting('server_version_num')::INTEGER >= 170000
+         THEN has_table_privilege(r.role_name, t.tbl, 'MAINTAIN')
+       ELSE FALSE
+     END
+   )
 
 UNION ALL
 
 SELECT
   t.tbl,
-  'service_role_has_truncate_references_or_trigger'
+  'service_role_has_excessive_table_privilege'
 FROM target_tables t
 WHERE has_table_privilege('service_role', t.tbl, 'TRUNCATE')
    OR has_table_privilege('service_role', t.tbl, 'REFERENCES')
    OR has_table_privilege('service_role', t.tbl, 'TRIGGER')
+   OR (
+     CASE
+       WHEN current_setting('server_version_num')::INTEGER >= 170000
+         THEN has_table_privilege('service_role', t.tbl, 'MAINTAIN')
+       ELSE FALSE
+     END
+   )
 
 UNION ALL
 
@@ -259,15 +359,47 @@ SELECT
 WHERE has_table_privilege('service_role', 'public.admin_audit_logs', 'UPDATE')
    OR has_table_privilege('service_role', 'public.admin_audit_logs', 'DELETE')
 
-ORDER BY table_name, anomaly;
+UNION ALL
+
+SELECT
+  'public.' || cls.relname || '.' || att.attname,
+  'public_or_client_role_has_effective_column_privilege:' || r.role_name
+FROM pg_catalog.pg_attribute att
+JOIN pg_catalog.pg_class cls ON cls.oid = att.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = cls.relnamespace
+CROSS JOIN (SELECT unnest(ARRAY['public', 'anon', 'authenticated']) AS role_name) r
+WHERE n.nspname = 'public'
+  AND cls.relname IN (
+    'users', 'companies', 'graduate_profiles', 'referrals', 'employer_demands',
+    'institutions', 'account_requests', 'institution_company_partnerships', 'admin_audit_logs'
+  )
+  AND att.attnum > 0
+  AND NOT att.attisdropped
+  AND (
+    has_column_privilege(r.role_name, cls.oid, att.attnum, 'SELECT')
+    OR has_column_privilege(r.role_name, cls.oid, att.attnum, 'INSERT')
+    OR has_column_privilege(r.role_name, cls.oid, att.attnum, 'UPDATE')
+    OR has_column_privilege(r.role_name, cls.oid, att.attnum, 'REFERENCES')
+  )
+
+UNION ALL
+
+SELECT
+  'public.admin_audit_logs.' || att.attname,
+  'service_role_has_column_update_on_audit_logs'
+FROM pg_catalog.pg_attribute att
+JOIN pg_catalog.pg_class cls ON cls.oid = att.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = cls.relnamespace
+WHERE n.nspname = 'public'
+  AND cls.relname = 'admin_audit_logs'
+  AND att.attnum > 0
+  AND NOT att.attisdropped
+  AND has_column_privilege('service_role', cls.oid, att.attnum, 'UPDATE')
+
+ORDER BY object_name, anomaly;
 
 -- ----------------------------------------------------------------------------
--- 8. Verify register_graduate_atomic function metadata & execute privileges
---    Expected:
---      is_security_definer = false
---      function_config contains search_path=pg_catalog
---      public_exec = false, anon_exec = false, authenticated_exec = false
---      service_role_exec = true
+-- 10. Verify register_graduate_atomic function metadata & execute privileges
 -- ----------------------------------------------------------------------------
 SELECT
   p.proname AS function_name,
@@ -285,7 +417,7 @@ WHERE n.nspname = 'public'
   AND p.proname = 'register_graduate_atomic';
 
 -- ----------------------------------------------------------------------------
--- 9. Verify all Supabase event triggers remain intact and enabled
+-- 11. Verify all Supabase event triggers remain intact and enabled
 -- ----------------------------------------------------------------------------
 SELECT
   evtname AS trigger_name,
@@ -296,11 +428,11 @@ FROM pg_catalog.pg_event_trigger
 ORDER BY evtname;
 
 -- ----------------------------------------------------------------------------
--- 10. Inspect default privileges (confirm no unintended regressions)
+-- 12. Inspect transitive role memberships & default privileges post-migration
 -- ----------------------------------------------------------------------------
 SELECT
   pg_catalog.pg_get_userbyid(d.defaclrole) AS owner_role,
-  n.nspname AS schema_name,
+  COALESCE(n.nspname, '(all schemas)') AS schema_name,
   d.defaclobjtype AS object_type,
   d.defaclacl AS default_acl
 FROM pg_catalog.pg_default_acl d
