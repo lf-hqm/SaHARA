@@ -1,0 +1,700 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+  ACADEMIC_STAGE_LABELS,
+  ACADEMIC_STAGE_VALUES,
+  CURRENT_RESUME_PREFERENCES_VERSION,
+  MAX_EXTENDED_PROFILE_PAYLOAD_BYTES,
+  OPPORTUNITY_PREFERENCE_LABELS,
+  OPPORTUNITY_PREFERENCE_VALUES,
+  PRIVATE_ONLY_FIELD_NAMES,
+  RESUME_SECTION_IDS,
+  RESUME_TEMPLATE_IDS,
+  STRUCTURED_ARRAY_LIMITS,
+  type ExtendedGraduateProfile,
+  type GraduatePrivateProfile,
+} from './profileContracts.ts';
+import {
+  getDefaultResumePreferences,
+  normalizeProfileForResume,
+  normalizeResumePreferences,
+  projectPrivateProfileForOwner,
+  projectProfileForRole,
+  validateAcademicStage,
+  validateActivitiesAwards,
+  validateAdditionalEducation,
+  validateCgpaPair,
+  validateDetailedCertifications,
+  validateExtendedProfileFieldsPayload,
+  validateOpportunityPreference,
+  validateOtherLinks,
+  validatePrivateProfileMutationPayload,
+  validateProfessionalReferences,
+  validateProfilePhotoPath,
+  validateProjects,
+  validateResumePreferences,
+  validateWorkExperiences,
+  validateYearMonth,
+} from './profileFoundation.ts';
+import {
+  calculateProfileCompletion,
+  GRADUATION_YEAR_OPTIONS,
+  PROFILE_ARRAY_FIELDS,
+  validateGraduateProfilePayload,
+} from './logic.ts';
+import type { GraduateProfile } from './types.ts';
+
+function createLegacySampleProfile(overrides: Partial<GraduateProfile> = {}): GraduateProfile {
+  return {
+    id: 'grad-aisyah',
+    user_id: 'user-grad-aisyah',
+    full_name: 'Aisyah Binti Rahman',
+    email: 'aisyah.stem@gmail.com',
+    phone: '013-8824190',
+    institution: 'Universiti Malaysia Sabah (UMS)',
+    faculty: 'Faculty of Computing & Informatics',
+    qualification_level: 'Bachelor Degree',
+    programme: 'Software Engineering',
+    graduation_year: 2026,
+    transcript_status: 'Temporary / Provisional Transcript',
+    technical_skills: ['JavaScript', 'Python', 'SQL'],
+    practical_skills: ['System Testing & QA'],
+    soft_skills: ['Team Collaboration'],
+    fyp_title: 'Smart Solar Panel Fault Alert Web Platform',
+    fyp_summary: 'Monitors inverter output anomalies for Sabah maintenance teams.',
+    fyp_not_applicable: false,
+    internship_org: 'Sabah Digital Innovation Hub',
+    internship_role: 'Web Application Intern',
+    internship_summary: 'Built reporting views and assisted with PostgreSQL tasks.',
+    internship_not_applicable: false,
+    certifications: ['AWS Cloud Practitioner Essentials', 'OSHA Safety Induction'],
+    employment_status: 'Looking for STEM/TVET Job',
+    employment_status_updated_at: '2026-12-01T02:30:00.000Z',
+    preferred_field: 'Software Engineering',
+    preferred_location: 'Kota Kinabalu',
+    availability: 'Immediate',
+    experience_years: 'Less than 1 year (Internship)',
+    expected_salary_rm: 3200,
+    languages: ['Bahasa Melayu', 'English'],
+    portfolio_url: 'https://github.com/aisyah-sabah',
+    career_summary: 'Final-year software engineering graduate focused on web systems.',
+    account_consent: true,
+    employer_preview_consent: true,
+    completion_score: 100,
+    updated_at: '2026-12-01T02:30:00.000Z',
+    ...overrides,
+  };
+}
+
+test('Step 5B.2: Academic stages and opportunity preferences validate stable IDs, bilingual labels, nullability, and reject invalid enums', () => {
+  for (const stage of ACADEMIC_STAGE_VALUES) {
+    const res = validateAcademicStage(stage);
+    assert.equal(res.valid, true);
+    assert.equal(res.value, stage);
+    assert.ok(ACADEMIC_STAGE_LABELS[stage].en.length > 0);
+    assert.ok(ACADEMIC_STAGE_LABELS[stage].bm.length > 0);
+  }
+  assert.equal(validateAcademicStage(null).value, null);
+  assert.equal(validateAcademicStage('').value, null);
+  assert.equal(validateAcademicStage('Pelajar Aktif').valid, false);
+  assert.equal(validateAcademicStage('student_role').valid, false);
+
+  for (const pref of OPPORTUNITY_PREFERENCE_VALUES) {
+    const res = validateOpportunityPreference(pref);
+    assert.equal(res.valid, true);
+    assert.equal(res.value, pref);
+    assert.ok(OPPORTUNITY_PREFERENCE_LABELS[pref].en.length > 0);
+    assert.ok(OPPORTUNITY_PREFERENCE_LABELS[pref].bm.length > 0);
+  }
+  assert.equal(validateOpportunityPreference(null).value, null);
+  assert.equal(validateOpportunityPreference('full-time-now').valid, false);
+});
+
+test('Step 5B.2: Optional academic dates (YYYY-MM) and CGPA/grading scale consistency', () => {
+  assert.deepEqual(validateYearMonth(null, 'expected_graduation_month', 'Expected graduation', false), {
+    valid: true,
+    value: null,
+  });
+  assert.equal(validateYearMonth('2027-06', 'expected_graduation_month', 'Expected graduation', false).valid, true);
+  assert.equal(validateYearMonth('2027-06-01', 'expected_graduation_month', 'Expected graduation', false).valid, false);
+  assert.equal(validateYearMonth('2027-13', 'expected_graduation_month', 'Expected graduation', false).valid, false);
+  assert.equal(validateYearMonth('1979-12', 'expected_graduation_month', 'Expected graduation', false).valid, false);
+  assert.equal(validateYearMonth('2036-01', 'expected_graduation_month', 'Expected graduation', false).valid, false);
+
+  // CGPA and grading scale pair rules
+  assert.deepEqual(validateCgpaPair(null, null), {
+    valid: true,
+    value: { cgpa: null, cgpa_scale: null },
+  });
+  assert.deepEqual(validateCgpaPair(3.75, 4.0), {
+    valid: true,
+    value: { cgpa: 3.75, cgpa_scale: 4 },
+  });
+  assert.deepEqual(validateCgpaPair(88.5, 100), {
+    valid: true,
+    value: { cgpa: 88.5, cgpa_scale: 100 },
+  });
+  assert.equal(validateCgpaPair(4.1, 4.0).valid, false);
+  assert.equal(validateCgpaPair(-0.5, 4.0).valid, false);
+  assert.equal(validateCgpaPair(3.5, null).valid, false);
+  assert.equal(validateCgpaPair(null, 4.0).valid, false);
+  assert.equal(validateCgpaPair(3.5, 0).valid, false);
+});
+
+test('Step 5B.2: Structured education, work experience, internship dates, projects, activities/awards, and detailed certifications validation', () => {
+  const eduRes = validateAdditionalEducation([
+    {
+      id: 'edu-1',
+      institution: 'Politeknik Kota Kinabalu',
+      qualification: 'Diploma',
+      programme: 'Electrical Engineering',
+      start_month: '2021-07',
+      end_month: '2024-05',
+      is_current: false,
+      cgpa: 3.68,
+      cgpa_scale: 4.0,
+      relevant_coursework: ['Power Electronics', 'PLC Control'],
+      academic_honours: 'Dean List Award',
+    },
+  ]);
+  assert.equal(eduRes.valid, true);
+  assert.equal(eduRes.value?.length, 1);
+
+  // Education chronological order violation
+  assert.equal(
+    validateAdditionalEducation([
+      {
+        id: 'edu-bad',
+        institution: 'UMS',
+        qualification: 'Bachelor',
+        programme: 'CS',
+        start_month: '2025-09',
+        end_month: '2024-01',
+        is_current: false,
+      },
+    ]).valid,
+    false
+  );
+
+  // Work experience including active internship (is_current: true requires end_month: null)
+  const expRes = validateWorkExperiences([
+    {
+      id: 'exp-intern-1',
+      organisation: 'Kibing Solar New Materials (Sabah) Sdn Bhd',
+      position: 'Process Engineering Intern',
+      experience_type: 'internship',
+      location: 'KKIP, Sabah',
+      start_month: '2026-06',
+      end_month: null,
+      is_current: true,
+      description: 'Supporting solar glass furnace instrumentation checks.',
+      highlights: ['Reduced calibration checklist time by 15%'],
+    },
+  ]);
+  assert.equal(expRes.valid, true);
+
+  // Completed internship without end_month rejected; current internship with end_month rejected; reversed dates rejected
+  assert.equal(
+    validateWorkExperiences([
+      {
+        id: 'exp-bad-1',
+        organisation: 'Org',
+        position: 'Intern',
+        experience_type: 'internship',
+        start_month: '2026-06',
+        end_month: null,
+        is_current: false,
+      },
+    ]).valid,
+    false
+  );
+  assert.equal(
+    validateWorkExperiences([
+      {
+        id: 'exp-bad-2',
+        organisation: 'Org',
+        position: 'Intern',
+        experience_type: 'internship',
+        start_month: '2026-06',
+        end_month: '2026-09',
+        is_current: true,
+      },
+    ]).valid,
+    false
+  );
+  assert.equal(
+    validateWorkExperiences([
+      {
+        id: 'exp-bad-3',
+        organisation: 'Org',
+        position: 'Engineer',
+        experience_type: 'full_time',
+        start_month: '2026-06',
+        end_month: '2025-12',
+        is_current: false,
+      },
+    ]).valid,
+    false
+  );
+
+  // Projects
+  const projRes = validateProjects([
+    {
+      id: 'proj-1',
+      title: 'Smart Solar Panel Fault Alert Web Platform',
+      role: 'Lead Developer',
+      category: 'fyp',
+      start_month: '2025-10',
+      end_month: '2026-06',
+      is_ongoing: false,
+      description: 'Real-time inverter fault alert system.',
+      technologies: ['TypeScript', 'React', 'PostgreSQL'],
+      url: 'https://github.com/aisyah-sabah/solar-alert',
+      highlights: ['Winner of Faculty Innovation Showcase'],
+    },
+  ]);
+  assert.equal(projRes.valid, true);
+
+  // Activities & awards
+  const actRes = validateActivitiesAwards([
+    {
+      id: 'act-1',
+      title: 'UMS Robotics Club',
+      category: 'leadership',
+      organisation: 'Universiti Malaysia Sabah',
+      role: 'Vice President',
+      start_month: '2024-09',
+      end_month: '2025-08',
+      is_ongoing: false,
+      description: 'Coordinated STEM outreach for Sabah secondary schools.',
+      achievement: 'Trained 120 students in microcontroller basics',
+    },
+  ]);
+  assert.equal(actRes.valid, true);
+
+  // Detailed certifications
+  const certRes = validateDetailedCertifications([
+    {
+      id: 'cert-1',
+      name: 'AWS Certified Cloud Practitioner',
+      issuer: 'Amazon Web Services',
+      issue_month: '2026-01',
+      expiry_month: '2029-01',
+      credential_id: 'AWS-CP-2026-991',
+      credential_url: 'https://aws.amazon.com/verification',
+    },
+  ]);
+  assert.equal(certRes.valid, true);
+  assert.equal(
+    validateDetailedCertifications([
+      {
+        id: 'cert-bad-expiry',
+        name: 'Cert',
+        issuer: 'Issuer',
+        issue_month: '2026-06',
+        expiry_month: '2025-06',
+      },
+    ]).valid,
+    false
+  );
+});
+
+test('Step 5B.2: Unsafe URLs, excessive array lengths, unexpected nested keys, duplicate IDs, sensitive IDs, and aggregate payload budget are strictly rejected', () => {
+  // Unsafe URLs across linkedin, github, other_links, projects, certifications
+  assert.equal(validateExtendedProfileFieldsPayload({ linkedin_url: 'javascript:alert(1)' }).valid, false);
+  assert.equal(validateExtendedProfileFieldsPayload({ github_url: 'data:text/html,<script>' }).valid, false);
+  assert.equal(
+    validateOtherLinks([{ id: 'l-1', label: 'Portfolio', url: 'vbscript:msgbox(1)' }]).valid,
+    false
+  );
+
+  // Excessive array lengths (other_links > 3, additional_education > 5, projects > 15, references > 3)
+  assert.equal(
+    validateOtherLinks(
+      Array.from({ length: STRUCTURED_ARRAY_LIMITS.other_links + 1 }, (_, i) => ({
+        id: `link-${i}`,
+        label: `Link ${i}`,
+        url: `https://example.com/${i}`,
+      }))
+    ).valid,
+    false
+  );
+  assert.equal(
+    validateAdditionalEducation(
+      Array.from({ length: STRUCTURED_ARRAY_LIMITS.additional_education + 1 }, (_, i) => ({
+        id: `edu-${i}`,
+        institution: 'UMS',
+        qualification: 'Degree',
+        programme: 'CS',
+        start_month: '2022-01',
+        end_month: '2025-01',
+        is_current: false,
+      }))
+    ).valid,
+    false
+  );
+
+  // Unexpected top-level & nested keys rejected (no mass assignment / unknown schema drift)
+  assert.equal(
+    validateExtendedProfileFieldsPayload({ unknown_column: 'hack' }).valid,
+    false
+  );
+  assert.equal(
+    validateProjects([
+      {
+        id: 'p-1',
+        title: 'Project',
+        category: 'academic',
+        injected_key: 'bad',
+      },
+    ]).valid,
+    false
+  );
+
+  // Duplicate entry IDs rejected
+  assert.equal(
+    validateProjects([
+      { id: 'dup-1', title: 'Project A', category: 'academic' },
+      { id: 'dup-1', title: 'Project B', category: 'personal' },
+    ]).valid,
+    false
+  );
+
+  // Sensitive MyKad / IC number blocked in nested structured fields
+  assert.equal(
+    validateExtendedProfileFieldsPayload({
+      headline: 'Engineer 990101-12-5432 Sabah',
+    }).valid,
+    false
+  );
+
+  // Aggregate payload size ceiling enforced (well below 512 KB global Express cap)
+  const oversizedPayload = {
+    projects: Array.from({ length: 15 }, (_, i) => ({
+      id: `p-${i}`,
+      title: `Project ${i}`,
+      category: 'industry',
+      description: 'A'.repeat(12000),
+    })),
+  };
+  assert.ok(JSON.stringify(oversizedPayload).length > MAX_EXTENDED_PROFILE_PAYLOAD_BYTES);
+  const sizeRes = validateExtendedProfileFieldsPayload(oversizedPayload);
+  assert.equal(sizeRes.valid, false);
+  assert.ok(sizeRes.error?.includes('maximum allowed payload size'));
+
+  // Zero silent truncation: headline of 121 chars rejected rather than silently cut to 120
+  assert.equal(
+    validateExtendedProfileFieldsPayload({ headline: 'X'.repeat(121) }).valid,
+    false
+  );
+});
+
+test('Step 5B.2: Professional reference consent attestation, private photo path safety, and client photo-path mutation lock', () => {
+  // Valid reference with explicit consent_attested: true and optional contact info
+  const refOk = validateProfessionalReferences([
+    {
+      id: 'ref-1',
+      name: 'Dr. Faridah Hassan',
+      position: 'Senior Lecturer',
+      organisation: 'Universiti Malaysia Sabah (UMS)',
+      relationship: 'FYP Supervisor',
+      email: 'faridah@ums.edu.my',
+      phone: '',
+      consent_attested: true,
+      consent_attested_at: '2026-12-19T08:00:00.000Z',
+    },
+  ]);
+  assert.equal(refOk.valid, true);
+
+  // Missing or false consent attestation rejected
+  assert.equal(
+    validateProfessionalReferences([
+      {
+        id: 'ref-no-consent',
+        name: 'Dr. Faridah Hassan',
+        position: 'Senior Lecturer',
+        organisation: 'UMS',
+        relationship: 'Supervisor',
+        consent_attested: false,
+      },
+    ]).valid,
+    false
+  );
+
+  // Max 3 references enforced
+  assert.equal(
+    validateProfessionalReferences(
+      Array.from({ length: 4 }, (_, i) => ({
+        id: `ref-${i}`,
+        name: `Referee ${i}`,
+        position: 'Manager',
+        organisation: 'Company',
+        relationship: 'Supervisor',
+        consent_attested: true,
+      }))
+    ).valid,
+    false
+  );
+
+  // MyKad blocked inside reference records
+  assert.equal(
+    validateProfessionalReferences([
+      {
+        id: 'ref-ic',
+        name: 'Dr. Test 850202-12-1234',
+        position: 'Manager',
+        organisation: 'Company',
+        relationship: 'Supervisor',
+        consent_attested: true,
+      },
+    ]).valid,
+    false
+  );
+
+  // Private photo path contract: allows only server-controlled internal relative object keys
+  assert.equal(validateProfilePhotoPath(null).valid, true);
+  assert.equal(validateProfilePhotoPath('graduates/grad-aisyah/avatar-01.webp').valid, true);
+  assert.equal(validateProfilePhotoPath('graduates/grad-aisyah/avatar-01.jpg').valid, true);
+  assert.equal(validateProfilePhotoPath('https://example.com/photo.jpg').valid, false);
+  assert.equal(validateProfilePhotoPath('data:image/png;base64,iVBORw0KGgo=').valid, false);
+  assert.equal(validateProfilePhotoPath('graduates/grad-aisyah/vector.svg').valid, false);
+  assert.equal(validateProfilePhotoPath('graduates/../other/avatar.jpg').valid, false);
+  assert.equal(validateProfilePhotoPath('/etc/passwd.jpg').valid, false);
+  assert.equal(validateProfilePhotoPath('C:\\Users\\photo.png').valid, false);
+
+  // Client private profile mutation payload must NOT allow arbitrary profile_photo_path overrides
+  assert.equal(
+    validatePrivateProfileMutationPayload({
+      profile_photo_path: 'graduates/grad-other/stolen.jpg',
+    }).valid,
+    false
+  );
+});
+
+test('Step 5B.2: Resume preferences defaults, ATS-Friendly defaults, strict allowlists, and future schema resilience', () => {
+  const atsDefaults = getDefaultResumePreferences('ats_friendly');
+  assert.equal(atsDefaults.schema_version, CURRENT_RESUME_PREFERENCES_VERSION);
+  assert.equal(atsDefaults.page_size, 'A4');
+  assert.equal(atsDefaults.layout, 'single_column');
+  assert.equal(atsDefaults.show_photo, false);
+  assert.equal(atsDefaults.reference_display_mode, 'upon_request');
+  assert.equal(atsDefaults.language, 'en');
+  assert.deepEqual(atsDefaults.section_order, [...RESUME_SECTION_IDS]);
+
+  // All 8 template IDs accepted
+  for (const tpl of RESUME_TEMPLATE_IDS) {
+    const res = validateResumePreferences({ template_id: tpl, page_size: 'Letter', language: 'bm' });
+    assert.equal(res.valid, true);
+    assert.equal(res.value?.template_id, tpl);
+    assert.equal(res.value?.page_size, 'Letter');
+    assert.equal(res.value?.language, 'bm');
+  }
+
+  // Invalid templates, arbitrary CSS/HTML injection, duplicate/unknown sections rejected
+  assert.equal(validateResumePreferences({ template_id: 'custom_html' }).valid, false);
+  assert.equal(validateResumePreferences({ color_theme: 'red; background:url(x)' }).valid, false);
+  assert.equal(validateResumePreferences({ font_preset: '<script>alert(1)</script>' }).valid, false);
+  assert.equal(validateResumePreferences({ custom_css: 'body{display:none}' }).valid, false);
+  assert.equal(validateResumePreferences({ section_order: ['education', 'education'] }).valid, false);
+  assert.equal(validateResumePreferences({ section_order: ['unknown_section'] }).valid, false);
+
+  // Future schema version with unknown future keys normalises safely without throwing
+  const futureNormalized = normalizeResumePreferences({
+    schema_version: 2,
+    template_id: 'stem_technical',
+    language: 'bm',
+    future_v2_setting: 'compact_header',
+  });
+  assert.equal(futureNormalized.schema_version, 2);
+  assert.equal(futureNormalized.template_id, 'stem_technical');
+  assert.equal(futureNormalized.language, 'bm');
+  assert.equal(futureNormalized.page_size, 'A4');
+
+  // Missing or null preferences normalise safely to defaults
+  assert.deepEqual(normalizeResumePreferences(null), getDefaultResumePreferences());
+  assert.deepEqual(normalizeResumePreferences(undefined), getDefaultResumePreferences());
+});
+
+test('Step 5B.2: Legacy profile normalisation preserves FYP/internship/certifications and avoids duplication when structured equivalents exist', () => {
+  // 1. Pure legacy profile missing all Step 5B.2 fields
+  const legacyProfile = createLegacySampleProfile();
+  const normalizedLegacy = normalizeProfileForResume(legacyProfile, null);
+
+  assert.equal(normalizedLegacy.education.length, 1);
+  assert.equal(normalizedLegacy.education[0].source, 'primary_legacy');
+  assert.equal(normalizedLegacy.projects.length, 1);
+  assert.equal(normalizedLegacy.projects[0].id, 'legacy-fyp');
+  assert.equal(normalizedLegacy.work_experiences.length, 1);
+  assert.equal(normalizedLegacy.work_experiences[0].id, 'legacy-internship');
+  assert.equal(normalizedLegacy.certifications.length, 2);
+  assert.equal(normalizedLegacy.references.length, 0);
+  assert.equal(normalizedLegacy.profile_photo_path, null);
+  assert.equal(normalizedLegacy.resume_preferences.reference_display_mode, 'upon_request');
+
+  // 2. Extended profile with matching structured FYP, matching structured internship, additional education, and detailed certification
+  const extendedProfile: ExtendedGraduateProfile = {
+    ...legacyProfile,
+    academic_stage: 'final_year_student',
+    opportunity_preference: 'full_time',
+    expected_graduation_month: '2026-11',
+    cgpa: 3.72,
+    cgpa_scale: 4.0,
+    additional_education: [
+      {
+        id: 'edu-add-1',
+        institution: 'Kolej Matrikulasi Labuan',
+        qualification: 'Matriculation Certificate',
+        programme: 'Science Module I',
+        start_month: '2021-07',
+        end_month: '2022-05',
+        is_current: false,
+        cgpa: 3.9,
+        cgpa_scale: 4.0,
+        relevant_coursework: ['Computer Science'],
+        academic_honours: 'First Class',
+      },
+    ],
+    work_experiences: [
+      {
+        id: 'exp-1',
+        organisation: 'Sabah Digital Innovation Hub',
+        position: 'Web Application Intern',
+        experience_type: 'internship',
+        location: 'Kota Kinabalu',
+        start_month: '2025-07',
+        end_month: '2025-10',
+        is_current: false,
+        description: 'Structured description.',
+        highlights: ['Shipped 3 dashboards'],
+      },
+    ],
+    projects: [
+      {
+        id: 'proj-fyp',
+        title: 'Smart Solar Panel Fault Alert Web Platform',
+        role: 'Full-Stack Developer',
+        category: 'fyp',
+        start_month: '2025-10',
+        end_month: '2026-06',
+        is_ongoing: false,
+        description: 'Structured FYP entry.',
+        technologies: ['React', 'PostgreSQL'],
+        url: 'https://github.com/aisyah-sabah/solar-alert',
+        highlights: [],
+      },
+    ],
+    detailed_certifications: [
+      {
+        id: 'dcert-1',
+        name: 'AWS Cloud Practitioner Essentials',
+        issuer: 'AWS Training',
+        issue_month: '2026-02',
+        expiry_month: null,
+        credential_id: 'AWS-001',
+        credential_url: '',
+      },
+    ],
+  };
+
+  const normalizedExtended = normalizeProfileForResume(extendedProfile, null);
+  // Primary + additional education combined
+  assert.equal(normalizedExtended.education.length, 2);
+  // Legacy internship NOT duplicated
+  assert.equal(normalizedExtended.work_experiences.length, 1);
+  assert.equal(normalizedExtended.work_experiences[0].id, 'exp-1');
+  // Legacy FYP NOT duplicated
+  assert.equal(normalizedExtended.projects.length, 1);
+  assert.equal(normalizedExtended.projects[0].id, 'proj-fyp');
+  // Matching legacy certification deduplicated while unique legacy certification preserved
+  assert.equal(normalizedExtended.certifications.length, 2);
+  assert.equal(normalizedExtended.certifications[0].source, 'detailed');
+  assert.equal(normalizedExtended.certifications[1].name, 'OSHA Safety Induction');
+});
+
+test('Step 5B.2: Explicit role-based visibility allowlists redact private fields across all non-owner views', () => {
+  const combined: ExtendedGraduateProfile & Partial<GraduatePrivateProfile> = {
+    ...createLegacySampleProfile(),
+    academic_stage: 'fresh_graduate',
+    opportunity_preference: 'full_time',
+    current_location: 'Kota Kinabalu, Sabah',
+    linkedin_url: 'https://linkedin.com/in/aisyah-sabah',
+    github_url: 'https://github.com/aisyah-sabah',
+    other_links: [{ id: 'l-1', label: 'Site', url: 'https://aisyah.dev' }],
+    // Simulate accidental attachment of private fields on an object
+    professional_references: [
+      {
+        id: 'ref-1',
+        name: 'Dr. Secret Referee',
+        position: 'Lecturer',
+        organisation: 'UMS',
+        relationship: 'Supervisor',
+        email: 'referee@ums.edu.my',
+        phone: '019-1112222',
+        consent_attested: true,
+        consent_attested_at: '2026-12-19T00:00:00.000Z',
+      },
+    ],
+    profile_photo_path: 'graduates/grad-aisyah/portrait.webp',
+    resume_preferences: getDefaultResumePreferences('modern'),
+  };
+
+  // Unauthenticated visitor receives null
+  assert.equal(projectProfileForRole(combined, 'public'), null);
+
+  // CEDeC receives academic/professional profile but NEVER private resume fields
+  const cedecView = projectProfileForRole(combined, 'cedec_admin')!;
+  assert.equal(cedecView.email, 'aisyah.stem@gmail.com');
+  for (const privKey of PRIVATE_ONLY_FIELD_NAMES) {
+    assert.equal(privKey in cedecView, false);
+  }
+
+  // Employer masked view excludes direct contact/social links/current_location AND all private fields
+  const maskedView = projectProfileForRole(combined, 'employer_masked')!;
+  assert.equal(maskedView.is_masked_preview, true);
+  assert.ok(String(maskedView.email).includes('***'));
+  assert.ok(String(maskedView.phone).includes('***'));
+  assert.equal(maskedView.portfolio_url, '');
+  assert.equal('linkedin_url' in maskedView, false);
+  assert.equal('github_url' in maskedView, false);
+  assert.equal('other_links' in maskedView, false);
+  assert.equal('current_location' in maskedView, false);
+  for (const privKey of PRIVATE_ONLY_FIELD_NAMES) {
+    assert.equal(privKey in maskedView, false);
+  }
+
+  // Employer masked view returns null when employer_preview_consent is false
+  assert.equal(
+    projectProfileForRole({ ...combined, employer_preview_consent: false }, 'employer_masked'),
+    null
+  );
+
+  // Employer referral view gets contact & professional links, but NEVER private fields
+  const referralView = projectProfileForRole(combined, 'employer_referral')!;
+  assert.equal(referralView.email, 'aisyah.stem@gmail.com');
+  assert.equal(referralView.linkedin_url, 'https://linkedin.com/in/aisyah-sabah');
+  for (const privKey of PRIVATE_ONLY_FIELD_NAMES) {
+    assert.equal(privKey in referralView, false);
+  }
+
+  // Private profile helper strictly enforces authenticated graduate owner only
+  const privRecord: GraduatePrivateProfile = {
+    graduate_id: 'grad-aisyah',
+    user_id: 'user-grad-aisyah',
+    professional_references: combined.professional_references!,
+    profile_photo_path: combined.profile_photo_path!,
+    resume_preferences: combined.resume_preferences!,
+    updated_at: '2026-12-19T00:00:00.000Z',
+  };
+  assert.ok(projectPrivateProfileForOwner(privRecord, 'user-grad-aisyah', 'graduate') !== null);
+  assert.equal(projectPrivateProfileForOwner(privRecord, 'user-grad-other', 'graduate'), null);
+  assert.equal(projectPrivateProfileForOwner(privRecord, 'user-cedec-admin', 'cedec_admin'), null);
+  assert.equal(projectPrivateProfileForOwner(privRecord, 'user-emp-kibing', 'employer'), null);
+});
+
+test('Step 5B.1 Regression Check: Existing graduation year range, certifications array validation, and completion weights remain completely unchanged', () => {
+  assert.equal(GRADUATION_YEAR_OPTIONS[0], 2035);
+  assert.equal(GRADUATION_YEAR_OPTIONS[GRADUATION_YEAR_OPTIONS.length - 1], 1980);
+  assert.ok(PROFILE_ARRAY_FIELDS.includes('certifications'));
+  assert.equal(validateGraduateProfilePayload({ certifications: 'NotAnArray' }).valid, false);
+  assert.equal(calculateProfileCompletion(createLegacySampleProfile()), 100);
+});

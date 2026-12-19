@@ -1,0 +1,928 @@
+# SaHARA — Step 5B.2: Database and Data Model Preparation
+
+## 1. Project context
+
+SaHARA (Sabah Hiring & Alignment for Ready Academics) is a graduate and student employability platform developed by KiNaTECH.
+
+The application supports three account categories:
+
+- Graduate/Student (Graduan/Pelajar).
+- CEDeC / Career Centre Officer.
+- Employer.
+
+The internal Graduate/Student account role remains 'graduate'.
+
+The following implementation steps have been completed:
+
+- Step 1 — Confirm password.
+- Step 1.1 — Application-wide inline validation.
+- Step 1.2 — Incorrect login credentials error placement.
+- Step 2 — Official social media links.
+- Step 3 — Interactive onboarding.
+- Step 5A — Graduate profile and resume source code audit.
+- Step 5B.1 — Existing profile bug fixes, owner-only profile editing and Graduate/Student terminology.
+
+Step 4 — Account Registration Improvements and Super Admin was skipped and must not be reintroduced.
+
+## 2. Implementation objective
+
+Prepare a secure, additive and backward-compatible database migration and shared data model for future Graduate/Student profile and resume improvements.
+
+This step prepares the technical foundation only.
+
+Do not activate the new functionality in the existing application until the migration has been reviewed, approved, executed and verified in Step 5B.3.
+
+## 3. Approved project owner decisions
+
+Preserve the following approved decisions:
+
+1. Direct selectable-text PDF download alongside browser printing.
+2. Private Supabase Storage bucket for profile photographs.
+3. Separate academic stage and opportunity preference, preserving existing employment status categories.
+4. Optional structured professional references with consent.
+5. Lightweight registration wizard and comprehensive profile editor.
+6. Personal profile editing restricted to the authenticated Graduate/Student account owner.
+7. Application-wide Graduate/Student and Graduan/Pelajar terminology.
+8. Existing internal 'graduate' role and authentication architecture.
+9. RM0 additional service budget, subject to existing free-tier limits.
+
+## 4. Strict implementation boundaries
+
+During Step 5B.2, you may prepare:
+
+- New migration preparation files.
+- Read-only preflight SQL.
+- Read-only post-migration verification SQL.
+- Migration and recovery documentation.
+- Isolated shared TypeScript data contracts.
+- Isolated validation utilities.
+- Isolated data normalisation utilities.
+- Relevant automated tests.
+
+Do not connect new fields to active production registration or profile update endpoints yet.
+
+Do not:
+
+- Execute SQL against live Supabase.
+- Apply database migrations.
+- Modify live database records.
+- Change live database permissions.
+- Create Supabase Storage buckets.
+- Upload profile photographs.
+- Modify existing environment variables.
+- Introduce paid services.
+- Install PDF generation libraries.
+- Implement the eight resume templates.
+- Implement the comprehensive profile editor.
+- Reintroduce Step 4 functionality.
+- Automatically deploy or republish SaHARA.
+
+If a requirement cannot be safely prepared without modifying active application behaviour, document it and defer it.
+
+## 5. Baseline verification
+
+Inspect the actual current source code before preparing any changes.
+
+Verify:
+
+- Current Git commit, if available.
+- Existing graduate_profiles schema.
+- Existing users schema.
+- Existing graduate registration API.
+- Existing graduate profile update API.
+- Existing register_graduate_atomic function.
+- Existing Supabase PostgREST integration.
+- Existing demo workspace architecture.
+- Existing shared types and validation utilities.
+- Existing employer preview masking.
+- Existing referral response construction.
+- Existing CEDeC CSV export.
+- Existing profile completion calculation.
+- Existing English and Bahasa Melayu translations.
+
+Confirm that all Step 5B.1 fixes remain intact.
+
+Reconcile any discrepancies between the previous completion report and actual source code, particularly:
+
+- PROFILE_FIELD_MAX_LENGTHS.
+- PROFILE_ARRAY_FIELDS.
+- Certifications array validation.
+- Legacy value preservation.
+- Owner-only PUT and PATCH profile permissions.
+- Graduation year validation.
+
+Do not rely solely on the previous implementation report.
+
+If an existing Step 5B.1 regression is discovered, report it separately and do not silently introduce unrelated fixes.
+
+## 6. Supabase architecture requirements
+
+SaHARA currently uses its own application authentication and backend authorisation architecture.
+
+Inspect and confirm the actual implementation.
+
+Preserve:
+
+- Existing custom application authentication.
+- Existing JWT session architecture.
+- Existing server-side Supabase access.
+- Existing internal role identifiers.
+- Existing graduate ownership checks.
+- Existing demo workspace isolation.
+
+Do not migrate the application to Supabase Auth.
+
+Do not assume that auth.uid() corresponds to SaHARA's existing custom user IDs.
+
+Consult current official Supabase documentation before preparing migration, Data API and private storage access requirements.
+
+Check relevant Supabase changelog entries for breaking changes.
+
+Use the existing repository's database migration conventions. If a Supabase CLI migration workflow is already configured, follow its supported migration generation commands. Do not initialise a new migration system or link a different Supabase project.
+
+## 7. Proposed database fields
+
+Assess the following proposed fields.
+
+### A. Academic and opportunity information
+
+1. academic_stage
+   - Type: TEXT.
+   - Nullable for existing records.
+   - Represents the user's academic or graduate stage.
+
+2. opportunity_preference
+   - Type: TEXT or a strictly validated alternative if multiple preferences are required.
+   - Nullable for existing records.
+   - Represents the user's current career opportunity preference.
+
+3. expected_graduation_date
+   - Type: DATE, nullable.
+   - Do not fabricate an exact day if the user only knows the expected month and year.
+   - Evaluate whether a validated YYYY-MM representation is more appropriate for the intended interface.
+   - Document the final recommended representation.
+
+4. cgpa
+   - Type: NUMERIC, nullable.
+   - Optional academic result.
+
+5. cgpa_scale
+   - Type: NUMERIC, nullable.
+   - Supports an explicitly identified grading scale.
+   - Validate that CGPA is non-negative and does not exceed its scale.
+   - Do not convert between grading systems automatically.
+
+### B. Professional information
+
+6. headline
+   - Optional professional headline.
+   - Suggested maximum length: 120 characters.
+
+7. current_location
+   - Optional current city or state.
+   - Suggested maximum length: 120 characters.
+   - Must remain separate from preferred_location.
+   - Do not collect precise home addresses.
+
+8. linkedin_url
+   - Optional validated professional URL.
+
+9. github_url
+   - Optional validated code portfolio URL.
+
+10. other_links
+   - Optional structured professional links.
+   - Maximum suggested entries: 3.
+   - Preserve the existing portfolio_url field.
+
+### C. Structured profile information
+
+11. additional_education.
+
+12. work_experiences.
+
+13. projects.
+
+14. activities_awards.
+
+15. detailed_certifications.
+
+Use validated JSONB arrays or appropriately designed related tables.
+
+Preserve all existing flat education, FYP, internship, skills and certification fields.
+
+### D. Private resume information
+
+16. professional_references.
+
+17. profile_photo_path.
+
+18. resume_preferences.
+
+Assess whether these private fields should be stored in a separate owner-scoped table rather than directly in graduate_profiles.
+
+Prefer a separate private data boundary where this reduces accidental exposure through existing SELECT * queries, employer previews, referral enrichment or CSV exports.
+
+Do not introduce multiple competing sources of truth for the same field.
+
+Provide a clear explanation of the final proposed storage architecture.
+
+## 8. Academic stage and opportunity preference
+
+Use separate academic and opportunity dimensions.
+
+Suggested stable academic stage identifiers:
+
+- active_student
+- final_year_student
+- fresh_graduate
+- experienced_alumni
+- continuing_studies
+
+Suggested opportunity preference identifiers:
+
+- internship
+- full_time
+- part_time
+- open_to_multiple
+- not_currently_seeking
+
+Provide complete English and Bahasa Melayu display labels.
+
+Use stable internal identifiers rather than translated display strings as stored values.
+
+Requirements:
+
+- Preserve all existing employment_status values.
+- Preserve existing CEDeC employment analytics.
+- Do not introduce a separate student account role.
+- Do not infer academic stage from graduation year alone.
+- Do not automatically classify existing accounts.
+- Allow existing accounts to have an unspecified academic stage.
+- Track current internship participation separately through structured experience records.
+- Document how academic stage and opportunity preference will later support directory filters and matching.
+
+Do not activate new analytics filters or change reporting denominators during this step.
+
+## 9. Structured data contracts
+
+Prepare reusable TypeScript interfaces and runtime validators for the following data structures.
+
+### A. Additional education
+
+Suggested fields:
+
+- Stable entry ID.
+- Institution.
+- Qualification.
+- Programme.
+- Start month and year.
+- End or expected completion month and year.
+- Currently studying indicator.
+- Optional CGPA.
+- Optional grading scale.
+- Relevant coursework.
+- Academic honours.
+
+Suggested maximum: 5 entries.
+
+### B. Work experience and internship history
+
+Suggested fields:
+
+- Stable entry ID.
+- Organisation.
+- Position.
+- Experience type.
+- Location.
+- Start month and year.
+- End month and year.
+- Currently working or interning indicator.
+- Description.
+- Achievement highlights.
+
+Suggested experience types:
+
+- Full-time.
+- Part-time.
+- Internship / Industrial training.
+- Freelance.
+- Apprenticeship.
+- Contract.
+- Volunteer, if appropriate.
+
+Suggested maximum: 15 entries.
+
+### C. Projects
+
+Suggested fields:
+
+- Stable entry ID.
+- Project title.
+- Project role.
+- Project category.
+- Start and end month/year.
+- Ongoing indicator.
+- Description.
+- Technologies and tools.
+- Project URL.
+- Achievement highlights.
+
+Suggested maximum: 15 entries.
+
+### D. Activities and awards
+
+Suggested fields:
+
+- Stable entry ID.
+- Title.
+- Category.
+- Organisation.
+- Position or role.
+- Date or period.
+- Description.
+- Achievement.
+
+Suggested categories:
+
+- Leadership.
+- Volunteering.
+- Extracurricular activity.
+- Award.
+- Scholarship.
+- Competition.
+- Community involvement.
+
+Suggested maximum: 15 entries.
+
+### E. Detailed certifications
+
+Suggested fields:
+
+- Stable entry ID.
+- Certification name.
+- Issuing organisation.
+- Issue date.
+- Optional expiry date.
+- Optional credential ID.
+- Optional credential URL.
+
+Suggested maximum: 15 entries.
+
+Preserve the existing certifications string array for backward compatibility.
+
+Do not automatically convert or overwrite existing certification records.
+
+### F. Professional references
+
+Suggested fields:
+
+- Stable entry ID.
+- Referee name.
+- Professional position.
+- Organisation.
+- Relationship to applicant.
+- Optional email.
+- Optional phone number.
+- Consent attestation.
+- Consent attestation timestamp.
+
+Maximum: 3 references.
+
+The default resume option should remain "References available upon request".
+
+Do not require referee contact information for profile completion.
+
+### G. General structured data requirements
+
+For all structured arrays:
+
+- Define strict runtime validation.
+- Validate nested objects and array lengths.
+- Reject malformed entries.
+- Reject unexpected keys.
+- Validate string lengths.
+- Validate URLs.
+- Validate date formats and chronological order.
+- Prevent duplicate entry IDs.
+- Preserve stable entry IDs during future editing.
+- Apply existing sensitive identity data safeguards.
+- Define safe handling of missing, null and legacy values.
+- Do not silently truncate user data.
+
+Inspect the existing 512 KB JSON request limit and establish reasonable aggregate payload limits.
+
+Do not increase the global request body limit without separate approval.
+
+## 10. Legacy profile compatibility
+
+The existing graduate_profiles schema contains legacy flat fields for:
+
+- Primary education.
+- Final-year project.
+- Internship.
+- Certifications.
+- Skills.
+- Languages.
+- Career preferences.
+
+Preserve these fields and their existing behaviour.
+
+Prepare a documented normalisation strategy for the future resume builder.
+
+Requirements:
+
+- Existing profiles must remain readable.
+- Missing new fields must normalise safely.
+- Existing FYP information must remain available.
+- Existing internship information must remain available.
+- Existing certifications must remain available.
+- Do not duplicate legacy internship information in the future resume when an equivalent structured entry exists.
+- Do not duplicate legacy FYP information when an equivalent structured project exists.
+- Define how additional education supplements the existing primary education.
+- Do not perform automatic data backfills.
+- Do not delete or rewrite existing profile records.
+- Do not recalculate existing profile completion scores.
+
+Document how future profile editing will maintain consistency between legacy fields and structured records.
+
+Do not claim complete backward compatibility until appropriate tests have been performed.
+
+## 11. Private profile photograph foundation
+
+The approved photograph storage strategy is a private Supabase Storage bucket.
+
+Prepare the data contract and implementation plan only.
+
+The future profile_photo_path must contain an internal storage object reference, not:
+
+- A public image URL.
+- A permanently accessible signed URL.
+- A base64 image.
+- An arbitrary external URL.
+- A local device file path.
+
+Requirements for future Step 5F:
+
+- Private bucket.
+- Server-controlled object paths.
+- Authenticated ownership verification.
+- No public image access.
+- Short-lived signed URLs or authenticated image delivery.
+- No storage secret keys exposed to the frontend.
+- No arbitrary client-supplied object paths.
+- JPEG, PNG and WebP support.
+- SVG rejection.
+- Client-side resizing and compression.
+- Metadata removal.
+- Server-side file validation.
+- Reasonable file size and image dimension limits.
+- Safe replacement and deletion.
+- Orphaned object cleanup.
+- Explicit photo visibility preferences.
+- Separate in-memory demo handling.
+- No demo uploads to live Supabase Storage.
+
+Document a reasonable storage budget and expected image sizes.
+
+Verify the applicable free-tier limits against current official documentation before the future storage implementation.
+
+Do not create the bucket, upload endpoints or storage policies during this substep.
+
+## 12. Professional reference privacy
+
+Professional references contain third-party personal information.
+
+Prepare a privacy-first data model.
+
+Requirements:
+
+- Optional reference entries only.
+- Explicit referee permission attestation.
+- Server-generated attestation timestamp when implemented.
+- No reference information in masked employer previews.
+- No referee contact information in CEDeC CSV exports.
+- No automatic inclusion in referral responses.
+- No public access.
+- Owner-only editing.
+- Private by default.
+- Future resume visibility controls.
+- Ability to remove reference entries.
+- No MyKad or sensitive identity document information.
+
+The default "References available upon request" option must not require storing third-party contact details.
+
+Do not treat consent attestation as proof that all applicable legal obligations have been satisfied.
+
+## 13. Resume preferences data model
+
+Prepare a versioned resume preferences contract.
+
+Support the following eight stable template identifiers:
+
+- ats_friendly
+- classic
+- modern
+- professional
+- executive
+- creative
+- fresh_graduate
+- stem_technical
+
+Suggested preference fields:
+
+- Schema version.
+- Selected template.
+- Colour theme.
+- Font preset.
+- Page size.
+- Layout.
+- Section ordering.
+- Section visibility.
+- Resume language.
+- Show profile photograph.
+- Show SaHARA branding.
+- Reference display mode.
+- Spacing preference.
+
+Requirements:
+
+- Default page size: A4.
+- Optional US Letter support.
+- English and Bahasa Melayu resume language support.
+- ATS-Friendly template defaults to single-column layout.
+- ATS-Friendly template defaults to no photograph.
+- Reference contact details hidden by default.
+- Strict template identifier allowlist.
+- Strict font and colour preset allowlists.
+- No arbitrary CSS injection.
+- No arbitrary HTML injection.
+- No duplicate or unknown section identifiers.
+- Safe normalisation of missing preferences.
+- Safe handling of future preference schema versions.
+- Resetting preferences must not delete profile content.
+
+Do not implement the resume builder interface yet.
+
+## 14. Data access and privacy boundaries
+
+Audit all existing code paths that read graduate profiles.
+
+Pay particular attention to:
+
+- GET /api/graduates.
+- Graduate profile detail responses.
+- Employer masked talent previews.
+- Referral enrichment.
+- CEDeC directory.
+- CEDeC analytics.
+- CSV exports.
+- Demo workspace responses.
+
+Prepare an explicit data visibility matrix.
+
+Define which fields may be returned to:
+
+1. Authenticated profile owner.
+2. CEDeC officer.
+3. Verified employer viewing masked talent.
+4. Employer receiving an authorised referral.
+5. Unauthenticated visitor.
+
+Private photo paths, resume preferences and referee contact details must not be automatically exposed to other roles.
+
+Prefer explicit response field allowlists instead of relying on deleting selected sensitive fields from broad database objects.
+
+If the existing API uses SELECT * or spreads complete database objects into responses, identify the risk and prepare the required remediation plan.
+
+Ensure that applying the proposed migration before the next application deployment cannot expose newly added sensitive information.
+
+Do not activate private data collection until the corresponding response filtering and access control tests are complete.
+
+## 15. Migration preparation
+
+Prepare a migration that is additive, transactional and safe to review.
+
+Follow the repository's existing migration conventions.
+
+If no established naming convention applies, propose descriptive Step 5B.2 preparation filenames and document them.
+
+The migration must:
+
+- Preserve all existing tables and records.
+- Preserve existing column names and types.
+- Preserve existing role constraints.
+- Add only approved new structures.
+- Use nullable or safe default values for existing records.
+- Avoid automatic classification or backfill.
+- Avoid destructive operations.
+- Enable RLS explicitly on any new exposed tables.
+- Apply explicit least-privilege permissions to newly created objects.
+- Avoid public Data API access to private profile information.
+- Preserve the existing server-side access model.
+- Include appropriate foreign keys for new related tables.
+- Prevent orphaned private records.
+- Validate existing object definitions before accepting an already-existing object.
+- Avoid silently accepting incompatible columns or constraints through IF NOT EXISTS.
+- Include reasonable transaction lock and statement timeouts.
+- Fail safely if unexpected schema differences are discovered.
+
+Use database-level constraints for essential integrity where appropriate.
+
+Use application-level validators for complex nested data.
+
+Do not introduce unnecessary indexes on every new field.
+
+Justify any proposed index using a specific expected query pattern.
+
+Do not execute the migration.
+
+## 16. Existing registration RPC compatibility
+
+The previous live database audit reported that register_graduate_atomic was absent from the hosted database, despite being present in repository SQL.
+
+Reinspect the current repository implementation.
+
+Prepare a compatibility assessment covering:
+
+- Existing RPC signature.
+- Existing registration payload.
+- Existing fallback registration behaviour.
+- New nullable or defaulted fields.
+- Whether the existing RPC can remain unchanged.
+- Future requirements if academic stage is collected during registration.
+
+Do not overwrite or recreate an existing live function without verifying its actual definition.
+
+Do not introduce an unreviewed SECURITY DEFINER function.
+
+If restoring the missing atomic registration RPC is recommended, prepare it as a separately identified prerequisite or remediation item for owner review.
+
+Do not silently combine it with unrelated migration changes.
+
+## 17. Previously identified database permission findings
+
+Previous live database checks identified unnecessary effective privileges on existing application tables, including:
+
+- TRUNCATE.
+- REFERENCES.
+- TRIGGER.
+- MAINTAIN.
+
+These findings affected anon, authenticated and service_role on the five existing application tables.
+
+The findings were observed before Step 4 was skipped and may remain unresolved.
+
+Requirements:
+
+- Do not assume that the permissions have already been corrected.
+- Prepare read-only checks to confirm current effective privileges.
+- Check direct grants, PUBLIC grants, column grants, relevant role inheritance and default privileges.
+- Account for PostgreSQL version differences, including MAINTAIN support.
+- Ensure newly created application objects do not inherit unnecessary permissions.
+- Preserve required backend access.
+- Do not modify Supabase-managed role memberships.
+- Do not change project-wide default privileges without separate approval.
+- Do not modify existing application table privileges as an undocumented side effect.
+
+Prepare any existing-table permission remediation as a clearly separated optional SQL proposal.
+
+Do not execute it.
+
+Explain which findings are prerequisites for safely activating the new private profile features.
+
+## 18. Required preparation files
+
+Prepare the following deliverables using the repository's appropriate file organisation.
+
+### A. Read-only preflight SQL
+
+Include checks for:
+
+- PostgreSQL version.
+- Existing application tables.
+- Existing column definitions.
+- Existing constraints.
+- Existing indexes.
+- Existing RLS configuration.
+- Existing effective table and column permissions.
+- Existing default privileges.
+- Existing registration RPC.
+- Proposed table and column naming conflicts.
+- Relevant ownership and foreign key integrity.
+- Existing record counts for post-migration comparison.
+
+Return only schema metadata and aggregate counts.
+
+Do not expose real user personal information or password hashes.
+
+### B. Proposed migration SQL
+
+Include:
+
+- Clear purpose and scope.
+- Transaction boundaries.
+- Precondition checks.
+- Approved additive schema changes.
+- Constraints.
+- Required RLS configuration.
+- Explicit permissions for new objects.
+- In-transaction integrity assertions.
+- Safe failure behaviour.
+
+### C. Read-only verification SQL
+
+Include checks for:
+
+- Expected tables and columns.
+- Correct data types.
+- Correct defaults and nullability.
+- Validated constraints.
+- Expected indexes.
+- RLS configuration.
+- Effective privileges.
+- Preservation of existing records.
+- Existing registration RPC compatibility.
+- Absence of unintended new roles.
+- Absence of Step 4 objects.
+
+### D. Migration guide
+
+Document:
+
+- Exact files and execution order.
+- Prerequisites.
+- Backup requirements.
+- Secure backup handling.
+- Restore-readiness verification.
+- Expected results.
+- Conditions requiring execution to stop.
+- Recovery before transaction commit.
+- Recovery after transaction commit.
+- Risks of restoring a backup after newer records have been created.
+- Required owner approval.
+- Application deployment ordering.
+- Free-tier considerations.
+
+Do not recommend automatic destructive rollback.
+
+### E. Shared data contracts
+
+Prepare isolated TypeScript contracts for new profile and resume information.
+
+Do not make new fields mandatory in existing GraduateProfile objects.
+
+### F. Validation and normalisation utilities
+
+Prepare isolated reusable functions.
+
+Do not wire them into active registration or profile update endpoints yet.
+
+### G. Automated tests
+
+Prepare tests for:
+
+- Valid academic stages.
+- Valid opportunity preferences.
+- Invalid enum values.
+- Optional academic dates.
+- CGPA and grading scale consistency.
+- Structured education entries.
+- Structured work experience.
+- Internship date handling.
+- Structured projects.
+- Activities and awards.
+- Detailed certifications.
+- Reference consent.
+- Unsafe URLs.
+- Excessive array lengths.
+- Excessive aggregate payload size.
+- Unexpected nested keys.
+- Duplicate entry IDs.
+- Legacy profile compatibility.
+- Missing and null fields.
+- Resume preference defaults.
+- Invalid resume preference values.
+- ATS-Friendly defaults.
+- Private information redaction contracts.
+- Existing Step 5B.1 regression coverage.
+
+## 19. Testing requirements
+
+Run:
+
+- npm run lint
+- npm test
+- npm run build
+
+Use existing dependencies.
+
+Do not install additional packages merely to complete the preparation.
+
+If an isolated local PostgreSQL environment is already available, test the proposed migration against synthetic data in that isolated environment.
+
+Do not connect migration tests to the live Supabase database.
+
+Where isolated SQL execution is unavailable, perform static review and clearly mark SQL execution as unverified.
+
+Do not claim that passing TypeScript tests proves that a PostgreSQL migration is valid.
+
+Distinguish:
+
+- Static source verification.
+- TypeScript validation.
+- Automated application tests.
+- Isolated database execution tests.
+- Live database verification.
+- Unverified functionality.
+
+## 20. Mandatory preservation requirements
+
+Preserve:
+
+- SaHARA branding and existing UI.
+- Graduate/Student terminology.
+- Existing internal graduate role.
+- All three dashboards.
+- Existing registration and authentication.
+- Confirm password.
+- Inline validation.
+- Login error placement.
+- Official social media links.
+- Interactive onboarding.
+- Existing demo isolation.
+- Owner-only profile editing.
+- Existing profile completion score weights.
+- Existing CEDeC analytics.
+- Existing employer verification.
+- Existing referral workflows.
+- Existing CSV export.
+- English and Bahasa Melayu support.
+
+Do not modify active frontend components during this preparation step unless explicitly approved later.
+
+## 21. Required completion report
+
+Provide a detailed report containing:
+
+A. Executive summary.
+
+B. Current source baseline and Git commit, if available.
+
+C. Verification of Step 5B.1 functionality.
+
+D. Exact files created and modified.
+
+E. Final proposed database architecture.
+
+F. Proposed columns, related tables, constraints and indexes.
+
+G. Reasons for any differences from the 18 proposed fields.
+
+H. Academic stage and opportunity preference contracts.
+
+I. Structured profile data contracts.
+
+J. Legacy profile compatibility strategy.
+
+K. Private photograph storage preparation.
+
+L. Professional reference privacy strategy.
+
+M. Resume preferences data contract.
+
+N. Role-based information visibility matrix.
+
+O. Existing API exposure risks and required future remediation.
+
+P. Migration SQL safety assessment.
+
+Q. Existing registration RPC compatibility.
+
+R. Existing database permission findings and proposed separate remediation.
+
+S. Actual TypeScript, automated test and build results.
+
+T. Isolated SQL execution results, if available.
+
+U. Remaining blockers and unverified functionality.
+
+V. Exact instructions for the project owner to complete Step 5B.3.
+
+W. Confirmation that no live database changes, storage bucket creation, paid services or deployments occurred.
+
+Include relevant source file paths and line numbers.
+
+Clearly identify all decisions requiring further owner approval.
+
+## 22. Final instruction
+
+Complete Step 5B.2 preparation only.
+
+Do not execute any live database migration.
+
+Do not activate new profile fields in production APIs.
+
+Do not begin Step 5B.3, Step 5C or subsequent features.
+
+Provide the completion report and wait for project owner review and explicit approval.

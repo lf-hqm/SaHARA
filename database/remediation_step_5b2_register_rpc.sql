@@ -1,0 +1,188 @@
+-- =============================================================================
+-- SaHARA — Step 5B.2 OPTIONAL SEPARATE REMEDIATION: Restore Atomic Registration RPC
+-- =============================================================================
+-- STATUS: OPTIONAL PROPOSAL — DO NOT EXECUTE WITHOUT EXPLICIT OWNER APPROVAL
+--
+-- Background (Section 16):
+--   Previous live database checks reported that `public.register_graduate_atomic`
+--   was absent from the hosted Supabase database, even though it is defined in
+--   `database/schema.sql:127-257` and `database/migration_2_0.sql:251-344`.
+--   When absent, `src/server/db.ts:1023-1048` falls back to two HTTP calls with
+--   compensating rollback; installing the RPC restores single-transaction
+--   PostgreSQL atomicity.
+--
+-- Safety guarantees:
+--   - Kept strictly SEPARATE from `database/migration_5b2_profile_foundation.sql`.
+--   - Uses `SECURITY INVOKER` (NEVER introduces an unreviewed SECURITY DEFINER).
+--   - Explicitly sets `SET search_path = public`.
+--   - Aborts immediately if ANY `public.register_graduate_atomic` function already
+--     exists, preventing silent overwrite of a live function definition.
+--   - Restricts EXECUTE exclusively to `service_role` (revoked from PUBLIC, anon,
+--     and authenticated).
+--   - 100% compatible with both pre-5B.2 and post-5B.2 `graduate_profiles` schemas
+--     because all Step 5B.2 columns are nullable or have safe defaults.
+-- =============================================================================
+
+BEGIN;
+
+SET LOCAL lock_timeout = '5s';
+SET LOCAL statement_timeout = '30s';
+SET LOCAL search_path = public;
+
+-- Fail safely if any register_graduate_atomic function already exists in public schema
+DO $$
+BEGIN
+  IF EXISTS (
+    SELECT 1
+    FROM pg_proc p
+    JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'public'
+      AND p.proname = 'register_graduate_atomic'
+  ) THEN
+    RAISE EXCEPTION 'Aborted: public.register_graduate_atomic already exists. Inspect its live definition before making any change.';
+  END IF;
+END $$;
+
+CREATE FUNCTION public.register_graduate_atomic(
+  p_user JSONB,
+  p_profile JSONB
+)
+RETURNS JSONB
+LANGUAGE plpgsql
+SECURITY INVOKER
+SET search_path = public
+AS $$
+DECLARE
+  v_user users%ROWTYPE;
+  v_profile graduate_profiles%ROWTYPE;
+BEGIN
+  IF COALESCE(p_user->>'role', '') <> 'graduate' THEN
+    RAISE EXCEPTION 'Only graduate accounts may be registered through register_graduate_atomic.'
+      USING ERRCODE = '42501';
+  END IF;
+
+  INSERT INTO users (
+    id,
+    email,
+    password_hash,
+    full_name,
+    role,
+    company_id,
+    pdpa_consent,
+    pdpa_consent_at,
+    created_at
+  )
+  VALUES (
+    p_user->>'id',
+    LOWER(TRIM(p_user->>'email')),
+    p_user->>'password_hash',
+    p_user->>'full_name',
+    'graduate',
+    NULL,
+    COALESCE((p_user->>'pdpa_consent')::BOOLEAN, FALSE),
+    NULLIF(p_user->>'pdpa_consent_at', '')::TIMESTAMPTZ,
+    COALESCE(NULLIF(p_user->>'created_at', '')::TIMESTAMPTZ, NOW())
+  )
+  RETURNING * INTO v_user;
+
+  INSERT INTO graduate_profiles (
+    id,
+    user_id,
+    full_name,
+    email,
+    phone,
+    institution,
+    faculty,
+    qualification_level,
+    programme,
+    graduation_year,
+    transcript_status,
+    technical_skills,
+    practical_skills,
+    soft_skills,
+    fyp_title,
+    fyp_summary,
+    fyp_not_applicable,
+    internship_org,
+    internship_role,
+    internship_summary,
+    internship_not_applicable,
+    certifications,
+    employment_status,
+    employment_status_updated_at,
+    preferred_field,
+    preferred_location,
+    availability,
+    experience_years,
+    expected_salary_rm,
+    languages,
+    portfolio_url,
+    career_summary,
+    account_consent,
+    employer_preview_consent,
+    completion_score,
+    updated_at
+  )
+  VALUES (
+    p_profile->>'id',
+    v_user.id,
+    p_profile->>'full_name',
+    LOWER(TRIM(p_profile->>'email')),
+    COALESCE(p_profile->>'phone', ''),
+    COALESCE(p_profile->>'institution', ''),
+    COALESCE(p_profile->>'faculty', ''),
+    COALESCE(p_profile->>'qualification_level', ''),
+    COALESCE(p_profile->>'programme', ''),
+    NULLIF(p_profile->>'graduation_year', '')::INTEGER,
+    COALESCE(p_profile->>'transcript_status', ''),
+    COALESCE(p_profile->'technical_skills', '[]'::jsonb),
+    COALESCE(p_profile->'practical_skills', '[]'::jsonb),
+    COALESCE(p_profile->'soft_skills', '[]'::jsonb),
+    COALESCE(p_profile->>'fyp_title', ''),
+    COALESCE(p_profile->>'fyp_summary', ''),
+    COALESCE((p_profile->>'fyp_not_applicable')::BOOLEAN, FALSE),
+    COALESCE(p_profile->>'internship_org', ''),
+    COALESCE(p_profile->>'internship_role', ''),
+    COALESCE(p_profile->>'internship_summary', ''),
+    COALESCE((p_profile->>'internship_not_applicable')::BOOLEAN, FALSE),
+    COALESCE(p_profile->'certifications', '[]'::jsonb),
+    COALESCE(p_profile->>'employment_status', ''),
+    NULLIF(p_profile->>'employment_status_updated_at', '')::TIMESTAMPTZ,
+    COALESCE(p_profile->>'preferred_field', ''),
+    COALESCE(p_profile->>'preferred_location', ''),
+    COALESCE(p_profile->>'availability', ''),
+    COALESCE(p_profile->>'experience_years', ''),
+    NULLIF(p_profile->>'expected_salary_rm', '')::INTEGER,
+    COALESCE(p_profile->'languages', '[]'::jsonb),
+    COALESCE(p_profile->>'portfolio_url', ''),
+    COALESCE(p_profile->>'career_summary', ''),
+    COALESCE((p_profile->>'account_consent')::BOOLEAN, FALSE),
+    COALESCE((p_profile->>'employer_preview_consent')::BOOLEAN, FALSE),
+    COALESCE(NULLIF(p_profile->>'completion_score', '')::INTEGER, 0),
+    COALESCE(NULLIF(p_profile->>'updated_at', '')::TIMESTAMPTZ, NOW())
+  )
+  RETURNING * INTO v_profile;
+
+  RETURN jsonb_build_object(
+    'user', to_jsonb(v_user) - 'password_hash',
+    'profile', to_jsonb(v_profile)
+  );
+END;
+$$;
+
+REVOKE ALL ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) FROM anon;
+REVOKE ALL ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) FROM authenticated;
+GRANT EXECUTE ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) TO service_role;
+
+DO $$
+BEGIN
+  IF NOT has_function_privilege('service_role', 'public.register_graduate_atomic(jsonb, jsonb)', 'EXECUTE')
+     OR has_function_privilege('anon', 'public.register_graduate_atomic(jsonb, jsonb)', 'EXECUTE')
+     OR has_function_privilege('authenticated', 'public.register_graduate_atomic(jsonb, jsonb)', 'EXECUTE')
+  THEN
+    RAISE EXCEPTION 'RPC remediation assertion failed: unexpected execute permissions on public.register_graduate_atomic.';
+  END IF;
+END $$;
+
+COMMIT;
