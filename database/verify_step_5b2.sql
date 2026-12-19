@@ -51,7 +51,7 @@ observed AS (
     a.attidentity AS actual_identity,
     CASE
       WHEN pg_get_expr(ad.adbin, ad.adrelid) IS NULL
-           OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ ()]+)?$' THEN NULL
+           OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ (),]+)?$' THEN NULL
       ELSE btrim(pg_get_expr(ad.adbin, ad.adrelid))
     END AS actual_default
   FROM expected_gp_cols e
@@ -85,8 +85,8 @@ SELECT
      AND o.actual_type = o.expected_type
      AND o.actual_not_null = o.expected_not_null
      AND o.actual_default IS NOT DISTINCT FROM o.expected_default
-     AND o.actual_generated = ''
-     AND o.actual_identity = ''
+     AND o.actual_generated = ''::pg_catalog."char"
+     AND o.actual_identity = ''::pg_catalog."char"
       THEN 'PASS'
     ELSE 'FAIL'
   END AS status
@@ -114,7 +114,7 @@ actual_priv_cols AS (
     a.attidentity AS actual_identity,
     CASE
       WHEN pg_get_expr(ad.adbin, ad.adrelid) IS NULL
-           OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ ()]+)?$' THEN NULL
+           OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ (),]+)?$' THEN NULL
       ELSE btrim(pg_get_expr(ad.adbin, ad.adrelid))
     END AS actual_default
   FROM pg_class c
@@ -141,7 +141,7 @@ SELECT
     WHEN e.column_name IS NULL OR a.column_name IS NULL THEN 'FAIL'
     WHEN a.actual_type <> e.expected_type THEN 'FAIL'
     WHEN a.actual_not_null IS DISTINCT FROM e.expected_not_null THEN 'FAIL'
-    WHEN a.actual_generated <> '' OR a.actual_identity <> '' THEN 'FAIL'
+    WHEN a.actual_generated IS DISTINCT FROM ''::pg_catalog."char" OR a.actual_identity IS DISTINCT FROM ''::pg_catalog."char" THEN 'FAIL'
     WHEN e.expected_default = 'now()' AND lower(COALESCE(a.actual_default, '')) NOT IN ('now()', 'current_timestamp') THEN 'FAIL'
     WHEN e.expected_default IS DISTINCT FROM 'now()' AND a.actual_default IS DISTINCT FROM e.expected_default THEN 'FAIL'
     ELSE 'PASS'
@@ -228,19 +228,19 @@ LEFT JOIN LATERAL (
   SELECT
     CASE
       WHEN con.contype = 'c' THEN (
-        SELECT ARRAY_AGG(a.attname ORDER BY a.attname)
+        SELECT ARRAY_AGG(a.attname::TEXT ORDER BY a.attname::TEXT)
         FROM unnest(con.conkey) AS k(attnum)
         JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
       )
       ELSE (
-        SELECT ARRAY_AGG(a.attname ORDER BY ord)
+        SELECT ARRAY_AGG(a.attname::TEXT ORDER BY ord)
         FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
         JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
       )
     END AS cols
 ) AS actual_cols ON con.oid IS NOT NULL
 LEFT JOIN LATERAL (
-  SELECT ARRAY_AGG(a.attname ORDER BY ord) AS ref_cols
+  SELECT ARRAY_AGG(a.attname::TEXT ORDER BY ord) AS ref_cols
   FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
   JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
 ) AS actual_ref_cols ON con.contype = 'f'
@@ -303,13 +303,13 @@ LEFT JOIN pg_class tbl ON tbl.oid = i.indrelid
 LEFT JOIN pg_am am ON am.oid = idx.relam
 LEFT JOIN LATERAL (
   SELECT
-    ARRAY_AGG(a.attname ORDER BY ord) AS cols,
+    ARRAY_AGG(a.attname::TEXT ORDER BY ord) AS cols,
     BOOL_AND(k.attnum > 0) AS all_plain_cols
   FROM unnest(i.indkey::SMALLINT[]) WITH ORDINALITY AS k(attnum, ord)
   LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
 ) AS idx_cols ON i.indexrelid IS NOT NULL
 LEFT JOIN LATERAL (
-  SELECT ARRAY_AGG(opc.opcname ORDER BY ord) AS opclasses
+  SELECT ARRAY_AGG(opc.opcname::TEXT ORDER BY ord) AS opclasses
   FROM unnest(i.indclass::OID[]) WITH ORDINALITY AS c(opcoid, ord)
   LEFT JOIN pg_opclass opc ON opc.oid = c.opcoid
 ) AS idx_opclasses ON i.indexrelid IS NOT NULL
@@ -522,8 +522,8 @@ SELECT
   CASE
     WHEN rc.formatted_type = 'text'
      AND rc.is_not_null = TRUE
-     AND rc.generated_kind = ''
-     AND rc.identity_kind = ''
+     AND rc.generated_kind = ''::pg_catalog."char"
+     AND rc.identity_kind = ''::pg_catalog."char"
      AND (SELECT COUNT(*) FROM parsed) = 1
      AND p.convalidated = TRUE
      AND array_length(p.conkey, 1) = 1

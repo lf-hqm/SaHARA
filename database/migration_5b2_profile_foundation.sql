@@ -1,5 +1,5 @@
 -- =============================================================================
--- SaHARA — Step 5B.2c: Additive Profile & Private Resume Foundation Migration
+-- SaHARA — Step 5B.3f.1: Additive Profile & Private Resume Foundation Migration
 -- =============================================================================
 -- STATUS: PREPARATION ONLY — DO NOT EXECUTE WITHOUT:
 --   1. Running `database/preflight_step_5b2.sql` (read-only) and confirming PASS.
@@ -69,8 +69,8 @@ DECLARE
   v_role_attnum SMALLINT;
   v_role_type TEXT;
   v_role_not_null BOOLEAN;
-  v_role_gen CHAR(1);
-  v_role_ident CHAR(1);
+  v_role_gen pg_catalog."char";
+  v_role_ident pg_catalog."char";
   v_role_con_count INTEGER;
   v_role_con_name TEXT;
   v_role_con_validated BOOLEAN;
@@ -136,8 +136,8 @@ BEGIN
       ek.tbl, ek.col,
       COALESCE(format_type(a.atttypid, a.atttypmod), 'MISSING'),
       COALESCE(a.attnotnull::TEXT, 'MISSING'),
-      COALESCE(NULLIF(a.attgenerated, ''), 'none'),
-      COALESCE(NULLIF(a.attidentity, ''), 'none')
+      CASE WHEN a.attnum IS NULL THEN 'MISSING' ELSE COALESCE(NULLIF(a.attgenerated::TEXT, ''), 'none') END,
+      CASE WHEN a.attnum IS NULL THEN 'MISSING' ELSE COALESCE(NULLIF(a.attidentity::TEXT, ''), 'none') END
     )
     FROM (
       VALUES
@@ -148,10 +148,10 @@ BEGIN
     LEFT JOIN pg_class c ON c.relname = ek.tbl AND c.relnamespace = 'public'::regnamespace
     LEFT JOIN pg_attribute a ON a.attrelid = c.oid AND a.attname = ek.col AND a.attnum > 0 AND NOT a.attisdropped
     WHERE a.attnum IS NULL
-       OR format_type(a.atttypid, a.atttypmod) <> 'text'
+       OR format_type(a.atttypid, a.atttypmod) IS DISTINCT FROM 'text'
        OR a.attnotnull IS DISTINCT FROM TRUE
-       OR a.attgenerated <> ''
-       OR a.attidentity <> ''
+       OR a.attgenerated IS DISTINCT FROM ''::pg_catalog."char"
+       OR a.attidentity IS DISTINCT FROM ''::pg_catalog."char"
   ) INTO v_bad_keys;
 
   IF array_length(v_bad_keys, 1) IS NOT NULL THEN
@@ -178,14 +178,15 @@ BEGIN
     AND NOT a.attisdropped;
 
   IF v_role_attnum IS NULL
-     OR v_role_type <> 'text'
+     OR v_role_type IS DISTINCT FROM 'text'
      OR v_role_not_null IS DISTINCT FROM TRUE
-     OR v_role_gen <> ''
-     OR v_role_ident <> ''
+     OR v_role_gen IS DISTINCT FROM ''::pg_catalog."char"
+     OR v_role_ident IS DISTINCT FROM ''::pg_catalog."char"
   THEN
     RAISE EXCEPTION 'Step 5B.2c aborted (DB5-001): public.users.role column definition is incompatible (type=%, not_null=%, gen=%, ident=%).',
       COALESCE(v_role_type, 'MISSING'), COALESCE(v_role_not_null::TEXT, 'MISSING'),
-      COALESCE(v_role_gen, '?'), COALESCE(v_role_ident, '?');
+      CASE WHEN v_role_attnum IS NULL THEN 'MISSING' ELSE COALESCE(NULLIF(v_role_gen::TEXT, ''), 'none') END,
+      CASE WHEN v_role_attnum IS NULL THEN 'MISSING' ELSE COALESCE(NULLIF(v_role_ident::TEXT, ''), 'none') END;
   END IF;
 
   SELECT COUNT(*) INTO v_role_con_count
@@ -211,7 +212,7 @@ BEGIN
       v_role_con_name;
   END IF;
 
-  IF array_length(v_role_con_key, 1) <> 1 THEN
+  IF array_length(v_role_con_key, 1) IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'Step 5B.2c aborted (DB5-001): users.role CHECK constraint "%" references additional columns (%).',
       v_role_con_name, v_role_raw_def;
   END IF;
@@ -641,8 +642,8 @@ DECLARE
   v_role_attnum SMALLINT;
   v_role_type TEXT;
   v_role_not_null BOOLEAN;
-  v_role_gen CHAR(1);
-  v_role_ident CHAR(1);
+  v_role_gen pg_catalog."char";
+  v_role_ident pg_catalog."char";
   v_role_con_count INTEGER;
   v_role_con_validated BOOLEAN;
   v_role_con_key SMALLINT[];
@@ -686,14 +687,14 @@ BEGIN
      AND NOT a.attisdropped
     LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
     WHERE a.attnum IS NULL
-       OR format_type(a.atttypid, a.atttypmod) <> spec.expected_type
+       OR format_type(a.atttypid, a.atttypmod) IS DISTINCT FROM spec.expected_type
        OR a.attnotnull IS DISTINCT FROM spec.expected_not_null
-       OR a.attgenerated <> ''
-       OR a.attidentity <> ''
+       OR a.attgenerated IS DISTINCT FROM ''::pg_catalog."char"
+       OR a.attidentity IS DISTINCT FROM ''::pg_catalog."char"
        OR (
          CASE
            WHEN pg_get_expr(ad.adbin, ad.adrelid) IS NULL
-                OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ ()]+)?$' THEN NULL
+                OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ (),]+)?$' THEN NULL
            ELSE btrim(pg_get_expr(ad.adbin, ad.adrelid))
          END
        ) IS DISTINCT FROM spec.expected_default
@@ -736,15 +737,15 @@ BEGIN
      AND NOT a.attisdropped
     LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
     WHERE a.attnum IS NULL
-       OR format_type(a.atttypid, a.atttypmod) <> spec.expected_type
+       OR format_type(a.atttypid, a.atttypmod) IS DISTINCT FROM spec.expected_type
        OR a.attnotnull IS DISTINCT FROM spec.expected_not_null
-       OR a.attgenerated <> ''
-       OR a.attidentity <> ''
+       OR a.attgenerated IS DISTINCT FROM ''::pg_catalog."char"
+       OR a.attidentity IS DISTINCT FROM ''::pg_catalog."char"
        OR (
          CASE
            WHEN spec.expected_default = 'now()' THEN lower(COALESCE(btrim(pg_get_expr(ad.adbin, ad.adrelid)), '')) NOT IN ('now()', 'current_timestamp')
            WHEN pg_get_expr(ad.adbin, ad.adrelid) IS NULL
-                OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ ()]+)?$' THEN spec.expected_default IS NOT NULL
+                OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ (),]+)?$' THEN spec.expected_default IS NOT NULL
            ELSE btrim(pg_get_expr(ad.adbin, ad.adrelid)) IS DISTINCT FROM spec.expected_default
          END
        )
@@ -800,19 +801,19 @@ BEGIN
       SELECT
         CASE
           WHEN con.contype = 'c' THEN (
-            SELECT ARRAY_AGG(a.attname ORDER BY a.attname)
+            SELECT ARRAY_AGG(a.attname::TEXT ORDER BY a.attname::TEXT)
             FROM unnest(con.conkey) AS k(attnum)
             JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
           )
           ELSE (
-            SELECT ARRAY_AGG(a.attname ORDER BY ord)
+            SELECT ARRAY_AGG(a.attname::TEXT ORDER BY ord)
             FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
             JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
           )
         END AS cols
     ) AS actual_cols ON TRUE
     LEFT JOIN LATERAL (
-      SELECT ARRAY_AGG(a.attname ORDER BY ord) AS ref_cols
+      SELECT ARRAY_AGG(a.attname::TEXT ORDER BY ord) AS ref_cols
       FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
       JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
     ) AS actual_ref_cols ON con.contype = 'f'
@@ -868,13 +869,13 @@ BEGIN
     LEFT JOIN pg_am am ON am.oid = idx.relam
     LEFT JOIN LATERAL (
       SELECT
-        ARRAY_AGG(a.attname ORDER BY ord) AS cols,
+        ARRAY_AGG(a.attname::TEXT ORDER BY ord) AS cols,
         BOOL_AND(k.attnum > 0) AS all_plain_cols
       FROM unnest(i.indkey::SMALLINT[]) WITH ORDINALITY AS k(attnum, ord)
       LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
     ) AS idx_cols ON i.indexrelid IS NOT NULL
     LEFT JOIN LATERAL (
-      SELECT ARRAY_AGG(opc.opcname ORDER BY ord) AS opclasses
+      SELECT ARRAY_AGG(opc.opcname::TEXT ORDER BY ord) AS opclasses
       FROM unnest(i.indclass::OID[]) WITH ORDINALITY AS c(opcoid, ord)
       LEFT JOIN pg_opclass opc ON opc.oid = c.opcoid
     ) AS idx_opclasses ON i.indexrelid IS NOT NULL
@@ -1042,11 +1043,14 @@ BEGIN
     AND NOT a.attisdropped;
 
   IF v_role_attnum IS NULL
-     OR v_role_type <> 'text'
+     OR v_role_type IS DISTINCT FROM 'text'
      OR v_role_not_null IS DISTINCT FROM TRUE
-     OR v_role_gen <> ''
-     OR v_role_ident <> '' THEN
-    RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-001): public.users.role column drifted unexpectedly.';
+     OR v_role_gen IS DISTINCT FROM ''::pg_catalog."char"
+     OR v_role_ident IS DISTINCT FROM ''::pg_catalog."char" THEN
+    RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-001): public.users.role column drifted unexpectedly (type=%, not_null=%, gen=%, ident=%).',
+      COALESCE(v_role_type, 'MISSING'), COALESCE(v_role_not_null::TEXT, 'MISSING'),
+      CASE WHEN v_role_attnum IS NULL THEN 'MISSING' ELSE COALESCE(NULLIF(v_role_gen::TEXT, ''), 'none') END,
+      CASE WHEN v_role_attnum IS NULL THEN 'MISSING' ELSE COALESCE(NULLIF(v_role_ident::TEXT, ''), 'none') END;
   END IF;
 
   SELECT COUNT(*) INTO v_role_con_count
@@ -1067,7 +1071,7 @@ BEGIN
     AND con.contype = 'c'
     AND v_role_attnum = ANY(con.conkey);
 
-  IF v_role_con_validated IS DISTINCT FROM TRUE OR array_length(v_role_con_key, 1) <> 1 THEN
+  IF v_role_con_validated IS DISTINCT FROM TRUE OR array_length(v_role_con_key, 1) IS DISTINCT FROM 1 THEN
     RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-001): public.users.role CHECK constraint validation or column binding drifted.';
   END IF;
 

@@ -1,4 +1,4 @@
-# SaHARA — Step 5B.3b.1 Database Migration, Verification & Recovery Guide (PG 17.12 Reconciled)
+# SaHARA — Step 5B.3f.1 Database Migration, Verification & Recovery Guide (PG 17.12 Runtime-Corrected)
 
 > **STATUS: PREPARATION ONLY — DO NOT EXECUTE AGAINST LIVE SUPABASE WITHOUT EXPLICIT PROJECT OWNER APPROVAL (STEP 5B.3)**
 >
@@ -6,7 +6,7 @@
 
 ---
 
-## 0. Verified Live Supabase Baseline & Step 5B.3b.1 Compatibility Reconciliation
+## 0. Verified Live Supabase Baseline & Compatibility Corrections (5B.3b.1 & 5B.3f.1)
 
 ### 0.1 Verified Live Read-Only Preflight Snapshot (PostgreSQL 17.12)
 The completed read-only live Supabase preflight confirmed:
@@ -26,6 +26,19 @@ The completed read-only live Supabase preflight confirmed:
    - Checked proposed index names against **all `pg_class` relation kinds** (not only `relkind IN ('i', 'I')`) to catch collisions with tables, views, sequences, or composite types in `public`.
    - Replaced `id LIKE '%\%'` (broken because `\` is PostgreSQL `LIKE`'s default escape character) with `position('\' IN id) > 0` alongside `position('/' IN id) > 0`, `position('..' IN id) > 0`, and `btrim(id) = ''`.
    - Hardened Migration Section `5g` post-DDL role constraint re-assertion to perform the full canonical check matching Section `1d`.
+
+### 0.3 Step 5B.3f.1 Confirmed PostgreSQL 17.12 Runtime Finding & Catalog-Type Audit Fixes
+During isolated local PostgreSQL 17.12 testing (`sahara_test`), after `remediation_step_5b2_existing_table_privileges.sql` and `remediation_step_5b2_register_rpc.sql` both succeeded and verified cleanly, `migration_5b2_profile_foundation.sql` aborted in Section `1d` (`DB5-001`) with:
+`Step 5B.2c aborted (DB5-001): public.users.role column definition is incompatible (type=text, not_null=true, gen=, ident=).`
+
+1. **Confirmed Root Cause (`CHAR(1)` vs `pg_catalog."char"`)**:
+   - `pg_attribute.attgenerated` and `pg_attribute.attidentity` use PostgreSQL's internal 1-byte `pg_catalog."char"` type, NOT SQL `CHAR(1)` (`bpchar(1)`).
+   - Declaring `v_role_gen CHAR(1)` and `v_role_ident CHAR(1)` in Section 1 (lines 72–73) AND Section 5g (lines 644–645) caused `v_role_gen <> ''` and `v_role_ident <> ''` to evaluate to `TRUE` on normal non-generated, non-identity columns (`attgenerated::char(1) <> ''` is `TRUE` while `attgenerated <> ''` is `FALSE`).
+   - **Fix**: Replaced both variable declaration pairs with `pg_catalog."char"`, switched comparisons to explicit NULL-safe `IS DISTINCT FROM ''::pg_catalog."char"`, and applied consistent `pg_catalog."char"` comparisons across `preflight_step_5b2.sql`, `migration_5b2_profile_foundation.sql`, and `verify_step_5b2.sql`.
+2. **Additional Catalog-Type Runtime Defects Caught & Fixed During Full Audit**:
+   - **`name[]` vs `text[]` array equality mismatch (`ARRAY_AGG`)**: In `migration_5b2_profile_foundation.sql` (Sections `5c` & `5d`) and `verify_step_5b2.sql` (Verifies `03` & `04`), `ARRAY_AGG(a.attname ...)` and `ARRAY_AGG(opc.opcname ...)` return `name[]`, whereas expected column/opclass arrays are `text[]`. PostgreSQL's polymorphic `=(anyarray, anyarray)` operator used by `IS DISTINCT FROM` raises `ERROR: operator does not exist: name[] = text[]`. Fixed all 10 `ARRAY_AGG` sites to cast `a.attname::TEXT` and `opc.opcname::TEXT`.
+   - **1-byte diagnostic truncation (`COALESCE(NULLIF(a.attgenerated, ''), 'none')`)**: In `migration_5b2_profile_foundation.sql` Section `1c`, `NULLIF(a.attgenerated, '')` returned `pg_catalog."char"`, coercing `'none'` to 1-byte `'n'`. Fixed to `COALESCE(NULLIF(a.attgenerated::TEXT, ''), 'none')` (and matching `v_role_gen::TEXT` / `v_role_ident::TEXT` formatting in Sections `1d` & `5g`).
+   - **Defensive `NULL::numeric(5,2)` default regex**: Expanded `^NULL(::[a-z0-9_ ()]+)?$` to `^NULL(::[a-z0-9_ (),]+)?$` in `migration_5b2_profile_foundation.sql` (Sections `5a` & `5b`) and `verify_step_5b2.sql` (Verifies `01` & `02`).
 
 ---
 
@@ -316,6 +329,63 @@ SQL
     In a copy of the migration inside `sahara_test_rollback`, intentionally inject a failing assertion in Section 5 (e.g., `RAISE EXCEPTION 'simulated assertion failure';`) and run -> confirm `graduate_private_profiles` and all 15 columns do NOT exist afterward (full atomic rollback).
 16. **Test 16 — Safe behaviour when migration is executed a second time (Strict One-Time Policy)**:
     Re-run `database/migration_5b2_profile_foundation.sql` against `sahara_test_clean` -> MUST abort immediately in Section `1e` (`DB5-002/DB5-008`), roll back cleanly, and leave existing synthetic records and schema completely intact (`verify_step_5b2.sql` still passes 100%).
+
+### 9.1 Step 5B.3f.1 Local PostgreSQL 17.12 Regression Test SQL (`DB5-001` & Catalog-Type Compatibility)
+
+Run against a **disposable local PostgreSQL 17.12 database** (e.g., `sahara_test_reg`, NEVER live Supabase) to verify all 9 required regression cases after applying the Step 5B.3f.1 fix:
+
+```bash
+# 1. Fresh baseline database (normal text NOT NULL users.role passes DB5-001, migration + verify succeed, repeat run refused)
+dropdb --if-exists sahara_test_reg && createdb sahara_test_reg
+psql -v ON_ERROR_STOP=1 -d sahara_test_reg -f database/schema.sql
+psql -v ON_ERROR_STOP=1 -d sahara_test_reg -f database/preflight_step_5b2.sql
+psql -v ON_ERROR_STOP=1 -d sahara_test_reg -f database/migration_5b2_profile_foundation.sql
+psql -v ON_ERROR_STOP=1 -d sahara_test_reg -f database/verify_step_5b2.sql
+# Repeat run MUST fail cleanly in Section 1e (strict one-time protection):
+psql -v ON_ERROR_STOP=1 -d sahara_test_reg -f database/migration_5b2_profile_foundation.sql || echo "EXPECTED: repeat run rejected"
+```
+
+```sql
+-- 2. Isolated negative regression matrix on disposable clones (run each inside a fresh DB loaded with database/schema.sql,
+--    then run database/migration_5b2_profile_foundation.sql and confirm DB5-001 abort + clean rollback):
+
+-- Case A: Generated column on public.users.role -> MUST BE REJECTED by DB5-001 (gen=s)
+ALTER TABLE public.users DROP COLUMN role;
+ALTER TABLE public.users ADD COLUMN role TEXT NOT NULL GENERATED ALWAYS AS ('graduate') STORED
+  CHECK (role IN ('graduate', 'cedec_admin', 'employer'));
+
+-- Case B: Identity column on public.users.role (numeric identity) -> MUST BE REJECTED by DB5-001 (type=integer, ident=a)
+ALTER TABLE public.users DROP COLUMN role;
+ALTER TABLE public.users ADD COLUMN role INTEGER GENERATED ALWAYS AS IDENTITY;
+
+-- Case C: Incompatible data type (VARCHAR(50)) -> MUST BE REJECTED by DB5-001 (type=character varying(50))
+ALTER TABLE public.users ALTER COLUMN role TYPE VARCHAR(50);
+
+-- Case D: Nullable required column -> MUST BE REJECTED by DB5-001 (not_null=false)
+ALTER TABLE public.users ALTER COLUMN role DROP NOT NULL;
+
+-- Case E: Missing column -> MUST BE REJECTED by DB5-001 (type=MISSING, not_null=MISSING, gen=MISSING, ident=MISSING)
+ALTER TABLE public.users DROP COLUMN role;
+
+-- Case F: Exact three-role CHECK constraint altered (extra role) -> MUST BE REJECTED by DB5-001
+ALTER TABLE public.users DROP CONSTRAINT users_role_check;
+ALTER TABLE public.users ADD CONSTRAINT users_role_check
+  CHECK (role IN ('graduate', 'cedec_admin', 'employer', 'super_admin'));
+
+-- Direct catalog-type diagnostic check (run on clean baseline DB):
+SELECT
+  a.attname,
+  pg_typeof(a.attgenerated) AS gen_type,
+  pg_typeof(a.attidentity) AS ident_type,
+  (a.attgenerated IS DISTINCT FROM ''::pg_catalog."char") AS gen_is_non_empty,
+  (a.attidentity  IS DISTINCT FROM ''::pg_catalog."char") AS ident_is_non_empty
+FROM pg_attribute a
+WHERE a.attrelid = 'public.users'::regclass
+  AND a.attname = 'role'
+  AND a.attnum > 0
+  AND NOT a.attisdropped;
+-- Expected: gen_type = "char", ident_type = "char", gen_is_non_empty = false, ident_is_non_empty = false
+```
 
 ---
 

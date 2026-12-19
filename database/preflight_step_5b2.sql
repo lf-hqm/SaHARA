@@ -180,8 +180,9 @@ SELECT
   pc.raw_def AS raw_constraint_definition,
   CASE
     WHEN rc.table_oid IS NULL THEN 'FAIL'
-    WHEN rc.formatted_type <> 'text' OR rc.is_not_null IS DISTINCT FROM TRUE
-         OR rc.generated_kind <> '' OR rc.identity_kind <> '' THEN 'FAIL'
+    WHEN rc.formatted_type IS DISTINCT FROM 'text' OR rc.is_not_null IS DISTINCT FROM TRUE
+         OR rc.generated_kind IS DISTINCT FROM ''::pg_catalog."char"
+         OR rc.identity_kind IS DISTINCT FROM ''::pg_catalog."char" THEN 'FAIL'
     WHEN (SELECT COUNT(*) FROM parsed_checks) <> 1 THEN 'FAIL'
     WHEN pc.convalidated IS DISTINCT FROM TRUE THEN 'FAIL'
     WHEN array_length(pc.conkey, 1) <> 1 THEN 'FAIL'
@@ -216,7 +217,8 @@ SELECT
     WHEN a.attnum IS NULL THEN 'FAIL'
     WHEN format_type(a.atttypid, a.atttypmod) <> ek.expected_type THEN 'FAIL'
     WHEN a.attnotnull IS DISTINCT FROM ek.expected_not_null THEN 'FAIL'
-    WHEN a.attgenerated <> '' OR a.attidentity <> '' THEN 'FAIL'
+    WHEN a.attgenerated IS DISTINCT FROM ''::pg_catalog."char"
+         OR a.attidentity IS DISTINCT FROM ''::pg_catalog."char" THEN 'FAIL'
     ELSE 'PASS'
   END AS status
 FROM expected_keys ek
