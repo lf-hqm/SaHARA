@@ -1,26 +1,33 @@
 -- =============================================================================
--- SaHARA — Step 5B.2 OPTIONAL SEPARATE REMEDIATION: Restore Atomic Registration RPC
+-- SaHARA — Step 5B.2c OPTIONAL SEPARATE REMEDIATION: Restore Atomic Registration RPC
 -- =============================================================================
 -- STATUS: OPTIONAL PROPOSAL — DO NOT EXECUTE WITHOUT EXPLICIT OWNER APPROVAL
 --
--- Background (Section 16):
+-- Background (Section 17):
 --   Previous live database checks reported that `public.register_graduate_atomic`
 --   was absent from the hosted Supabase database, even though it is defined in
 --   `database/schema.sql:127-257` and `database/migration_2_0.sql:251-344`.
 --   When absent, `src/server/db.ts:1023-1048` falls back to two HTTP calls with
 --   compensating rollback; installing the RPC restores single-transaction
---   PostgreSQL atomicity.
+--   PostgreSQL atomicity without modifying active backend fallback code.
 --
 -- Safety guarantees:
 --   - Kept strictly SEPARATE from `database/migration_5b2_profile_foundation.sql`.
---   - Uses `SECURITY INVOKER` (NEVER introduces an unreviewed SECURITY DEFINER).
---   - Explicitly sets `SET search_path = public`.
+--   - Run ONLY after `database/preflight_step_5b2.sql` (Check 13) confirms
+--     `public.register_graduate_atomic` is absent.
 --   - Aborts immediately if ANY `public.register_graduate_atomic` function already
---     exists, preventing silent overwrite of a live function definition.
---   - Restricts EXECUTE exclusively to `service_role` (revoked from PUBLIC, anon,
---     and authenticated).
---   - 100% compatible with both pre-5B.2 and post-5B.2 `graduate_profiles` schemas
---     because all Step 5B.2 columns are nullable or have safe defaults.
+--     exists (reporting its signature, security mode, and EXECUTE privileges) —
+--     NEVER overwrites an existing live function.
+--   - Uses `SECURITY INVOKER` (NEVER introduces `SECURITY DEFINER`).
+--   - Explicitly sets `SET search_path = public` AND schema-qualifies all table
+--     references (`public.users`, `public.graduate_profiles`).
+--   - Preserves exact signature `(p_user JSONB, p_profile JSONB) RETURNS JSONB`,
+--     graduate-only role enforcement, no role escalation (`role = 'graduate'`,
+--     `company_id = NULL`), no mass assignment of protected fields, existing
+--     scrypt password_hash persistence (redacted from return JSON), consent
+--     fields, and full compatibility with both pre-5B.2 and post-5B.2 columns.
+--   - Revokes EXECUTE from PUBLIC, anon, authenticated; grants EXECUTE ONLY to
+--     `service_role` (without GRANT OPTION) and verifies effective privileges.
 -- =============================================================================
 
 BEGIN;
@@ -29,19 +36,61 @@ SET LOCAL lock_timeout = '5s';
 SET LOCAL statement_timeout = '30s';
 SET LOCAL search_path = public;
 
--- Fail safely if any register_graduate_atomic function already exists in public schema
+-- -----------------------------------------------------------------------------
+-- SECTION 1: STRICT PRECONDITIONS (Abort safely if any function already exists)
+-- -----------------------------------------------------------------------------
 DO $$
+DECLARE
+  v_existing_summary TEXT;
+  v_missing_tables TEXT[];
 BEGIN
-  IF EXISTS (
-    SELECT 1
-    FROM pg_proc p
-    JOIN pg_namespace n ON n.oid = p.pronamespace
-    WHERE n.nspname = 'public'
-      AND p.proname = 'register_graduate_atomic'
-  ) THEN
-    RAISE EXCEPTION 'Aborted: public.register_graduate_atomic already exists. Inspect its live definition before making any change.';
+  SELECT ARRAY(
+    SELECT req_tbl
+    FROM unnest(ARRAY['users', 'graduate_profiles']) AS req_tbl
+    WHERE NOT EXISTS (
+      SELECT 1
+      FROM pg_class c
+      JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = req_tbl AND c.relkind = 'r'
+    )
+  ) INTO v_missing_tables;
+
+  IF array_length(v_missing_tables, 1) IS NOT NULL THEN
+    RAISE EXCEPTION 'RPC restoration aborted: missing required baseline table(s): %',
+      array_to_string(v_missing_tables, ', ');
+  END IF;
+
+  SELECT string_agg(
+    format(
+      'public.%s(%s) RETURNS %s [secdef=%s, config=%s, public_exec=%s, anon_exec=%s, auth_exec=%s, service_exec=%s]',
+      p.proname,
+      pg_get_function_identity_arguments(p.oid),
+      pg_get_function_result(p.oid),
+      p.prosecdef,
+      COALESCE(array_to_string(p.proconfig, ','), 'none'),
+      has_function_privilege('public', p.oid, 'EXECUTE'),
+      has_function_privilege('anon', p.oid, 'EXECUTE'),
+      has_function_privilege('authenticated', p.oid, 'EXECUTE'),
+      has_function_privilege('service_role', p.oid, 'EXECUTE')
+    ),
+    '; '
+  ) INTO v_existing_summary
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public'
+    AND p.proname = 'register_graduate_atomic';
+
+  IF v_existing_summary IS NOT NULL THEN
+    RAISE EXCEPTION 'RPC restoration aborted: public.register_graduate_atomic already exists (%). Inspect its live definition and privileges before making any change; never overwrite automatically.',
+      v_existing_summary;
   END IF;
 END $$;
+
+-- -----------------------------------------------------------------------------
+-- SECTION 2: CREATE ATOMIC GRADUATE REGISTRATION FUNCTION (SECURITY INVOKER)
+-- -----------------------------------------------------------------------------
+-- Matches `database/schema.sql:127-252` and `database/migration_2_0.sql:251-339`
+-- with explicit schema qualification on `public.users` and `public.graduate_profiles`.
 
 CREATE FUNCTION public.register_graduate_atomic(
   p_user JSONB,
@@ -53,15 +102,15 @@ SECURITY INVOKER
 SET search_path = public
 AS $$
 DECLARE
-  v_user users%ROWTYPE;
-  v_profile graduate_profiles%ROWTYPE;
+  v_user public.users%ROWTYPE;
+  v_profile public.graduate_profiles%ROWTYPE;
 BEGIN
   IF COALESCE(p_user->>'role', '') <> 'graduate' THEN
     RAISE EXCEPTION 'Only graduate accounts may be registered through register_graduate_atomic.'
       USING ERRCODE = '42501';
   END IF;
 
-  INSERT INTO users (
+  INSERT INTO public.users (
     id,
     email,
     password_hash,
@@ -85,7 +134,7 @@ BEGIN
   )
   RETURNING * INTO v_user;
 
-  INSERT INTO graduate_profiles (
+  INSERT INTO public.graduate_profiles (
     id,
     user_id,
     full_name,
@@ -170,19 +219,56 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) FROM PUBLIC;
-REVOKE ALL ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) FROM anon;
-REVOKE ALL ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) FROM authenticated;
+-- -----------------------------------------------------------------------------
+-- SECTION 3: LEAST-PRIVILEGE EXECUTE GRANTS
+-- -----------------------------------------------------------------------------
+REVOKE ALL ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) FROM PUBLIC, anon, authenticated, service_role;
 GRANT EXECUTE ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) TO service_role;
 
+-- -----------------------------------------------------------------------------
+-- SECTION 4: IN-TRANSACTION VERIFICATION ASSERTIONS (Signature, Security, ACLs)
+-- -----------------------------------------------------------------------------
 DO $$
+DECLARE
+  v_fn_oid OID := 'public.register_graduate_atomic(jsonb, jsonb)'::regprocedure;
+  v_secdef BOOLEAN;
+  v_config TEXT[];
+  v_return_type TEXT;
+  v_role TEXT;
 BEGIN
-  IF NOT has_function_privilege('service_role', 'public.register_graduate_atomic(jsonb, jsonb)', 'EXECUTE')
-     OR has_function_privilege('anon', 'public.register_graduate_atomic(jsonb, jsonb)', 'EXECUTE')
-     OR has_function_privilege('authenticated', 'public.register_graduate_atomic(jsonb, jsonb)', 'EXECUTE')
-  THEN
-    RAISE EXCEPTION 'RPC remediation assertion failed: unexpected execute permissions on public.register_graduate_atomic.';
+  SELECT p.prosecdef, p.proconfig, pg_get_function_result(p.oid)
+  INTO v_secdef, v_config, v_return_type
+  FROM pg_proc p
+  WHERE p.oid = v_fn_oid;
+
+  IF v_secdef IS DISTINCT FROM FALSE THEN
+    RAISE EXCEPTION 'RPC restoration assertion failed: public.register_graduate_atomic must be SECURITY INVOKER.';
   END IF;
+
+  IF v_return_type IS DISTINCT FROM 'jsonb' THEN
+    RAISE EXCEPTION 'RPC restoration assertion failed: expected JSONB return type, got %.', COALESCE(v_return_type, 'NULL');
+  END IF;
+
+  IF v_config IS NULL OR NOT ('search_path=public' = ANY(v_config)) THEN
+    RAISE EXCEPTION 'RPC restoration assertion failed: explicit search_path=public is missing from proconfig (%).',
+      COALESCE(array_to_string(v_config, ', '), 'NULL');
+  END IF;
+
+  IF NOT has_function_privilege('service_role', v_fn_oid, 'EXECUTE') THEN
+    RAISE EXCEPTION 'RPC restoration assertion failed: service_role missing required EXECUTE privilege.';
+  END IF;
+
+  IF has_function_privilege('service_role', v_fn_oid, 'EXECUTE WITH GRANT OPTION') THEN
+    RAISE EXCEPTION 'RPC restoration assertion failed: service_role unexpectedly holds EXECUTE WITH GRANT OPTION.';
+  END IF;
+
+  FOREACH v_role IN ARRAY ARRAY['public', 'anon', 'authenticated']
+  LOOP
+    IF has_function_privilege(v_role, v_fn_oid, 'EXECUTE') THEN
+      RAISE EXCEPTION 'RPC restoration assertion failed: role "%" retains effective EXECUTE privilege on public.register_graduate_atomic.',
+        v_role;
+    END IF;
+  END LOOP;
 END $$;
 
 COMMIT;

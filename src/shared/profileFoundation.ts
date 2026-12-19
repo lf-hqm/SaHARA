@@ -375,7 +375,10 @@ function validateSafeWebUrl(
 // 2. Private Profile Photograph Path Validator (Step 5F Contract)
 // ---------------------------------------------------------------------------
 
-export function validateProfilePhotoPath(raw: unknown): ValidationResult<string | null> {
+export function validateProfilePhotoPath(
+  raw: unknown,
+  expectedGraduateId?: string
+): ValidationResult<string | null> {
   if (raw === undefined || raw === null || raw === '') {
     return { valid: true, value: null };
   }
@@ -396,21 +399,61 @@ export function validateProfilePhotoPath(raw: unknown): ValidationResult<string 
       error: 'Profile photo storage reference exceeds maximum length.',
     };
   }
+
+  // Reject URLs, signed URLs, data/base64 URIs, traversal, backslashes, absolute paths, and SVG
   if (
     /^(https?:|data:|blob:|file:|\/)/i.test(trimmed) ||
+    trimmed.includes('://') ||
     trimmed.includes('..') ||
     trimmed.includes('\\') ||
+    trimmed.includes('?') ||
+    trimmed.includes('#') ||
     /^[A-Za-z]:/.test(trimmed) ||
-    /\.svg$/i.test(trimmed) ||
-    !PRIVATE_PHOTO_STORAGE_CONTRACT.pathPattern.test(trimmed)
+    /\.svg$/i.test(trimmed)
   ) {
     return {
       valid: false,
       field: 'profile_photo_path',
       error:
-        'Profile photo path must be a server-controlled private storage reference (JPEG, PNG, or WebP) and never a URL, base64 image, SVG, or local file path.',
+        'Profile photo path must be a server-controlled private storage reference (JPEG, PNG, or WebP) and never a URL, signed URL, base64 image, SVG, or local file path.',
     };
   }
+
+  // Validate exact 3-segment structure: graduates/{graduate_id}/{server_generated_filename}.{ext}
+  const segments = trimmed.split('/');
+  if (
+    segments.length !== PRIVATE_PHOTO_STORAGE_CONTRACT.expectedSegmentCount ||
+    segments[0] !== PRIVATE_PHOTO_STORAGE_CONTRACT.rootPrefix ||
+    segments[1].length === 0 ||
+    !PRIVATE_PHOTO_STORAGE_CONTRACT.filenamePattern.test(segments[2])
+  ) {
+    return {
+      valid: false,
+      field: 'profile_photo_path',
+      error:
+        'Profile photo path must match graduates/{graduate_id}/{filename}.{jpg|jpeg|png|webp} with no nested directories.',
+    };
+  }
+
+  // DB5-007: Owner-bound verification via direct equality (NEVER interpolate graduate_id into RegExp)
+  if (expectedGraduateId !== undefined) {
+    const cleanOwnerId = expectedGraduateId.trim();
+    if (!cleanOwnerId || cleanOwnerId.includes('/') || cleanOwnerId.includes('\\') || cleanOwnerId.includes('..')) {
+      return {
+        valid: false,
+        field: 'profile_photo_path',
+        error: 'Expected graduate identifier is invalid for photo path ownership verification.',
+      };
+    }
+    if (segments[1] !== cleanOwnerId) {
+      return {
+        valid: false,
+        field: 'profile_photo_path',
+        error: 'Profile photo path does not belong to the specified graduate profile.',
+      };
+    }
+  }
+
   return { valid: true, value: trimmed };
 }
 
@@ -2285,11 +2328,78 @@ function pickAllowedKeys<T extends Record<string, unknown>>(
   return projected;
 }
 
+const EMBEDDED_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const EMBEDDED_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()]+/gi;
+const EMBEDDED_PHONE_RE = /(?:\+?6?0[\s-]?)?0?1[0-9][\s-]?\d{3,4}[\s-]?\d{4}\b|\b\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b/g;
+
+/**
+ * Strips accidental embedded contact details (emails, phone numbers) and external
+ * URLs from nested free-text fields before returning a masked employer preview.
+ */
+export function redactNestedTextForEmployerMasked(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .replace(EMBEDDED_EMAIL_RE, '[redacted-email]')
+    .replace(EMBEDDED_URL_RE, '[redacted-link]')
+    .replace(EMBEDDED_PHONE_RE, '[redacted-phone]');
+}
+
+/**
+ * Explicitly redacts sensitive nested properties inside structured JSONB arrays
+ * (`projects`, `activities_awards`, `detailed_certifications`) for masked employer
+ * previews (Section 18). Top-level allowlists alone are NOT sufficient because
+ * nested JSONB objects may carry direct URLs, credential IDs, or contact strings.
+ */
+export function redactStructuredFieldsForEmployerMasked(
+  maskedRecord: Record<string, unknown>
+): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...maskedRecord };
+
+  if (Array.isArray(out.projects)) {
+    out.projects = (out.projects as ProjectEntry[]).map((project) => ({
+      ...project,
+      description: redactNestedTextForEmployerMasked(project.description || ''),
+      highlights: Array.isArray(project.highlights)
+        ? project.highlights.map((h) => redactNestedTextForEmployerMasked(String(h)))
+        : [],
+      // Direct project/repository URLs can identify the candidate and are stripped in masked previews
+      url: '',
+    }));
+  }
+
+  if (Array.isArray(out.activities_awards)) {
+    out.activities_awards = (out.activities_awards as ActivityAwardEntry[]).map((act) => ({
+      ...act,
+      description: redactNestedTextForEmployerMasked(act.description || ''),
+      achievement: redactNestedTextForEmployerMasked(act.achievement || ''),
+    }));
+  }
+
+  if (Array.isArray(out.detailed_certifications)) {
+    out.detailed_certifications = (out.detailed_certifications as DetailedCertificationEntry[]).map(
+      (cert) => ({
+        ...cert,
+        // Credential IDs and verification URLs can expose candidate identity/accounts
+        credential_id: '',
+        credential_url: '',
+      })
+    );
+  }
+
+  if (typeof out.headline === 'string') {
+    out.headline = redactNestedTextForEmployerMasked(out.headline);
+  }
+
+  return out;
+}
+
 /**
  * Projects a graduate profile using strict role-specific field allowlists.
  * - Unauthenticated ('public') callers receive `null`.
  * - 'employer_masked' requires `employer_preview_consent === true`, excludes direct
- *   contact/social links/current_location, and masks email & phone.
+ *   contact/social links/current_location, excludes CGPA/additional_education/
+ *   work_experiences (which require additional consent or an authorised referral),
+ *   applies nested JSONB redaction, and masks email & phone.
  * - Non-owner callers NEVER receive `professional_references`, `profile_photo_path`,
  *   or `resume_preferences`, even if accidentally attached to an input object.
  */
@@ -2319,7 +2429,9 @@ export function projectProfileForRole(
   if (!profile.employer_preview_consent) {
     return null;
   }
-  const masked = pickAllowedKeys(record, EMPLOYER_MASKED_PROFILE_ALLOWLIST);
+  const masked = redactStructuredFieldsForEmployerMasked(
+    pickAllowedKeys(record, EMPLOYER_MASKED_PROFILE_ALLOWLIST)
+  );
   masked.email = maskEmail(profile.email);
   masked.phone = maskPhone(profile.phone);
   masked.portfolio_url = '';

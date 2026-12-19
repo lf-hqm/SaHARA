@@ -1,105 +1,221 @@
 -- =============================================================================
--- SaHARA — Step 5B.2: Read-Only Post-Migration Verification SQL
+-- SaHARA — Step 5B.2c: Read-Only Post-Migration Verification SQL (Revised)
 -- =============================================================================
 -- Purpose:
---   Verify that `database/migration_5b2_profile_foundation.sql` completed
---   accurately and safely, without modifying existing records, roles, or
---   introducing unintended privileges or Step 4 objects.
+--   Independently verify the final PostgreSQL database state after executing
+--   `database/migration_5b2_profile_foundation.sql` (Step 5B.3).
 --
 -- Safety guarantees:
---   - Strictly READ-ONLY (SELECT statements only).
+--   - Wrapped in an explicit READ ONLY transaction (`BEGIN TRANSACTION READ ONLY`).
+--   - Zero DDL, zero DML, zero temporary tables, zero state modifications.
 --   - Returns ONLY schema metadata, privilege metadata, and aggregate counts.
---   - NEVER exposes real user personal information or password hashes.
+--   - NEVER exposes personal user data, emails, phone numbers, or password hashes.
+--   - Clearly distinguishes CRITICAL failures (`severity = 'CRITICAL'`,
+--     `status = 'FAIL'`) from non-blocking observations (`severity = 'INFO'`,
+--     `status = 'INFO'` or `'REVIEW'`).
+--   - Does NOT require the optional `register_graduate_atomic` RPC restoration
+--     to have already occurred; reports its presence/absence separately as INFO.
 -- =============================================================================
 
--- 1. Verify all 15 new columns on public.graduate_profiles (types, nullability, defaults)
-WITH expected_gp_cols(column_name, expected_type, expected_nullable) AS (
-  VALUES
-    ('academic_stage', 'text', 'YES'),
-    ('opportunity_preference', 'text', 'YES'),
-    ('expected_graduation_month', 'text', 'YES'),
-    ('cgpa', 'numeric', 'YES'),
-    ('cgpa_scale', 'numeric', 'YES'),
-    ('headline', 'text', 'YES'),
-    ('current_location', 'text', 'YES'),
-    ('linkedin_url', 'text', 'YES'),
-    ('github_url', 'text', 'YES'),
-    ('other_links', 'jsonb', 'NO'),
-    ('additional_education', 'jsonb', 'NO'),
-    ('work_experiences', 'jsonb', 'NO'),
-    ('projects', 'jsonb', 'NO'),
-    ('activities_awards', 'jsonb', 'NO'),
-    ('detailed_certifications', 'jsonb', 'NO')
-)
-SELECT
-  '1_verify_graduate_profiles_columns' AS check_section,
-  e.column_name,
-  c.data_type AS actual_type,
-  c.is_nullable AS actual_nullable,
-  c.column_default AS actual_default,
-  (c.data_type = e.expected_type AND c.is_nullable = e.expected_nullable) AS passed
-FROM expected_gp_cols e
-LEFT JOIN information_schema.columns c
-  ON c.table_schema = 'public'
- AND c.table_name = 'graduate_profiles'
- AND c.column_name = e.column_name
-ORDER BY e.column_name;
+BEGIN TRANSACTION READ ONLY;
 
--- 2. Verify public.graduate_private_profiles table columns (types, nullability, defaults)
-WITH expected_priv_cols(column_name, expected_type, expected_nullable) AS (
+-- -----------------------------------------------------------------------------
+-- VERIFY 01 (CRITICAL): Exact 15 New Columns on public.graduate_profiles (DB5-002)
+-- -----------------------------------------------------------------------------
+WITH expected_gp_cols(column_name, expected_type, expected_not_null, expected_default) AS (
   VALUES
-    ('graduate_id', 'text', 'NO'),
-    ('user_id', 'text', 'NO'),
-    ('professional_references', 'jsonb', 'NO'),
-    ('profile_photo_path', 'text', 'YES'),
-    ('resume_preferences', 'jsonb', 'NO'),
-    ('updated_at', 'timestamp with time zone', 'NO')
+    ('academic_stage',            'text',         FALSE, NULL),
+    ('opportunity_preference',    'text',         FALSE, NULL),
+    ('expected_graduation_month', 'text',         FALSE, NULL),
+    ('cgpa',                      'numeric(5,2)', FALSE, NULL),
+    ('cgpa_scale',                'numeric(5,2)', FALSE, NULL),
+    ('headline',                  'text',         FALSE, '''''::text'),
+    ('current_location',          'text',         FALSE, '''''::text'),
+    ('linkedin_url',              'text',         FALSE, '''''::text'),
+    ('github_url',                'text',         FALSE, '''''::text'),
+    ('other_links',               'jsonb',        TRUE,  '''[]''::jsonb'),
+    ('additional_education',      'jsonb',        TRUE,  '''[]''::jsonb'),
+    ('work_experiences',          'jsonb',        TRUE,  '''[]''::jsonb'),
+    ('projects',                  'jsonb',        TRUE,  '''[]''::jsonb'),
+    ('activities_awards',         'jsonb',        TRUE,  '''[]''::jsonb'),
+    ('detailed_certifications',   'jsonb',        TRUE,  '''[]''::jsonb')
+),
+observed AS (
+  SELECT
+    e.*,
+    a.attnum,
+    format_type(a.atttypid, a.atttypmod) AS actual_type,
+    a.atttypmod AS actual_typmod,
+    a.attnotnull AS actual_not_null,
+    a.attgenerated AS actual_generated,
+    a.attidentity AS actual_identity,
+    CASE
+      WHEN pg_get_expr(ad.adbin, ad.adrelid) IS NULL
+           OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ ()]+)?$' THEN NULL
+      ELSE btrim(pg_get_expr(ad.adbin, ad.adrelid))
+    END AS actual_default
+  FROM expected_gp_cols e
+  LEFT JOIN pg_class c
+    ON c.relname = 'graduate_profiles'
+   AND c.relnamespace = 'public'::regnamespace
+  LEFT JOIN pg_attribute a
+    ON a.attrelid = c.oid
+   AND a.attname = e.column_name
+   AND a.attnum > 0
+   AND NOT a.attisdropped
+  LEFT JOIN pg_attrdef ad
+    ON ad.adrelid = a.attrelid
+   AND ad.adnum = a.attnum
 )
 SELECT
-  '2_verify_private_table_columns' AS check_section,
-  e.column_name,
-  c.data_type AS actual_type,
-  c.is_nullable AS actual_nullable,
-  c.column_default AS actual_default,
-  (c.data_type = e.expected_type AND c.is_nullable = e.expected_nullable) AS passed
+  '01_verify_graduate_profiles_columns' AS check_id,
+  'CRITICAL' AS severity,
+  o.column_name,
+  o.expected_type,
+  o.actual_type,
+  o.actual_typmod,
+  o.expected_not_null,
+  o.actual_not_null,
+  o.expected_default,
+  o.actual_default,
+  o.actual_generated,
+  o.actual_identity,
+  CASE
+    WHEN o.attnum IS NOT NULL
+     AND o.actual_type = o.expected_type
+     AND o.actual_not_null = o.expected_not_null
+     AND o.actual_default IS NOT DISTINCT FROM o.expected_default
+     AND o.actual_generated = ''
+     AND o.actual_identity = ''
+      THEN 'PASS'
+    ELSE 'FAIL'
+  END AS status
+FROM observed o
+ORDER BY o.column_name;
+
+-- -----------------------------------------------------------------------------
+-- VERIFY 02 (CRITICAL): Exact 6 Columns & No Drift on public.graduate_private_profiles (DB5-003)
+-- -----------------------------------------------------------------------------
+WITH expected_priv_cols(column_name, expected_type, expected_not_null, expected_default) AS (
+  VALUES
+    ('graduate_id',             'text',                     TRUE,  NULL),
+    ('user_id',                 'text',                     TRUE,  NULL),
+    ('professional_references', 'jsonb',                    TRUE,  '''[]''::jsonb'),
+    ('profile_photo_path',      'text',                     FALSE, NULL),
+    ('resume_preferences',      'jsonb',                    TRUE,  '''{}''::jsonb'),
+    ('updated_at',              'timestamp with time zone', TRUE,  'now()')
+),
+actual_priv_cols AS (
+  SELECT
+    a.attname AS column_name,
+    format_type(a.atttypid, a.atttypmod) AS actual_type,
+    a.attnotnull AS actual_not_null,
+    a.attgenerated AS actual_generated,
+    a.attidentity AS actual_identity,
+    CASE
+      WHEN pg_get_expr(ad.adbin, ad.adrelid) IS NULL
+           OR btrim(pg_get_expr(ad.adbin, ad.adrelid)) ~* '^NULL(::[a-z0-9_ ()]+)?$' THEN NULL
+      ELSE btrim(pg_get_expr(ad.adbin, ad.adrelid))
+    END AS actual_default
+  FROM pg_class c
+  JOIN pg_attribute a ON a.attrelid = c.oid
+  LEFT JOIN pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
+  WHERE c.relnamespace = 'public'::regnamespace
+    AND c.relname = 'graduate_private_profiles'
+    AND a.attnum > 0
+    AND NOT a.attisdropped
+)
+SELECT
+  '02_verify_private_table_columns' AS check_id,
+  'CRITICAL' AS severity,
+  COALESCE(e.column_name, a.column_name) AS column_name,
+  e.expected_type,
+  a.actual_type,
+  e.expected_not_null,
+  a.actual_not_null,
+  e.expected_default,
+  a.actual_default,
+  a.actual_generated,
+  a.actual_identity,
+  CASE
+    WHEN e.column_name IS NULL OR a.column_name IS NULL THEN 'FAIL'
+    WHEN a.actual_type <> e.expected_type THEN 'FAIL'
+    WHEN a.actual_not_null IS DISTINCT FROM e.expected_not_null THEN 'FAIL'
+    WHEN a.actual_generated <> '' OR a.actual_identity <> '' THEN 'FAIL'
+    WHEN e.expected_default = 'now()' AND lower(COALESCE(a.actual_default, '')) NOT IN ('now()', 'current_timestamp') THEN 'FAIL'
+    WHEN e.expected_default IS DISTINCT FROM 'now()' AND a.actual_default IS DISTINCT FROM e.expected_default THEN 'FAIL'
+    ELSE 'PASS'
+  END AS status
 FROM expected_priv_cols e
-LEFT JOIN information_schema.columns c
-  ON c.table_schema = 'public'
- AND c.table_name = 'graduate_private_profiles'
- AND c.column_name = e.column_name
-ORDER BY e.column_name;
+FULL OUTER JOIN actual_priv_cols a ON a.column_name = e.column_name
+ORDER BY column_name;
 
--- 3. Verify all Step 5B.2 constraints exist and are validated (convalidated = TRUE)
-WITH expected_constraints(table_name, constraint_name) AS (
+-- -----------------------------------------------------------------------------
+-- VERIFY 03 (CRITICAL): All 22 Step 5B.2 Constraints (Type, Columns, FK Actions,
+--   Deferrability, Owner-Bound Photo Path Check, and convalidated = TRUE) (DB5-003/004/007)
+-- -----------------------------------------------------------------------------
+WITH expected_constraints(
+  table_name,
+  constraint_name,
+  expected_contype,
+  expected_cols,
+  expected_ref_table,
+  expected_ref_cols,
+  expected_del_action
+) AS (
   VALUES
-    ('graduate_profiles', 'chk_gp_academic_stage'),
-    ('graduate_profiles', 'chk_gp_opportunity_preference'),
-    ('graduate_profiles', 'chk_gp_expected_graduation_month'),
-    ('graduate_profiles', 'chk_gp_cgpa_and_scale'),
-    ('graduate_profiles', 'chk_gp_headline_length'),
-    ('graduate_profiles', 'chk_gp_current_location_length'),
-    ('graduate_profiles', 'chk_gp_linkedin_url'),
-    ('graduate_profiles', 'chk_gp_github_url'),
-    ('graduate_profiles', 'chk_gp_other_links_array'),
-    ('graduate_profiles', 'chk_gp_additional_education_array'),
-    ('graduate_profiles', 'chk_gp_work_experiences_array'),
-    ('graduate_profiles', 'chk_gp_projects_array'),
-    ('graduate_profiles', 'chk_gp_activities_awards_array'),
-    ('graduate_profiles', 'chk_gp_detailed_certifications_array'),
-    ('graduate_profiles', 'uq_graduate_profiles_id_user_id'),
-    ('graduate_private_profiles', 'fk_gpp_graduate_owner'),
-    ('graduate_private_profiles', 'fk_gpp_user'),
-    ('graduate_private_profiles', 'chk_gpp_professional_references_array'),
-    ('graduate_private_profiles', 'chk_gpp_profile_photo_path'),
-    ('graduate_private_profiles', 'chk_gpp_resume_preferences_object')
+    ('graduate_profiles',         'chk_gp_academic_stage',                 'c', ARRAY['academic_stage'],               NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_opportunity_preference',         'c', ARRAY['opportunity_preference'],       NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_expected_graduation_month',      'c', ARRAY['expected_graduation_month'],    NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_cgpa_and_scale',                 'c', ARRAY['cgpa', 'cgpa_scale'],           NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_headline_length',                'c', ARRAY['headline'],                     NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_current_location_length',        'c', ARRAY['current_location'],             NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_linkedin_url',                   'c', ARRAY['linkedin_url'],                 NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_github_url',                     'c', ARRAY['github_url'],                   NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_other_links_array',              'c', ARRAY['other_links'],                  NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_additional_education_array',     'c', ARRAY['additional_education'],         NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_work_experiences_array',         'c', ARRAY['work_experiences'],             NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_projects_array',                 'c', ARRAY['projects'],                     NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_activities_awards_array',        'c', ARRAY['activities_awards'],            NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'chk_gp_detailed_certifications_array',  'c', ARRAY['detailed_certifications'],      NULL,                NULL,                   NULL),
+    ('graduate_profiles',         'uq_graduate_profiles_id_user_id',       'u', ARRAY['id', 'user_id'],                NULL,                NULL,                   NULL),
+    ('graduate_private_profiles', 'graduate_private_profiles_pkey',        'p', ARRAY['graduate_id'],                  NULL,                NULL,                   NULL),
+    ('graduate_private_profiles', 'graduate_private_profiles_user_id_key', 'u', ARRAY['user_id'],                      NULL,                NULL,                   NULL),
+    ('graduate_private_profiles', 'fk_gpp_graduate_owner',                 'f', ARRAY['graduate_id', 'user_id'],       'graduate_profiles', ARRAY['id', 'user_id'], 'c'),
+    ('graduate_private_profiles', 'fk_gpp_user',                           'f', ARRAY['user_id'],                      'users',             ARRAY['id'],            'c'),
+    ('graduate_private_profiles', 'chk_gpp_professional_references_array', 'c', ARRAY['professional_references'],      NULL,                NULL,                   NULL),
+    ('graduate_private_profiles', 'chk_gpp_profile_photo_path',            'c', ARRAY['graduate_id', 'profile_photo_path'], NULL,           NULL,                   NULL),
+    ('graduate_private_profiles', 'chk_gpp_resume_preferences_object',     'c', ARRAY['resume_preferences'],           NULL,                NULL,                   NULL)
 )
 SELECT
-  '3_verify_constraints' AS check_section,
+  '03_verify_constraints_exact' AS check_id,
+  'CRITICAL' AS severity,
   e.table_name,
   e.constraint_name,
-  (con.oid IS NOT NULL) AS exists_flag,
+  e.expected_contype,
+  con.contype::TEXT AS actual_contype,
   COALESCE(con.convalidated, FALSE) AS is_validated,
-  pg_get_constraintdef(con.oid) AS definition
+  con.condeferrable AS is_deferrable,
+  actual_cols.cols AS actual_columns,
+  ref_tbl.relname AS actual_ref_table,
+  actual_ref_cols.ref_cols AS actual_ref_columns,
+  con.confdeltype::TEXT AS actual_fk_on_delete,
+  pg_get_constraintdef(con.oid) AS definition,
+  CASE
+    WHEN con.oid IS NULL THEN 'FAIL'
+    WHEN con.contype::TEXT <> e.expected_contype THEN 'FAIL'
+    WHEN con.convalidated IS DISTINCT FROM TRUE THEN 'FAIL'
+    WHEN con.condeferrable IS DISTINCT FROM FALSE OR con.condeferred IS DISTINCT FROM FALSE THEN 'FAIL'
+    WHEN actual_cols.cols IS DISTINCT FROM e.expected_cols THEN 'FAIL'
+    WHEN e.expected_ref_table IS NOT NULL AND ref_tbl.relname IS DISTINCT FROM e.expected_ref_table THEN 'FAIL'
+    WHEN e.expected_ref_cols IS NOT NULL AND actual_ref_cols.ref_cols IS DISTINCT FROM e.expected_ref_cols THEN 'FAIL'
+    WHEN e.expected_del_action IS NOT NULL AND con.confdeltype::TEXT IS DISTINCT FROM e.expected_del_action THEN 'FAIL'
+    WHEN e.constraint_name = 'chk_gpp_profile_photo_path'
+         AND pg_get_constraintdef(con.oid) NOT LIKE '%split_part(profile_photo_path%' THEN 'FAIL'
+    WHEN e.constraint_name LIKE 'chk_%_array'
+         AND pg_get_constraintdef(con.oid) NOT LIKE '%CASE%' THEN 'FAIL'
+    ELSE 'PASS'
+  END AS status
 FROM expected_constraints e
 LEFT JOIN pg_class t
   ON t.relname = e.table_name
@@ -107,29 +223,121 @@ LEFT JOIN pg_class t
 LEFT JOIN pg_constraint con
   ON con.conrelid = t.oid
  AND con.conname = e.constraint_name
+LEFT JOIN pg_class ref_tbl ON ref_tbl.oid = con.confrelid
+LEFT JOIN LATERAL (
+  SELECT
+    CASE
+      WHEN con.contype = 'c' THEN (
+        SELECT ARRAY_AGG(a.attname ORDER BY a.attname)
+        FROM unnest(con.conkey) AS k(attnum)
+        JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+      )
+      ELSE (
+        SELECT ARRAY_AGG(a.attname ORDER BY ord)
+        FROM unnest(con.conkey) WITH ORDINALITY AS k(attnum, ord)
+        JOIN pg_attribute a ON a.attrelid = con.conrelid AND a.attnum = k.attnum
+      )
+    END AS cols
+) AS actual_cols ON con.oid IS NOT NULL
+LEFT JOIN LATERAL (
+  SELECT ARRAY_AGG(a.attname ORDER BY ord) AS ref_cols
+  FROM unnest(con.confkey) WITH ORDINALITY AS k(attnum, ord)
+  JOIN pg_attribute a ON a.attrelid = con.confrelid AND a.attnum = k.attnum
+) AS actual_ref_cols ON con.contype = 'f'
 ORDER BY e.table_name, e.constraint_name;
 
--- 4. Verify expected indexes on graduate_profiles and graduate_private_profiles
+-- -----------------------------------------------------------------------------
+-- VERIFY 04 (CRITICAL): All 5 Step 5B.2 Indexes (Table, btree, Uniqueness,
+--   Ordered Columns, Opclass, Partial Predicate, indisvalid, indisready) (DB5-005)
+-- -----------------------------------------------------------------------------
+WITH expected_indexes(
+  index_name,
+  expected_table,
+  expected_unique,
+  expected_cols,
+  expected_opclasses,
+  expected_pred
+) AS (
+  VALUES
+    ('idx_graduate_profiles_academic_stage',         'graduate_profiles',         FALSE, ARRAY['academic_stage'],         ARRAY['text_ops'],             'academic_stage IS NOT NULL'),
+    ('idx_graduate_profiles_opportunity_preference', 'graduate_profiles',         FALSE, ARRAY['opportunity_preference'], ARRAY['text_ops'],             'opportunity_preference IS NOT NULL'),
+    ('uq_graduate_profiles_id_user_id',              'graduate_profiles',         TRUE,  ARRAY['id', 'user_id'],          ARRAY['text_ops', 'text_ops'], NULL),
+    ('graduate_private_profiles_pkey',               'graduate_private_profiles', TRUE,  ARRAY['graduate_id'],            ARRAY['text_ops'],             NULL),
+    ('graduate_private_profiles_user_id_key',        'graduate_private_profiles', TRUE,  ARRAY['user_id'],                ARRAY['text_ops'],             NULL)
+)
 SELECT
-  '4_verify_indexes' AS check_section,
-  tablename AS table_name,
-  indexname AS index_name,
-  indexdef AS index_definition
-FROM pg_indexes
-WHERE schemaname = 'public'
-  AND tablename IN ('graduate_profiles', 'graduate_private_profiles')
-ORDER BY tablename, indexname;
+  '04_verify_indexes_exact' AS check_id,
+  'CRITICAL' AS severity,
+  e.index_name,
+  tbl.relname AS actual_table,
+  am.amname AS access_method,
+  i.indisunique AS is_unique,
+  i.indisvalid AS is_valid,
+  i.indisready AS is_ready,
+  idx_cols.cols AS actual_columns,
+  idx_opclasses.opclasses AS actual_opclasses,
+  pg_get_expr(i.indpred, i.indrelid) AS actual_predicate,
+  pg_get_indexdef(i.indexrelid) AS index_definition,
+  CASE
+    WHEN idx.oid IS NULL THEN 'FAIL'
+    WHEN tbl.relname IS DISTINCT FROM e.expected_table THEN 'FAIL'
+    WHEN am.amname IS DISTINCT FROM 'btree' THEN 'FAIL'
+    WHEN i.indisunique IS DISTINCT FROM e.expected_unique THEN 'FAIL'
+    WHEN i.indisvalid IS DISTINCT FROM TRUE OR i.indisready IS DISTINCT FROM TRUE THEN 'FAIL'
+    WHEN i.indnatts IS DISTINCT FROM i.indnkeyatts OR i.indexprs IS NOT NULL THEN 'FAIL'
+    WHEN idx_cols.all_plain_cols IS DISTINCT FROM TRUE OR idx_cols.cols IS DISTINCT FROM e.expected_cols THEN 'FAIL'
+    WHEN idx_opclasses.opclasses IS DISTINCT FROM e.expected_opclasses THEN 'FAIL'
+    WHEN e.expected_pred IS NULL AND i.indpred IS NOT NULL THEN 'FAIL'
+    WHEN e.expected_pred IS NOT NULL
+         AND regexp_replace(btrim(COALESCE(pg_get_expr(i.indpred, i.indrelid), ''), '() '), '\s+', ' ', 'g')
+             IS DISTINCT FROM e.expected_pred THEN 'FAIL'
+    ELSE 'PASS'
+  END AS status
+FROM expected_indexes e
+LEFT JOIN pg_class idx
+  ON idx.relname = e.index_name
+ AND idx.relnamespace = 'public'::regnamespace
+ AND idx.relkind = 'i'
+LEFT JOIN pg_index i ON i.indexrelid = idx.oid
+LEFT JOIN pg_class tbl ON tbl.oid = i.indrelid
+LEFT JOIN pg_am am ON am.oid = idx.relam
+LEFT JOIN LATERAL (
+  SELECT
+    ARRAY_AGG(a.attname ORDER BY ord) AS cols,
+    BOOL_AND(k.attnum > 0) AS all_plain_cols
+  FROM unnest(i.indkey::SMALLINT[]) WITH ORDINALITY AS k(attnum, ord)
+  LEFT JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum
+) AS idx_cols ON i.indexrelid IS NOT NULL
+LEFT JOIN LATERAL (
+  SELECT ARRAY_AGG(opc.opcname ORDER BY ord) AS opclasses
+  FROM unnest(i.indclass::OID[]) WITH ORDINALITY AS c(opcoid, ord)
+  LEFT JOIN pg_opclass opc ON opc.oid = c.opcoid
+) AS idx_opclasses ON i.indexrelid IS NOT NULL
+ORDER BY e.expected_table, e.index_name;
 
--- 5. Verify RLS enabled across all 6 application tables with zero permissive public policies
+-- -----------------------------------------------------------------------------
+-- VERIFY 05 (CRITICAL): Private Table Ownership, RLS, Zero Policies, Triggers & Rules (DB5-003)
+-- -----------------------------------------------------------------------------
 SELECT
-  '5_verify_rls' AS check_section,
+  '05_verify_rls_policies_triggers_rules' AS check_id,
+  CASE WHEN c.relname = 'graduate_private_profiles' THEN 'CRITICAL' ELSE 'INFO' END AS severity,
   c.relname AS table_name,
+  pg_get_userbyid(c.relowner) AS table_owner,
   c.relrowsecurity AS rls_enabled,
-  (
-    SELECT COUNT(*)
-    FROM pg_policies p
-    WHERE p.schemaname = 'public' AND p.tablename = c.relname
-  ) AS rls_policy_count
+  c.relforcerowsecurity AS rls_forced,
+  (SELECT COUNT(*) FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname) AS rls_policy_count,
+  (SELECT COUNT(*) FROM pg_trigger tg WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal) AS custom_trigger_count,
+  (SELECT COUNT(*) FROM pg_rewrite rw WHERE rw.ev_class = c.oid AND rw.rulename <> '_RETURN') AS custom_rule_count,
+  CASE
+    WHEN c.relrowsecurity IS DISTINCT FROM TRUE THEN 'FAIL'
+    WHEN (SELECT COUNT(*) FROM pg_policies p WHERE p.schemaname = 'public' AND p.tablename = c.relname) <> 0 THEN 'FAIL'
+    WHEN c.relname = 'graduate_private_profiles'
+         AND (
+           (SELECT COUNT(*) FROM pg_trigger tg WHERE tg.tgrelid = c.oid AND NOT tg.tgisinternal) <> 0
+           OR (SELECT COUNT(*) FROM pg_rewrite rw WHERE rw.ev_class = c.oid AND rw.rulename <> '_RETURN') <> 0
+         ) THEN 'FAIL'
+    ELSE 'PASS'
+  END AS status
 FROM pg_class c
 JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public'
@@ -143,75 +351,273 @@ WHERE n.nspname = 'public'
   )
 ORDER BY c.relname;
 
--- 6. Verify effective privileges on public.graduate_private_profiles (least privilege)
---    Expected: ONLY service_role with SELECT, INSERT, UPDATE, DELETE; ZERO rows for anon/authenticated.
-WITH priv_list AS (
+-- -----------------------------------------------------------------------------
+-- VERIFY 06 (CRITICAL): Complete Effective & Grant-Option Privilege Matrix on
+--   public.graduate_private_profiles (PUBLIC, anon, authenticated, service_role) (DB5-006)
+-- -----------------------------------------------------------------------------
+WITH target_roles(role_name) AS (
+  VALUES ('PUBLIC'), ('anon'), ('authenticated'), ('service_role')
+),
+priv_list AS (
   SELECT priv
   FROM unnest(ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER']) AS priv
   UNION ALL
   SELECT 'MAINTAIN'
   WHERE current_setting('server_version_num')::INTEGER >= 170000
 ),
-target_roles AS (
-  SELECT rolname FROM pg_roles WHERE rolname IN ('anon', 'authenticated', 'service_role')
+evaluated AS (
+  SELECT
+    r.role_name,
+    p.priv AS privilege_type,
+    (r.role_name = 'service_role' AND p.priv IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')) AS expected_has_privilege,
+    CASE
+      WHEN r.role_name = 'PUBLIC' THEN has_table_privilege('public', 'public.graduate_private_profiles'::regclass, p.priv)
+      ELSE has_table_privilege(r.role_name, 'public.graduate_private_profiles'::regclass, p.priv)
+    END AS actual_has_privilege,
+    CASE
+      WHEN r.role_name = 'PUBLIC' THEN has_table_privilege('public', 'public.graduate_private_profiles'::regclass, p.priv || ' WITH GRANT OPTION')
+      ELSE has_table_privilege(r.role_name, 'public.graduate_private_profiles'::regclass, p.priv || ' WITH GRANT OPTION')
+    END AS actual_has_grant_option
+  FROM target_roles r
+  CROSS JOIN priv_list p
 )
 SELECT
-  '6_verify_private_table_privileges' AS check_section,
-  r.rolname AS role_name,
-  p.priv AS privilege_type,
-  has_table_privilege(r.rolname, 'public.graduate_private_profiles'::regclass, p.priv) AS has_effective_privilege
-FROM target_roles r
-CROSS JOIN priv_list p
-WHERE has_table_privilege(r.rolname, 'public.graduate_private_profiles'::regclass, p.priv) = TRUE
-ORDER BY r.rolname, p.priv;
+  '06_verify_private_table_privileges' AS check_id,
+  'CRITICAL' AS severity,
+  e.role_name,
+  e.privilege_type,
+  e.expected_has_privilege,
+  e.actual_has_privilege,
+  e.actual_has_grant_option,
+  CASE
+    WHEN e.actual_has_privilege = e.expected_has_privilege
+     AND e.actual_has_grant_option = FALSE
+      THEN 'PASS'
+    ELSE 'FAIL'
+  END AS status
+FROM evaluated e
+ORDER BY e.role_name, e.privilege_type;
 
--- 7. Verify record preservation & zero automatic classification / backfill
+-- -----------------------------------------------------------------------------
+-- VERIFY 07 (CRITICAL): Zero Column-Level Grants on public.graduate_private_profiles (DB5-006)
+-- -----------------------------------------------------------------------------
+WITH col_grants AS (
+  SELECT
+    a.attname AS column_name,
+    CASE WHEN acl.grantee = 0 THEN 'PUBLIC' ELSE pg_get_userbyid(acl.grantee) END AS grantee,
+    acl.privilege_type,
+    acl.is_grantable
+  FROM pg_class c
+  JOIN pg_attribute a ON a.attrelid = c.oid
+  CROSS JOIN LATERAL aclexplode(a.attacl) AS acl
+  WHERE c.relnamespace = 'public'::regnamespace
+    AND c.relname = 'graduate_private_profiles'
+    AND a.attnum > 0
+    AND NOT a.attisdropped
+    AND a.attacl IS NOT NULL
+    AND (acl.grantee = 0 OR pg_get_userbyid(acl.grantee) IN ('anon', 'authenticated', 'service_role'))
+)
 SELECT
-  '7_verify_record_preservation' AS check_section,
-  (SELECT COUNT(*) FROM public.users) AS users_count,
-  (SELECT COUNT(*) FROM public.companies) AS companies_count,
-  (SELECT COUNT(*) FROM public.graduate_profiles) AS graduate_profiles_count,
-  (SELECT COUNT(*) FROM public.referrals) AS referrals_count,
-  (SELECT COUNT(*) FROM public.employer_demands) AS employer_demands_count,
-  (SELECT COUNT(*) FROM public.graduate_private_profiles) AS graduate_private_profiles_count,
-  (SELECT COUNT(*) FROM public.graduate_profiles WHERE academic_stage IS NOT NULL) AS auto_classified_stage_count,
-  (SELECT COUNT(*) FROM public.graduate_profiles WHERE opportunity_preference IS NOT NULL) AS auto_classified_opp_count;
+  '07_verify_private_column_grants' AS check_id,
+  'CRITICAL' AS severity,
+  (SELECT COUNT(*) FROM col_grants) AS unexpected_column_grant_count,
+  CASE WHEN (SELECT COUNT(*) FROM col_grants) = 0 THEN 'PASS' ELSE 'FAIL' END AS status;
 
--- 8. Verify no unintended roles exist and users.role CHECK constraint is unchanged
+-- -----------------------------------------------------------------------------
+-- VERIFY 08 (CRITICAL): Exact public.users.role Constraint & Stored Roles Unchanged (DB5-001)
+-- -----------------------------------------------------------------------------
+WITH role_col AS (
+  SELECT
+    c.oid AS table_oid,
+    a.attnum AS role_attnum,
+    format_type(a.atttypid, a.atttypmod) AS formatted_type,
+    a.attnotnull AS is_not_null
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  JOIN pg_attribute a ON a.attrelid = c.oid
+  WHERE n.nspname = 'public' AND c.relname = 'users' AND a.attname = 'role'
+    AND a.attnum > 0 AND NOT a.attisdropped
+),
+role_checks AS (
+  SELECT
+    con.conname,
+    con.convalidated,
+    con.conkey,
+    pg_get_constraintdef(con.oid) AS raw_def,
+    btrim(
+      regexp_replace(
+        regexp_replace(
+          regexp_replace(pg_get_constraintdef(con.oid), '^CHECK\s*', '', 'i'),
+          '::text\b', '', 'gi'
+        ),
+        '\s+', ' ', 'g'
+      )
+    ) AS norm_def
+  FROM pg_constraint con
+  JOIN role_col rc ON rc.table_oid = con.conrelid
+  WHERE con.contype = 'c' AND rc.role_attnum = ANY(con.conkey)
+),
+parsed AS (
+  SELECT
+    rck.*,
+    (
+      rck.norm_def ~ '^\({0,2}role = ANY \(ARRAY\[(''[a-z0-9_]+''(, ''[a-z0-9_]+'')*)\]\)\){0,2}$'
+      OR rck.norm_def ~ '^\({0,2}role IN \((''[a-z0-9_]+''(, ''[a-z0-9_]+'')*)\)\){0,2}$'
+      OR rck.norm_def ~ '^\({0,2}\(?role = ''[a-z0-9_]+''\)?( OR \(?role = ''[a-z0-9_]+''\)?)*\){0,2}$'
+    ) AS matches_canonical_form,
+    (
+      SELECT ARRAY_AGG(DISTINCT m[1] ORDER BY m[1])
+      FROM regexp_matches(rck.norm_def, '''([a-z0-9_]+)''', 'g') AS m
+    ) AS distinct_roles
+  FROM role_checks rck
+)
 SELECT
-  '8_verify_roles_unchanged' AS check_section,
-  role,
-  COUNT(*) AS account_count
-FROM public.users
-GROUP BY role
-ORDER BY role;
+  '08_verify_exact_users_role_constraint' AS check_id,
+  'CRITICAL' AS severity,
+  rc.formatted_type,
+  rc.is_not_null,
+  (SELECT COUNT(*) FROM parsed) AS role_constraint_count,
+  p.conname AS constraint_name,
+  p.convalidated AS is_validated,
+  p.distinct_roles AS permitted_roles,
+  (SELECT COUNT(*) FROM public.users WHERE role NOT IN ('graduate', 'cedec_admin', 'employer')) AS invalid_role_rows,
+  CASE
+    WHEN rc.formatted_type = 'text'
+     AND rc.is_not_null = TRUE
+     AND (SELECT COUNT(*) FROM parsed) = 1
+     AND p.convalidated = TRUE
+     AND array_length(p.conkey, 1) = 1
+     AND p.matches_canonical_form = TRUE
+     AND p.distinct_roles = ARRAY['cedec_admin', 'employer', 'graduate']
+     AND (SELECT COUNT(*) FROM public.users WHERE role NOT IN ('graduate', 'cedec_admin', 'employer')) = 0
+      THEN 'PASS'
+    ELSE 'FAIL'
+  END AS status
+FROM role_col rc
+LEFT JOIN parsed p ON TRUE;
 
--- 9. Verify existing registration RPC presence/signature (compatible with new nullable/defaulted columns)
+-- -----------------------------------------------------------------------------
+-- VERIFY 09 (CRITICAL): Record Preservation & Zero Auto-Classification / Auto-Private Rows
+--   Compare baseline table counts with Preflight Check 19 (note: outside a write-
+--   frozen maintenance window, legitimate concurrent registrations may increase counts).
+-- -----------------------------------------------------------------------------
+WITH counts AS (
+  SELECT
+    (SELECT COUNT(*) FROM public.users) AS users_count,
+    (SELECT COUNT(*) FROM public.companies) AS companies_count,
+    (SELECT COUNT(*) FROM public.graduate_profiles) AS graduate_profiles_count,
+    (SELECT COUNT(*) FROM public.referrals) AS referrals_count,
+    (SELECT COUNT(*) FROM public.employer_demands) AS employer_demands_count,
+    (SELECT COUNT(*) FROM public.graduate_private_profiles) AS graduate_private_profiles_count,
+    (SELECT COUNT(*) FROM public.graduate_profiles WHERE academic_stage IS NOT NULL) AS auto_classified_stage_count,
+    (SELECT COUNT(*) FROM public.graduate_profiles WHERE opportunity_preference IS NOT NULL) AS auto_classified_opp_count
+)
 SELECT
-  '9_verify_registration_rpc' AS check_section,
-  p.proname AS function_name,
-  pg_get_function_identity_arguments(p.oid) AS identity_args,
-  p.prosecdef AS is_security_definer,
-  has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_can_execute
-FROM pg_proc p
-JOIN pg_namespace n ON n.oid = p.pronamespace
+  '09_verify_record_preservation_and_no_backfill' AS check_id,
+  'CRITICAL' AS severity,
+  c.*,
+  CASE
+    WHEN c.graduate_private_profiles_count = 0
+     AND c.auto_classified_stage_count = 0
+     AND c.auto_classified_opp_count = 0
+      THEN 'PASS'
+    ELSE 'FAIL'
+  END AS status
+FROM counts c;
+
+-- -----------------------------------------------------------------------------
+-- VERIFY 10 (CRITICAL): Absence of Unintended Step 4 Objects & Schema Drift
+-- -----------------------------------------------------------------------------
+WITH step4_check AS (
+  SELECT
+    s4_table,
+    EXISTS (
+      SELECT 1 FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+      WHERE n.nspname = 'public' AND c.relname = s4_table
+    ) AS exists_in_public
+  FROM unnest(ARRAY[
+    'institutions',
+    'registration_requests',
+    'audit_logs',
+    'super_admins',
+    'account_approvals'
+  ]) AS s4_table
+)
+SELECT
+  '10_verify_no_step4_objects' AS check_id,
+  'CRITICAL' AS severity,
+  s4_table AS checked_object,
+  exists_in_public,
+  CASE WHEN exists_in_public THEN 'FAIL' ELSE 'PASS' END AS status
+FROM step4_check
+ORDER BY s4_table;
+
+-- -----------------------------------------------------------------------------
+-- VERIFY 11 (INFO — Non-Blocking): Optional Registration RPC Presence & Privileges
+--   Absence of `register_graduate_atomic` is NOT a failure of the Step 5B.2
+--   profile foundation migration; it is reported separately for owner decision on
+--   `database/remediation_step_5b2_register_rpc.sql`.
+-- -----------------------------------------------------------------------------
+WITH rpc_rows AS (
+  SELECT
+    p.proname AS function_name,
+    pg_get_function_identity_arguments(p.oid) AS identity_args,
+    pg_get_function_result(p.oid) AS return_type,
+    p.prosecdef AS is_security_definer,
+    p.proconfig AS function_config,
+    has_function_privilege('public', p.oid, 'EXECUTE') AS public_can_execute,
+    has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_can_execute,
+    has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_can_execute,
+    has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_can_execute
+  FROM pg_proc p
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE n.nspname = 'public' AND p.proname = 'register_graduate_atomic'
+)
+SELECT
+  '11_info_registration_rpc_status' AS check_id,
+  'INFO' AS severity,
+  (r.function_name IS NOT NULL) AS rpc_exists,
+  r.identity_args,
+  r.return_type,
+  r.is_security_definer,
+  r.function_config,
+  r.public_can_execute,
+  r.anon_can_execute,
+  r.authenticated_can_execute,
+  r.service_role_can_execute,
+  CASE
+    WHEN r.function_name IS NULL THEN 'INFO'
+    WHEN r.identity_args = 'p_user jsonb, p_profile jsonb'
+     AND r.return_type = 'jsonb'
+     AND r.is_security_definer = FALSE
+     AND r.public_can_execute = FALSE
+     AND r.anon_can_execute = FALSE
+     AND r.authenticated_can_execute = FALSE
+     AND r.service_role_can_execute = TRUE
+      THEN 'PASS'
+    ELSE 'REVIEW'
+  END AS status
+FROM (SELECT 1) AS anchor
+LEFT JOIN rpc_rows r ON TRUE;
+
+-- -----------------------------------------------------------------------------
+-- VERIFY 12 (INFO — Non-Blocking): Unexpected Public Tables (Schema Drift Review)
+-- -----------------------------------------------------------------------------
+SELECT
+  '12_info_public_table_inventory' AS check_id,
+  'INFO' AS severity,
+  c.relname AS table_name,
+  CASE
+    WHEN c.relname IN (
+      'users', 'companies', 'graduate_profiles', 'referrals',
+      'employer_demands', 'graduate_private_profiles'
+    ) THEN 'PASS'
+    ELSE 'REVIEW'
+  END AS status
+FROM pg_class c
+JOIN pg_namespace n ON n.oid = c.relnamespace
 WHERE n.nspname = 'public'
-  AND p.proname = 'register_graduate_atomic';
+  AND c.relkind IN ('r', 'p')
+ORDER BY c.relname;
 
--- 10. Confirm absence of any Step 4 objects (Super Admin / account registration workflow)
-SELECT
-  '10_verify_no_step4_objects' AS check_section,
-  step4_table,
-  EXISTS (
-    SELECT 1
-    FROM information_schema.tables t
-    WHERE t.table_schema = 'public' AND t.table_name = step4_table
-  ) AS exists_in_public
-FROM unnest(ARRAY[
-  'institutions',
-  'registration_requests',
-  'audit_logs',
-  'super_admins',
-  'account_approvals'
-]) AS step4_table
-ORDER BY step4_table;
+COMMIT;

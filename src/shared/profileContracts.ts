@@ -454,8 +454,13 @@ export const PRIVATE_PHOTO_STORAGE_CONTRACT = {
   maxPixelDimension: 1024, // Max width or height (px)
   recommendedSquareDimension: 512, // 512x512 px portrait crop
   signedUrlTtlSeconds: 300, // 5-minute short-lived signed URL
-  // Server-controlled object key pattern: graduates/<graduate_id>/<uuid>.<ext>
-  pathPattern: /^graduates\/[A-Za-z0-9_-]+\/[A-Za-z0-9._-]+\.(jpg|jpeg|png|webp)$/,
+  expectedSegmentCount: 3,
+  rootPrefix: 'graduates',
+  // Server-controlled filename segment pattern: <server_generated_filename>.<ext>
+  filenamePattern: /^[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(jpg|jpeg|png|webp)$/,
+  // General structural object key pattern: graduates/<graduate_id>/<filename>.<ext>
+  // Note: Owner binding MUST compare segment[1] === graduate_id via direct equality (never regex interpolation).
+  pathPattern: /^graduates\/[^/\\]+\/[A-Za-z0-9][A-Za-z0-9._-]{0,127}\.(jpg|jpeg|png|webp)$/,
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -534,9 +539,20 @@ export const CEDEC_PROFILE_ALLOWLIST = [
 ] as const;
 
 /**
- * Employer browsing opted-in masked previews receives ONLY non-identifying
- * professional & academic fields; personal contact details, direct social URLs,
- * current location, and ALL private resume fields are strictly excluded.
+ * Employer browsing opted-in masked previews (`employer_preview_consent = true`)
+ * receives ONLY non-identifying summary fields.
+ *
+ * Strictly EXCLUDED from automatic masked employer previews:
+ * - Direct contact details (`email`, `phone` are masked; `portfolio_url` blanked)
+ * - Personal links & current location (`linkedin_url`, `github_url`, `other_links`, `current_location`)
+ * - Sensitive academic/employment records requiring additional consent or an
+ *   authorised CEDeC referral (`cgpa`, `cgpa_scale`, `additional_education`, `work_experiences`)
+ * - ALL private resume fields (`professional_references`, `profile_photo_path`, `resume_preferences`)
+ *
+ * In addition, nested structured JSONB arrays permitted in masked preview
+ * (`projects`, `activities_awards`, `detailed_certifications`) MUST pass through
+ * explicit nested redaction (`redactStructuredFieldsForEmployerMasked`) to strip
+ * project URLs, certification credential IDs/URLs, and accidental contact details.
  */
 export const EMPLOYER_MASKED_PROFILE_ALLOWLIST = [
   'id',
@@ -569,27 +585,37 @@ export const EMPLOYER_MASKED_PROFILE_ALLOWLIST = [
   'employer_preview_consent',
   'completion_score',
   'updated_at',
-  // Safe extended professional/academic summary fields (no direct contact/links)
+  // Safe extended professional/academic summary fields (nested arrays redacted separately)
   'academic_stage',
   'opportunity_preference',
   'expected_graduation_month',
-  'cgpa',
-  'cgpa_scale',
   'headline',
-  'additional_education',
-  'work_experiences',
   'projects',
   'activities_awards',
   'detailed_certifications',
 ] as const;
 
 /**
+ * Extended profile fields that MUST NOT be disclosed to employers merely because
+ * general `employer_preview_consent` is enabled; require either an authorised
+ * CEDeC referral or a future explicit per-category consent toggle.
+ */
+export const ADDITIONAL_CONSENT_OR_REFERRAL_FIELDS = [
+  'cgpa',
+  'cgpa_scale',
+  'additional_education',
+  'work_experiences',
+] as const;
+
+/**
  * Verified employer receiving an authorised CEDeC referral receives candidate
- * contact details and professional links, but NEVER `graduate_private_profiles`
- * fields (`professional_references`, `profile_photo_path`, `resume_preferences`).
+ * contact details, professional links, CGPA, and full structured academic/work
+ * history, but NEVER `graduate_private_profiles` fields
+ * (`professional_references`, `profile_photo_path`, `resume_preferences`).
  */
 export const EMPLOYER_REFERRAL_PROFILE_ALLOWLIST = [
   ...EMPLOYER_MASKED_PROFILE_ALLOWLIST,
+  ...ADDITIONAL_CONSENT_OR_REFERRAL_FIELDS,
   'email',
   'phone',
   'portfolio_url',

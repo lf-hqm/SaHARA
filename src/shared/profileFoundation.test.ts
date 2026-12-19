@@ -3,6 +3,7 @@ import test from 'node:test';
 import {
   ACADEMIC_STAGE_LABELS,
   ACADEMIC_STAGE_VALUES,
+  ADDITIONAL_CONSENT_OR_REFERRAL_FIELDS,
   CURRENT_RESUME_PREFERENCES_VERSION,
   MAX_EXTENDED_PROFILE_PAYLOAD_BYTES,
   OPPORTUNITY_PREFERENCE_LABELS,
@@ -20,6 +21,7 @@ import {
   normalizeResumePreferences,
   projectPrivateProfileForOwner,
   projectProfileForRole,
+  redactStructuredFieldsForEmployerMasked,
   validateAcademicStage,
   validateActivitiesAwards,
   validateAdditionalEducation,
@@ -697,4 +699,260 @@ test('Step 5B.1 Regression Check: Existing graduation year range, certifications
   assert.ok(PROFILE_ARRAY_FIELDS.includes('certifications'));
   assert.equal(validateGraduateProfilePayload({ certifications: 'NotAnArray' }).valid, false);
   assert.equal(calculateProfileCompletion(createLegacySampleProfile()), 100);
+});
+
+test('Step 5B.2c (DB5-007): Owner-bound profile photograph path validation covers all 8 mandatory scenarios without regex interpolation', () => {
+  const ownerGradId = 'grad-550e8400-e29b-41d4-a716-446655440000';
+  const otherGradId = 'grad-999e8400-e29b-41d4-a716-446655440999';
+
+  // 1. Valid path for the correct graduate (UUID-style and seed-style graduate IDs, all 4 extensions)
+  assert.equal(
+    validateProfilePhotoPath(`graduates/${ownerGradId}/portrait-01.webp`, ownerGradId).valid,
+    true
+  );
+  assert.equal(
+    validateProfilePhotoPath('graduates/grad-aisyah/avatar_01.jpg', 'grad-aisyah').valid,
+    true
+  );
+  assert.equal(
+    validateProfilePhotoPath('graduates/grad-aisyah/avatar_01.jpeg', 'grad-aisyah').valid,
+    true
+  );
+  assert.equal(
+    validateProfilePhotoPath('graduates/grad-aisyah/avatar_01.png', 'grad-aisyah').valid,
+    true
+  );
+
+  // Direct equality safety: graduate IDs with regex metacharacters do NOT match wildcards
+  assert.equal(
+    validateProfilePhotoPath('graduates/grad.test/avatar.jpg', 'grad.test').valid,
+    true
+  );
+  assert.equal(
+    validateProfilePhotoPath('graduates/gradXtest/avatar.jpg', 'grad.test').valid,
+    false
+  );
+
+  // 2. Valid-looking path belonging to another graduate -> REJECTED
+  const wrongOwnerRes = validateProfilePhotoPath(
+    `graduates/${otherGradId}/portrait-01.webp`,
+    ownerGradId
+  );
+  assert.equal(wrongOwnerRes.valid, false);
+  assert.ok(wrongOwnerRes.error?.includes('does not belong'));
+
+  // 3. Missing photograph (null / undefined / empty string) -> PERMITTED as null
+  assert.deepEqual(validateProfilePhotoPath(null, ownerGradId), { valid: true, value: null });
+  assert.deepEqual(validateProfilePhotoPath(undefined, ownerGradId), { valid: true, value: null });
+  assert.deepEqual(validateProfilePhotoPath('', ownerGradId), { valid: true, value: null });
+
+  // 4. Invalid extension (.svg, .gif, .html, double-dot hidden file) -> REJECTED
+  assert.equal(validateProfilePhotoPath(`graduates/${ownerGradId}/photo.svg`, ownerGradId).valid, false);
+  assert.equal(validateProfilePhotoPath(`graduates/${ownerGradId}/photo.gif`, ownerGradId).valid, false);
+  assert.equal(validateProfilePhotoPath(`graduates/${ownerGradId}/photo.html`, ownerGradId).valid, false);
+  assert.equal(validateProfilePhotoPath(`graduates/${ownerGradId}/.hidden.jpg`, ownerGradId).valid, false);
+
+  // 5. Path traversal, backslashes, and absolute paths -> REJECTED
+  assert.equal(
+    validateProfilePhotoPath(`graduates/${ownerGradId}/../${otherGradId}/avatar.jpg`, ownerGradId).valid,
+    false
+  );
+  assert.equal(
+    validateProfilePhotoPath(`graduates\\${ownerGradId}\\avatar.jpg`, ownerGradId).valid,
+    false
+  );
+  assert.equal(
+    validateProfilePhotoPath(`/graduates/${ownerGradId}/avatar.jpg`, ownerGradId).valid,
+    false
+  );
+
+  // 6. External URL, signed URL (query params), and base64/data URLs -> REJECTED
+  assert.equal(
+    validateProfilePhotoPath('https://cdn.example.com/graduates/grad-aisyah/photo.jpg', 'grad-aisyah').valid,
+    false
+  );
+  assert.equal(
+    validateProfilePhotoPath(
+      `graduates/${ownerGradId}/avatar.jpg?token=signed-secret`,
+      ownerGradId
+    ).valid,
+    false
+  );
+  assert.equal(
+    validateProfilePhotoPath('data:image/jpeg;base64,/9j/4AAQSkZJRg==', ownerGradId).valid,
+    false
+  );
+
+  // 7. Unexpected directory prefix or nested subdirectory -> REJECTED
+  assert.equal(
+    validateProfilePhotoPath(`avatars/${ownerGradId}/avatar.jpg`, ownerGradId).valid,
+    false
+  );
+  assert.equal(
+    validateProfilePhotoPath(`graduates/${ownerGradId}/nested/avatar.jpg`, ownerGradId).valid,
+    false
+  );
+
+  // 8. Excessive path length (> 255 characters) -> REJECTED
+  const tooLongPath = `graduates/${ownerGradId}/${'a'.repeat(230)}.jpg`;
+  assert.ok(tooLongPath.length > 255);
+  assert.equal(validateProfilePhotoPath(tooLongPath, ownerGradId).valid, false);
+
+  // Client mutation payload still blocks direct profile_photo_path assignment
+  assert.equal(
+    validatePrivateProfileMutationPayload({
+      profile_photo_path: `graduates/${ownerGradId}/portrait-01.webp`,
+    }).valid,
+    false
+  );
+});
+
+test('Step 5B.2c (Section 18): Employer masked previews exclude CGPA/additional_education/work_experiences and redact nested JSONB URLs, credential IDs, and embedded contact details', () => {
+  const richProfile: ExtendedGraduateProfile & Partial<GraduatePrivateProfile> = {
+    ...createLegacySampleProfile(),
+    academic_stage: 'fresh_graduate',
+    opportunity_preference: 'full_time',
+    expected_graduation_month: '2026-06',
+    cgpa: 3.85,
+    cgpa_scale: 4.0,
+    headline: 'Software Engineer — contact me at aisyah.private@gmail.com or 013-8824190',
+    current_location: 'Kota Kinabalu, Sabah',
+    linkedin_url: 'https://linkedin.com/in/aisyah-sabah',
+    github_url: 'https://github.com/aisyah-sabah',
+    other_links: [{ id: 'l-1', label: 'Blog', url: 'https://aisyah.dev' }],
+    additional_education: [
+      {
+        id: 'edu-1',
+        institution: 'Kolej Matrikulasi Labuan',
+        qualification: 'Matriculation',
+        programme: 'Science',
+        start_month: '2021-07',
+        end_month: '2022-05',
+        is_current: false,
+        cgpa: 3.92,
+        cgpa_scale: 4.0,
+        relevant_coursework: ['CS'],
+        academic_honours: 'First Class',
+      },
+    ],
+    work_experiences: [
+      {
+        id: 'exp-1',
+        organisation: 'Confidential Sabah Employer Sdn Bhd',
+        position: 'Junior Developer',
+        experience_type: 'full_time',
+        location: 'Kota Kinabalu',
+        start_month: '2026-01',
+        end_month: null,
+        is_current: true,
+        description: 'Internal software systems.',
+        highlights: ['Reduced latency by 25%'],
+      },
+    ],
+    projects: [
+      {
+        id: 'proj-1',
+        title: 'Solar Fault Monitor',
+        role: 'Lead Developer',
+        category: 'fyp',
+        start_month: '2025-10',
+        end_month: '2026-05',
+        is_ongoing: false,
+        description: 'Built demo at https://aisyah-personal.dev — email aisyah.stem@gmail.com for login.',
+        technologies: ['TypeScript', 'PostgreSQL'],
+        url: 'https://github.com/aisyah-sabah/solar-monitor',
+        highlights: ['Call 013-8824190 for walkthrough'],
+      },
+    ],
+    activities_awards: [
+      {
+        id: 'act-1',
+        title: 'UMS Robotics Club',
+        category: 'leadership',
+        organisation: 'UMS',
+        role: 'Vice President',
+        start_month: '2024-09',
+        end_month: '2025-08',
+        is_ongoing: false,
+        description: 'Reach club lead via aisyah.stem@gmail.com',
+        achievement: 'Published at www.aisyah-robotics.org',
+      },
+    ],
+    detailed_certifications: [
+      {
+        id: 'cert-1',
+        name: 'AWS Certified Cloud Practitioner',
+        issuer: 'AWS',
+        issue_month: '2026-01',
+        expiry_month: '2029-01',
+        credential_id: 'AWS-SECRET-CRED-999',
+        credential_url: 'https://aws.amazon.com/verify/aisyah-999',
+      },
+    ],
+    professional_references: [
+      {
+        id: 'ref-1',
+        name: 'Dr. Faridah',
+        position: 'Lecturer',
+        organisation: 'UMS',
+        relationship: 'Supervisor',
+        email: 'faridah@ums.edu.my',
+        phone: '019-9991111',
+        consent_attested: true,
+        consent_attested_at: '2026-12-19T00:00:00.000Z',
+      },
+    ],
+    profile_photo_path: 'graduates/grad-aisyah/avatar.webp',
+    resume_preferences: getDefaultResumePreferences('classic'),
+  };
+
+  // Masked employer view must NOT disclose CGPA, additional_education, or work_experiences
+  const masked = projectProfileForRole(richProfile, 'employer_masked')!;
+  assert.ok(masked !== null);
+  for (const gatedField of ADDITIONAL_CONSENT_OR_REFERRAL_FIELDS) {
+    assert.equal(gatedField in masked, false, `Expected ${gatedField} to be excluded from employer_masked`);
+  }
+
+  // Nested project URL and embedded contact info / links MUST be redacted
+  const maskedProjects = masked.projects as Array<{ url: string; description: string; highlights: string[] }>;
+  assert.equal(maskedProjects.length, 1);
+  assert.equal(maskedProjects[0].url, '');
+  assert.equal(maskedProjects[0].description.includes('https://'), false);
+  assert.equal(maskedProjects[0].description.includes('aisyah.stem@gmail.com'), false);
+  assert.equal(maskedProjects[0].highlights[0].includes('013-8824190'), false);
+
+  // Nested activities_awards embedded emails/URLs MUST be redacted
+  const maskedActs = masked.activities_awards as Array<{ description: string; achievement: string }>;
+  assert.equal(maskedActs[0].description.includes('aisyah.stem@gmail.com'), false);
+  assert.equal(maskedActs[0].achievement.includes('www.aisyah-robotics.org'), false);
+
+  // Nested certification credential_id & credential_url MUST be blanked in masked previews
+  const maskedCerts = masked.detailed_certifications as Array<{
+    name: string;
+    credential_id: string;
+    credential_url: string;
+  }>;
+  assert.equal(maskedCerts[0].name, 'AWS Certified Cloud Practitioner');
+  assert.equal(maskedCerts[0].credential_id, '');
+  assert.equal(maskedCerts[0].credential_url, '');
+
+  // Headline embedded email & phone MUST be scrubbed
+  assert.equal(String(masked.headline).includes('aisyah.private@gmail.com'), false);
+  assert.equal(String(masked.headline).includes('013-8824190'), false);
+
+  // Authorised CEDeC referral receives CGPA, education, work history, and unredacted links,
+  // but STILL NEVER receives private profile fields
+  const referral = projectProfileForRole(richProfile, 'employer_referral')!;
+  assert.equal(referral.cgpa, 3.85);
+  assert.equal(Array.isArray(referral.additional_education), true);
+  assert.equal(Array.isArray(referral.work_experiences), true);
+  for (const privKey of PRIVATE_ONLY_FIELD_NAMES) {
+    assert.equal(privKey in referral, false);
+  }
+
+  // Direct unit check on redactStructuredFieldsForEmployerMasked
+  const directRedacted = redactStructuredFieldsForEmployerMasked({
+    headline: 'Visit https://portfolio.example.com',
+  });
+  assert.equal(String(directRedacted.headline).includes('https://'), false);
 });

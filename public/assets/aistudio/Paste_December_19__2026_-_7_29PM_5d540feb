@@ -1,0 +1,894 @@
+# SaHARA — Step 5B.2c: Database Migration Safety Revision
+
+## 1. Objective
+
+Revise the existing Step 5B.2 database migration preparation files to address the migration safety weaknesses identified during project owner review.
+
+Do not repeat the entire Step 5B.2 implementation.
+
+Do not redesign the approved database architecture.
+
+This is a controlled safety, compatibility and verification revision before Step 5B.3.
+
+## 2. Approved project owner decisions
+
+The project owner has explicitly approved:
+
+1. Store expected graduation month as TEXT in YYYY-MM format using expected_graduation_month.
+2. Store professional_references, profile_photo_path and resume_preferences in the separate public.graduate_private_profiles table.
+3. Prepare and review existing database permission corrections if excessive privileges are confirmed.
+4. Prepare restoration of register_graduate_atomic if the function is confirmed missing.
+
+These decisions authorise preparation and revision only.
+
+They do not authorise live database execution.
+
+## 3. Current implementation baseline
+
+The previous Step 5B.2 report states:
+
+- 64/64 automated tests passed.
+- TypeScript validation passed.
+- Production build passed.
+- 15 additive columns prepared for graduate_profiles.
+- One new graduate_private_profiles table prepared.
+- Existing application functionality remains unchanged.
+- No live database changes occurred.
+- PostgreSQL runtime execution remains unverified.
+
+Inspect the actual current source code and verify these claims before making changes.
+
+Do not assume that the previous report is completely accurate.
+
+## 4. Files within revision scope
+
+Inspect and revise the following existing preparation files as necessary:
+
+- database/preflight_step_5b2.sql
+- database/migration_5b2_profile_foundation.sql
+- database/verify_step_5b2.sql
+- database/remediation_step_5b2_existing_table_privileges.sql
+- database/remediation_step_5b2_register_rpc.sql
+- database/STEP_5B2_MIGRATION_GUIDE.md
+- src/shared/profileContracts.ts
+- src/shared/profileFoundation.ts
+- src/shared/profileFoundation.test.ts
+
+Avoid creating duplicate migration scripts.
+
+Preserve the existing repository migration conventions.
+
+Do not modify active application components or production endpoints.
+
+## 5. DB5-001 — Exact account role constraint verification
+
+The current migration reportedly verifies the users.role constraint by checking whether its definition contains the word 'graduate'.
+
+This is insufficient.
+
+A constraint containing additional unauthorised account roles could pass such a check.
+
+Strengthen the preflight, migration preconditions and verification scripts.
+
+The permitted account role values must remain exactly:
+
+- graduate
+- cedec_admin
+- employer
+
+Requirements:
+
+- Inspect the actual users.role column definition.
+- Verify the relevant CHECK constraint.
+- Verify the constraint is validated.
+- Verify the role column nullability.
+- Verify that all three approved role values are permitted.
+- Verify that additional role values are not permitted.
+- Reject unexpected additional role constraints or incompatible definitions.
+- Avoid relying on substring matching.
+- Use reliable PostgreSQL catalog inspection and appropriately strict constraint-definition comparison.
+- Account for equivalent PostgreSQL formatting without accepting semantically different constraints.
+- Abort safely when equivalence cannot be established.
+
+Do not test the live role constraint by inserting real or synthetic user accounts.
+
+Do not alter the existing role constraint.
+
+Do not introduce student, graduate_student, super_admin or other account roles.
+
+## 6. DB5-002 — Complete column definition verification
+
+Strengthen the migration's existing column compatibility checks.
+
+For every proposed new column, verify:
+
+- Column name.
+- PostgreSQL data type.
+- Type modifiers.
+- Numeric precision and scale.
+- Nullability.
+- Default expression.
+- Relevant CHECK constraints.
+- Constraint validation status.
+- Generated or identity properties, where relevant.
+
+Pay particular attention to:
+
+- cgpa NUMERIC(5,2).
+- cgpa_scale NUMERIC(5,2).
+- expected_graduation_month TEXT.
+- JSONB array defaults.
+- Nullable academic stage and opportunity preference fields.
+- Empty-string defaults for optional text fields.
+
+Do not accept an existing column merely because its basic data type matches.
+
+Examples of incompatible definitions that must be rejected:
+
+- NUMERIC(10,4) instead of NUMERIC(5,2).
+- Nullable JSONB instead of the approved NOT NULL definition.
+- JSONB object defaults where an array default is required.
+- Unexpected non-null academic stage defaults.
+- Incompatible generated column expressions.
+
+Do not automatically alter an incompatible existing column.
+
+Report the discrepancy and abort safely.
+
+Use the same expected schema definitions consistently across preflight, migration and verification scripts.
+
+## 7. DB5-003 — Complete private profile table verification
+
+The proposed public.graduate_private_profiles table must contain the approved private data structure.
+
+Verify:
+
+- graduate_id TEXT PRIMARY KEY.
+- user_id TEXT UNIQUE NOT NULL.
+- professional_references JSONB NOT NULL DEFAULT empty array.
+- profile_photo_path TEXT DEFAULT NULL.
+- resume_preferences JSONB NOT NULL DEFAULT empty object.
+- updated_at TIMESTAMPTZ NOT NULL with the approved timestamp default.
+
+Verify all relevant:
+
+- Primary keys.
+- Unique constraints.
+- Foreign keys.
+- Foreign key column order.
+- Referenced table and column definitions.
+- ON DELETE CASCADE behaviour.
+- Constraint validation status.
+- CHECK constraints.
+- RLS configuration.
+- Table ownership.
+- Effective privileges.
+- Explicit column grants.
+- Existing RLS policies.
+- Unexpected triggers or rules.
+
+The composite ownership foreign key must bind:
+
+(graduate_id, user_id)
+
+to:
+
+public.graduate_profiles(id, user_id)
+
+An additional user_id foreign key must reference public.users(id).
+
+Ensure that mismatched graduate and user ownership combinations cannot be stored.
+
+The supporting composite unique constraint on graduate_profiles must also be verified.
+
+If graduate_private_profiles already exists with an incompatible structure, abort.
+
+Do not drop, recreate or silently repair an unexpected existing table.
+
+Do not claim that RLS alone enforces SaHARA application-user ownership. The existing server-side service role can bypass RLS, so future application-level ownership checks remain mandatory.
+
+## 8. DB5-004 — Exact constraint verification
+
+Inspect every existing constraint that the proposed migration creates or depends upon.
+
+Do not accept a constraint solely because its name matches the expected name.
+
+Verify:
+
+- Constraint type.
+- Associated table.
+- Associated columns.
+- Constraint expression.
+- Referenced table and columns.
+- Foreign key update and delete actions.
+- Deferrability, where relevant.
+- Validation status.
+- Uniqueness semantics.
+
+Apply this requirement to:
+
+- Academic stage constraints.
+- Opportunity preference constraints.
+- Expected graduation month constraints.
+- CGPA and grading scale constraints.
+- Text length constraints.
+- JSONB array constraints.
+- Private reference constraints.
+- Profile photograph path constraints.
+- Resume preferences constraints.
+- Composite ownership constraints.
+
+Reject incompatible definitions.
+
+Ensure PostgreSQL CHECK expressions cannot accidentally accept malformed values through unexpected NULL evaluation.
+
+For JSONB arrays, ensure type checking and array-length evaluation are implemented safely.
+
+Do not rely on evaluation order of boolean expressions to prevent errors from applying JSONB array functions to non-array values.
+
+Use explicit conditional expressions where necessary.
+
+Preserve the approved application-level validation for nested structured data.
+
+## 9. DB5-005 — Exact index verification
+
+The existing migration reportedly uses CREATE INDEX IF NOT EXISTS.
+
+Strengthen index verification so that an existing index with the same name cannot silently substitute an incompatible definition.
+
+Verify:
+
+- Index name.
+- Associated table.
+- Indexed columns and their order.
+- Index access method.
+- Uniqueness.
+- Partial index predicate.
+- Expression definitions, if applicable.
+- Validity and readiness.
+- Relevant operator classes and collations.
+
+Pay particular attention to:
+
+- idx_graduate_profiles_academic_stage.
+- idx_graduate_profiles_opportunity_preference.
+- Composite ownership uniqueness.
+- Private profile primary and unique indexes.
+
+If an expected index name already exists with an incompatible definition, abort safely.
+
+Do not drop or rebuild unrelated existing indexes.
+
+Preserve the previously approved limited indexing strategy.
+
+## 10. DB5-006 — Comprehensive database permission assertions
+
+Strengthen privilege verification for all newly created database objects.
+
+The private profile table must use the existing backend-only access architecture.
+
+Expected application database role privileges:
+
+### PUBLIC
+
+No table or column access.
+
+### anon
+
+No table or column access.
+
+### authenticated
+
+No table or column access.
+
+### service_role
+
+Only the required table privileges:
+
+- SELECT.
+- INSERT.
+- UPDATE.
+- DELETE.
+
+The following unnecessary privileges must not be granted:
+
+- TRUNCATE.
+- REFERENCES.
+- TRIGGER.
+- MAINTAIN, where supported.
+
+Requirements:
+
+- Verify effective privileges, not only explicit grants.
+- Inspect direct ACL entries.
+- Inspect PUBLIC grants.
+- Inspect inherited privileges.
+- Inspect column-level grants.
+- Inspect grant options.
+- Inspect relevant role memberships.
+- Inspect relevant default privileges.
+- Handle PostgreSQL version differences.
+- Do not evaluate unsupported privilege names on older PostgreSQL versions.
+- Verify the RLS configuration.
+- Verify that no unexpected RLS policies exist.
+- Verify expected service_role access.
+- Distinguish administrative table ownership privileges from application-role privileges.
+
+Do not attempt to remove PostgreSQL administrative capabilities from legitimate database owners or Supabase-managed administrators.
+
+Do not change Supabase-managed role memberships.
+
+Do not modify project-wide default privileges.
+
+If unexpected inherited privileges cannot be removed through the approved object-level changes, report the blocker and abort rather than modifying global role configuration.
+
+## 11. DB5-007 — Owner-bound profile photograph paths
+
+Strengthen the existing profile_photo_path constraint.
+
+The approved future object path format is:
+
+graduates/{graduate_id}/{server_generated_filename}.{extension}
+
+Supported extensions:
+
+- jpg
+- jpeg
+- png
+- webp
+
+The database constraint must ensure that a non-null path belongs to the same graduate_id stored in the private profile row.
+
+Requirements:
+
+- Compare the path's graduate identifier segment directly with the row's graduate_id.
+- Do not interpolate unescaped graduate identifiers into a regular expression.
+- Validate the expected number and structure of path segments.
+- Reject path traversal.
+- Reject backslashes.
+- Reject absolute paths.
+- Reject arbitrary URLs.
+- Reject signed URLs.
+- Reject base64 and data URLs.
+- Reject SVG files.
+- Reject unexpected nested directories.
+- Enforce the approved maximum path length.
+- Permit NULL when no photograph exists.
+
+Review the existing graduate ID generation format to ensure compatibility.
+
+Do not introduce an incompatible restriction on valid existing graduate IDs.
+
+Update the isolated TypeScript photo path validator to support expected-owner verification.
+
+Preserve the rule that client mutation payloads cannot directly assign profile_photo_path.
+
+Add tests covering:
+
+- Valid path for the correct graduate.
+- Valid-looking path belonging to another graduate.
+- Missing photograph.
+- Invalid extension.
+- Path traversal.
+- External URL.
+- Unexpected directory.
+- Excessive path length.
+
+Do not create the Storage bucket or upload endpoints.
+
+## 12. DB5-008 — PostgreSQL execution verification
+
+The previous report states that no PostgreSQL engine was available in the Google AI Studio environment.
+
+Recheck whether an isolated local PostgreSQL environment is available.
+
+If available, use only synthetic records and a disposable database.
+
+Verify that the test database is not connected to the live Supabase project.
+
+Test:
+
+1. Clean baseline migration.
+2. Successful preservation of existing synthetic records.
+3. Expected new columns and table creation.
+4. Correct constraints and indexes.
+5. Correct RLS and privilege configuration.
+6. Rejection of incompatible pre-existing columns.
+7. Rejection of incompatible constraints.
+8. Rejection of incompatible indexes.
+9. Rejection of an unexpected account role definition.
+10. Rejection of mismatched private profile ownership.
+11. Rejection of another graduate's photo path.
+12. Transaction rollback when a migration assertion fails.
+13. Safe behaviour when the migration is executed again.
+
+Choose and document one clear repeated-execution policy:
+
+- A strictly verified idempotent migration; or
+- A one-time migration that safely refuses repeated execution.
+
+Prefer a strict one-time migration if reliable equivalence checking would otherwise become unnecessarily complex.
+
+Do not claim SQL execution verification if no PostgreSQL engine is available.
+
+Do not use SQLite as a substitute for PostgreSQL.
+
+Do not install paid services or introduce new project dependencies merely to run migration tests.
+
+If local PostgreSQL is unavailable, provide a reproducible disposable-database test procedure for later verification.
+
+## 13. Strengthen the read-only preflight script
+
+Review database/preflight_step_5b2.sql.
+
+The preflight must establish the actual live baseline before any migration is authorised.
+
+Requirements:
+
+- Read-only operations.
+- Explicit read-only transaction where appropriate.
+- No INSERT, UPDATE, DELETE, CREATE, ALTER, DROP, TRUNCATE, GRANT or REVOKE operations.
+- No temporary tables.
+- No invocation of application mutation functions.
+- No real user personal information.
+- No password hashes.
+- No environment secrets.
+
+Check:
+
+- PostgreSQL version.
+- Current database role.
+- Existing application tables.
+- Exact account role constraint.
+- Existing column definitions.
+- Existing constraints and validation status.
+- Existing indexes.
+- Existing RLS configuration.
+- Existing table ownership.
+- Existing direct and effective privileges.
+- Existing column privileges.
+- Relevant role inheritance.
+- Relevant default privileges.
+- Existing registration RPC signature and security configuration.
+- Proposed column and table naming conflicts.
+- Proposed constraint and index naming conflicts.
+- Existing ownership integrity.
+- Existing record counts.
+- Current database size.
+
+Return clearly numbered results with descriptive check names.
+
+Where possible, include explicit PASS, FAIL, WARNING or REVIEW statuses.
+
+Make the script easy to execute and interpret in Supabase SQL Editor.
+
+If a single multi-statement execution does not reliably display every result in the SQL Editor, provide clearly separated numbered read-only query blocks in the migration guide.
+
+Avoid requiring the project owner to interpret raw PostgreSQL catalog output without guidance.
+
+## 14. Strengthen the main migration script
+
+Review database/migration_5b2_profile_foundation.sql.
+
+Requirements:
+
+- One clearly defined transaction.
+- Appropriate lock timeout.
+- Appropriate statement timeout.
+- Explicit schema-qualified object references.
+- Strict preconditions.
+- No destructive changes.
+- No data backfill.
+- No existing record classification.
+- No existing record deletion.
+- No existing column renaming.
+- No unrelated privilege changes.
+- No Step 4 functionality.
+
+Run all critical assertions before COMMIT.
+
+Include checks confirming:
+
+- All 15 approved new graduate_profiles columns exist.
+- The private table matches the approved structure.
+- All required constraints are correct and validated.
+- All required indexes are correct and valid.
+- Private table RLS is enabled.
+- Private table permissions match the approved backend-only access model.
+- Existing role definitions remain unchanged.
+- Existing application records are preserved.
+- No unexpected private profile records are automatically created.
+- Existing registration compatibility is preserved.
+
+Account for legitimate concurrent application activity when comparing record counts.
+
+Do not claim that a count comparison alone proves all existing records are unchanged.
+
+Document the recommended maintenance window and concurrency considerations.
+
+If any critical assertion fails, raise an error and ensure the transaction cannot commit successfully.
+
+## 15. Strengthen the post-migration verification script
+
+Review database/verify_step_5b2.sql.
+
+Ensure the verification script independently checks the final database state rather than merely repeating assumptions from the migration.
+
+Include:
+
+- Exact column definitions.
+- Expected constraints.
+- Expected indexes.
+- Private table ownership relationships.
+- RLS configuration.
+- Effective privileges.
+- Unexpected policies.
+- Existing record counts.
+- Existing application role definitions.
+- Registration RPC status.
+- Absence of unintended Step 4 objects.
+- Unexpected schema drift.
+
+Distinguish critical failures from non-blocking observations.
+
+Do not require the optional registration RPC restoration to have already occurred when verifying the main profile foundation migration.
+
+Report its presence or absence separately.
+
+Do not modify database objects during verification.
+
+## 16. Existing table privilege remediation revision
+
+Review database/remediation_step_5b2_existing_table_privileges.sql.
+
+The project owner has approved preparing corrections if excessive privileges are confirmed.
+
+The five existing application tables are:
+
+- public.users.
+- public.companies.
+- public.graduate_profiles.
+- public.referrals.
+- public.employer_demands.
+
+Requirements:
+
+- Keep this remediation separate from the main profile foundation migration.
+- Verify actual existing permissions before proposing changes.
+- Identify precisely which grants require removal.
+- Preserve required service_role CRUD.
+- Remove only unnecessary application-role privileges.
+- Account for explicit column-level grants.
+- Account for inherited privileges.
+- Verify relevant grant options.
+- Preserve legitimate administrative access.
+- Preserve existing RLS configuration.
+- Do not modify managed role memberships.
+- Do not modify project-wide default privileges.
+- Do not silently remove privileges required by existing functionality.
+
+Prefer targeted privilege revocations where they provide a clearer and safer change than broad revocation and re-granting.
+
+If broad revocation and re-granting is retained, justify it and verify the complete resulting access model.
+
+Include transactional safety and post-change assertions.
+
+Document expected impact on:
+
+- Registration.
+- Sign-in.
+- Graduate profile viewing and editing.
+- CEDeC directory.
+- Employer verification.
+- Referral management.
+- Hiring demands.
+- CSV exports.
+- Analytics.
+
+Do not execute this script.
+
+## 17. Atomic registration RPC restoration revision
+
+Review database/remediation_step_5b2_register_rpc.sql.
+
+The previous live audit reported that register_graduate_atomic was missing.
+
+Its current live status remains unverified.
+
+Prepare restoration only if absence is confirmed.
+
+Requirements:
+
+- Preserve the existing expected signature:
+  public.register_graduate_atomic(p_user JSONB, p_profile JSONB).
+- Preserve the expected JSONB return type.
+- Use SECURITY INVOKER.
+- Use a safe explicit search_path.
+- Schema-qualify application table references.
+- Preserve the existing registration payload contract.
+- Preserve graduate-only account registration.
+- Prevent client-controlled role escalation.
+- Prevent mass assignment of protected fields.
+- Preserve existing password hashing architecture.
+- Ensure user and graduate profile creation are atomic.
+- Preserve existing consent handling.
+- Preserve existing legacy profile fields.
+- Support the new nullable and defaulted columns without requiring them.
+- Explicitly revoke unnecessary function EXECUTE permissions.
+- Grant EXECUTE only to the required backend database role.
+- Verify effective function permissions, including PUBLIC and inherited privileges.
+
+Inspect the actual current registration RPC definition in database/schema.sql and database/migration_2_0.sql.
+
+Do not invent a replacement function that is incompatible with the current backend.
+
+If an existing function with the expected name is discovered, report its signature, definition compatibility and privileges.
+
+Do not automatically overwrite an existing function.
+
+Do not introduce SECURITY DEFINER.
+
+Keep the existing backend fallback unchanged during this preparation step.
+
+Do not execute this restoration script.
+
+## 18. Privacy exposure gate before Step 5C
+
+The previous report identified that the current employer preview masking function spreads the full graduate profile object and blanks selected fields.
+
+This can expose newly added fields once they contain personal information.
+
+Strengthen the documented activation gate.
+
+Before any new profile fields can be written by active application endpoints, Step 5C must implement and verify:
+
+- Explicit response field allowlists.
+- Owner-only private profile retrieval.
+- Owner-only private profile mutation.
+- Correct employer preview consent checks.
+- Existing employer verification requirements.
+- Referral-specific access controls.
+- Exclusion of professional references.
+- Exclusion of private photo paths.
+- Exclusion of resume preferences.
+- Exclusion of personal links and location from masked previews.
+- Safe handling of nested structured profile information.
+- Explicit protection of nested URLs, credential identifiers and contact information.
+- Existing CSV export privacy.
+- Demo workspace isolation.
+
+Do not treat a top-level field allowlist as sufficient protection for sensitive information nested inside JSONB arrays.
+
+Define explicit nested redaction requirements.
+
+Do not automatically disclose CGPA, complete education history or detailed employment records to employers merely because a general preview consent exists.
+
+Document which fields require additional consent or a legitimate authorised referral.
+
+Do not implement active API changes during this revision.
+
+## 19. Backup and recovery guide improvements
+
+Review database/STEP_5B2_MIGRATION_GUIDE.md.
+
+The project owner requires a safe, beginner-friendly and RM0-compatible migration process.
+
+Document:
+
+- How to identify the correct Supabase project.
+- How to execute each read-only preflight query.
+- How to interpret every result.
+- How to obtain a secure backup using supported tools.
+- How to verify backup readability.
+- How to confirm restore readiness.
+- How to avoid exposing database connection credentials.
+- How to protect backups containing personal data and password hashes.
+- How to avoid uploading backups to GitHub.
+- How to use a suitable maintenance window.
+- How to recognise a failed transaction.
+- How to verify that failed migrations have not committed.
+- How to recover after a successful migration if a problem is discovered.
+- Why restoring an old backup can overwrite newer records.
+
+Do not assume paid Supabase backup or point-in-time recovery features are available.
+
+Verify current official Supabase Free Plan capabilities.
+
+Distinguish archive readability checks from an actual successful restore test.
+
+If no safe and verified backup method is available, identify this as a migration blocker.
+
+Do not recommend destructive rollback scripts that automatically drop newly created tables or columns.
+
+## 20. Approved data model preservation
+
+Preserve the approved architecture:
+
+- 15 new graduate_profiles columns.
+- Separate graduate_private_profiles table.
+- Expected graduation month stored as YYYY-MM.
+- Five approved academic stage identifiers.
+- Five approved opportunity preference identifiers.
+- Existing employment status categories.
+- Optional CGPA and grading scale.
+- Existing structured profile data contracts.
+- Eight approved resume template identifiers.
+- Private profile photograph strategy.
+- Professional reference consent.
+- Versioned resume preferences.
+- Existing legacy data normalisation.
+
+Do not add new user-facing features during this revision.
+
+If a necessary safety correction changes an approved data contract, explain the change and request further project owner approval before implementing it.
+
+## 21. Supabase documentation and security requirements
+
+Consult current official Supabase and PostgreSQL documentation for:
+
+- Data API exposure.
+- Explicit table grants.
+- RLS.
+- Function EXECUTE permissions.
+- PostgreSQL catalog inspection.
+- PostgreSQL constraint and index definitions.
+- PostgreSQL version-specific privileges.
+- Private Storage architecture.
+- Free Plan backup limitations.
+
+Review relevant Supabase changelog entries.
+
+Do not rely on outdated assumptions about automatic table grants.
+
+Preserve SaHARA's existing custom authentication architecture.
+
+Do not introduce Supabase Auth.
+
+Do not use auth.uid() as an ownership mechanism unless the existing custom authentication architecture genuinely supports it.
+
+Do not expose service_role or Supabase secret keys to the frontend.
+
+## 22. Mandatory testing
+
+Run:
+
+- npm run lint
+- npm test
+- npm run build
+
+Preserve all existing 64 tests.
+
+Add regression tests where necessary for revised data contracts, validation utilities and privacy requirements.
+
+If an existing test must be updated, explain why.
+
+Do not weaken or remove tests merely to obtain passing results.
+
+Clearly distinguish:
+
+- Static SQL review.
+- PostgreSQL syntax parsing.
+- Actual PostgreSQL execution.
+- TypeScript validation.
+- Automated application tests.
+- Live database verification.
+
+Do not report PostgreSQL execution as verified unless the SQL has actually been executed against a PostgreSQL engine.
+
+## 23. Strict preservation requirements
+
+Preserve:
+
+- All Step 1–3 functionality.
+- All Step 5B.1 fixes.
+- Graduate/Student terminology.
+- Existing internal graduate role.
+- Existing three account categories.
+- Existing SaHARA UI and branding.
+- Existing English and Bahasa Melayu translations.
+- Existing authentication.
+- Owner-only graduate profile editing.
+- Existing demo isolation.
+- Existing CEDeC functionality.
+- Existing employer functionality.
+- Existing referral workflows.
+- Existing analytics.
+- Existing CSV exports.
+
+Do not reintroduce Step 4.
+
+Do not modify active application routes, frontend components or production data access behaviour.
+
+## 24. Prohibited actions
+
+Do not:
+
+- Execute live Supabase SQL.
+- Apply database migrations.
+- Modify live database permissions.
+- Modify live records.
+- Create Storage buckets.
+- Upload photographs.
+- Change environment variables.
+- Install new project dependencies.
+- Introduce paid services.
+- Deploy or republish SaHARA.
+- Begin Step 5C.
+- Implement resume templates.
+- Implement PDF generation.
+
+This revision is preparation only.
+
+## 25. Required completion report
+
+Provide a detailed revision report containing:
+
+A. Executive summary.
+
+B. Current source baseline.
+
+C. DB5-001 through DB5-008 correction matrix.
+
+D. Exact files modified.
+
+E. Revised migration preconditions.
+
+F. Exact account role constraint verification method.
+
+G. Column, constraint and index verification methods.
+
+H. Private profile ownership and security verification.
+
+I. Revised privilege assertion matrix.
+
+J. Owner-bound photograph path validation.
+
+K. Revised read-only preflight query sequence.
+
+L. Revised main migration execution conditions.
+
+M. Revised post-migration verification checks.
+
+N. Existing table privilege remediation assessment.
+
+O. Atomic registration RPC restoration assessment.
+
+P. Privacy activation gate before Step 5C.
+
+Q. Backup and recovery readiness.
+
+R. Actual automated test results.
+
+S. Actual TypeScript and build results.
+
+T. Actual PostgreSQL execution results, if available.
+
+U. Remaining blockers and unresolved findings.
+
+V. Exact next action for the project owner.
+
+W. Confirmation that no live database changes or deployments occurred.
+
+For each DB5 finding, classify the result as:
+
+- Corrected and execution verified.
+- Corrected and statically verified.
+- Partially corrected.
+- Blocked.
+- Not corrected.
+
+Provide exact source paths and relevant line numbers.
+
+Do not classify a migration as execution verified based only on TypeScript tests or static review.
+
+## 26. Final instruction
+
+Complete Step 5B.2c only.
+
+Do not begin Step 5B.3.
+
+Do not execute any live SQL.
+
+Provide the revised preparation files and completion report.
+
+Wait for explicit project owner approval before proceeding.
