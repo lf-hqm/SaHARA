@@ -70,18 +70,18 @@ test('All three roles have valid tour step definitions with 100% EN and BM copy 
     }
   }
 
-  // Verify exact stakeholder-approved welcome messages
+  // Verify exact stakeholder-approved welcome messages (updated with FIX-10 inclusive terminology)
   assert.equal(
     TRANSLATIONS.en.tour.steps.grad_welcome.body,
     "Welcome to SaHARA! Let's explore how to build your talent profile and discover career opportunities."
   );
   assert.equal(
     TRANSLATIONS.en.tour.steps.cedec_welcome.body,
-    "Welcome to SaHARA! Let's explore how to manage graduate talent, industry partners and career referrals."
+    "Welcome to SaHARA! Let's explore how to manage graduate and student talent, industry partners and career referrals."
   );
   assert.equal(
     TRANSLATIONS.en.tour.steps.emp_welcome.body,
-    "Welcome to SaHARA! Let's explore how to manage recruitment requirements and review suitable graduate referrals."
+    "Welcome to SaHARA! Let's explore how to manage recruitment requirements and review suitable graduate and student referrals."
   );
 });
 

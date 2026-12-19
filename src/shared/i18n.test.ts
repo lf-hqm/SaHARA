@@ -61,7 +61,7 @@ test('EN and BM translation dictionaries have 100% matching keys and non-empty s
 test('Standardised homepage and UI terminology matches Malaysian Bahasa Melayu specification', () => {
   assert.equal(TRANSLATIONS.bm.nav.home, 'Utama');
   assert.equal(TRANSLATIONS.bm.nav.howItWorks, 'Cara Platform Berfungsi');
-  assert.equal(TRANSLATIONS.bm.nav.forGraduates, 'Untuk Graduan');
+  assert.equal(TRANSLATIONS.bm.nav.forGraduates, 'Untuk Graduan/Pelajar');
   assert.equal(TRANSLATIONS.bm.nav.forCareerCentres, 'Pusat Kerjaya');
   assert.equal(TRANSLATIONS.bm.nav.forEmployers, 'Untuk Majikan');
   assert.equal(TRANSLATIONS.bm.nav.signIn, 'Log Masuk');
@@ -78,12 +78,12 @@ test('Standardised homepage and UI terminology matches Malaysian Bahasa Melayu s
   assert.equal(TRANSLATIONS.bm.workflowBridge.card2Title, 'Pengesahan oleh Pusat Kerjaya');
   assert.equal(
     TRANSLATIONS.bm.workflowBridge.card2Desc,
-    'Hanya majikan yang mempunyai rekod semakan institusi dan rujukan Surat Hasrat (LOI) boleh menerima rujukan graduan.'
+    'Hanya majikan yang mempunyai rekod semakan institusi dan rujukan Surat Hasrat (LOI) boleh menerima rujukan graduan dan pelajar.'
   );
   assert.equal(TRANSLATIONS.bm.workflowBridge.card3Title, 'Rujukan Terus yang Boleh Dipantau');
   assert.equal(
     TRANSLATIONS.bm.workflowBridge.card3Desc,
-    'Pantau perkembangan daripada peringkat rujukan hingga penempatan kerja dengan maklumat yang jelas untuk graduan, pegawai pusat kerjaya dan pasukan sumber manusia.'
+    'Pantau perkembangan daripada peringkat rujukan hingga penempatan kerja dengan maklumat yang jelas untuk graduan, pelajar, pegawai pusat kerjaya dan pasukan sumber manusia.'
   );
   assert.equal(
     TRANSLATIONS.bm.workflowBridge.footerLeft,
@@ -129,8 +129,8 @@ test('Homepage demo button, Experience SaHARA modal, and in-dashboard demo contr
   assert.equal(TRANSLATIONS.en.demoModal.title, 'Experience SaHARA');
   assert.equal(TRANSLATIONS.bm.demoModal.title, 'Terokai SaHARA');
 
-  assert.equal(TRANSLATIONS.en.demoModal.launchGrad, 'Launch Graduate Demo');
-  assert.equal(TRANSLATIONS.bm.demoModal.launchGrad, 'Mulakan Demo Graduan');
+  assert.equal(TRANSLATIONS.en.demoModal.launchGrad, 'Launch Graduate/Student Demo');
+  assert.equal(TRANSLATIONS.bm.demoModal.launchGrad, 'Mulakan Demo Graduan/Pelajar');
   assert.equal(TRANSLATIONS.en.demoModal.launchOfficer, 'Launch Career Centre Demo');
   assert.equal(TRANSLATIONS.bm.demoModal.launchOfficer, 'Mulakan Demo Pusat Kerjaya');
   assert.equal(TRANSLATIONS.en.demoModal.launchEmployer, 'Launch Employer Demo');
@@ -240,6 +240,60 @@ test('Official KiNaTECH social media configuration and EN/BM translations match 
     assert.ok(TRANSLATIONS.bm.social[link.ariaLabelKey].length > 0);
   }
 });
+
+test('FIX-10 & Step 5B.1: Inclusive Graduate/Student and Graduan/Pelajar terminology, exact role card copy, preserved institutional terms, and new BM error patterns', () => {
+  // Exact approved Role Selection Card copy (EN & BM)
+  assert.equal(TRANSLATIONS.en.auth.gradRoleLabel, 'Graduate/Student');
+  assert.equal(
+    TRANSLATIONS.en.auth.gradRoleDesc,
+    'Build your professional profile, explore career and internship opportunities, create your resume and connect with employers.'
+  );
+  assert.equal(TRANSLATIONS.bm.auth.gradRoleLabel, 'Graduan/Pelajar');
+  assert.equal(
+    TRANSLATIONS.bm.auth.gradRoleDesc,
+    'Bina profil profesional anda, terokai peluang kerjaya dan latihan industri, hasilkan resume dan berhubung dengan majikan.'
+  );
+
+  // Inclusive labels across navigation, portals, wizard, and demo modal
+  assert.equal(TRANSLATIONS.en.nav.forGraduates, 'For Graduates/Students');
+  assert.equal(TRANSLATIONS.en.gradPortal.portalLabel, 'Graduate/Student Portal');
+  assert.equal(TRANSLATIONS.bm.gradPortal.portalLabel, 'Portal Graduan/Pelajar');
+  assert.equal(TRANSLATIONS.en.cedecNav.graduates, 'Graduates/Students');
+  assert.equal(TRANSLATIONS.bm.cedecNav.graduates, 'Graduan/Pelajar');
+  assert.equal(TRANSLATIONS.en.cedecPortal.gradDbKicker, 'Graduate/Student Directory');
+  assert.equal(TRANSLATIONS.bm.cedecPortal.gradDbKicker, 'Direktori Graduan/Pelajar');
+  assert.equal(TRANSLATIONS.en.wizard.completeProfileBtn, 'Complete My Profile');
+  assert.equal(TRANSLATIONS.bm.wizard.completeProfileBtn, 'Lengkapkan Profil Saya');
+
+  // Academic & institutional terms preserved intact
+  assert.equal(TRANSLATIONS.en.wizard.gradYearLabel, 'Graduation Year');
+  assert.equal(TRANSLATIONS.bm.wizard.gradYearLabel, 'Tahun Graduasi');
+  assert.equal(TRANSLATIONS.en.hero.kicker, 'Sabah Hiring & Alignment for Ready Academics');
+  assert.equal(TRANSLATIONS.en.cedecPortal.kpiTotalGrads, 'Total Graduate Profiles');
+
+  // New Step 5B.1 UI labels & BM backend error translations
+  assert.equal(TRANSLATIONS.en.gradPortal.resumeLanguagesHeading, 'Languages');
+  assert.equal(TRANSLATIONS.bm.gradPortal.resumeLanguagesHeading, 'Bahasa');
+  assert.ok(TRANSLATIONS.en.wizard.careerSummaryGuidance.length > 10);
+  assert.ok(TRANSLATIONS.bm.wizard.careerSummaryGuidance.length > 10);
+  assert.ok(
+    localizeErrorMessage('Only the profile owner can edit this personal profile.', 'bm').includes(
+      'Hanya pemilik profil dibenarkan'
+    )
+  );
+  assert.ok(
+    localizeErrorMessage(
+      'Please select a valid graduation year between 1980 and 2035.',
+      'bm'
+    ).includes('1980 hingga 2035')
+  );
+  assert.ok(
+    localizeErrorMessage('Career summary must be 1,000 characters or fewer.', 'bm').includes(
+      'melebihi had aksara'
+    )
+  );
+});
+
 
 
 

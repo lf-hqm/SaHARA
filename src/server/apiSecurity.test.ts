@@ -414,7 +414,7 @@ test('5. Career Centre Admin workflow: consent protection, company verification,
   assert.equal(adminLogin.status, 200);
   const adminToken = adminLogin.json.token as string;
 
-  // Admin CANNOT silently toggle graduate's explicit employer_preview_consent to true
+  // FIX-09: Career Centre Officer CANNOT modify personal graduate profiles via PATCH or PUT (403)
   const forcedConsent = await apiRequest('/api/graduates/grad-ivan', {
     method: 'PATCH',
     token: adminToken,
@@ -423,8 +423,13 @@ test('5. Career Centre Admin workflow: consent protection, company verification,
       career_summary: 'Officer editorial check note',
     },
   });
-  assert.equal(forcedConsent.status, 200);
-  assert.equal(forcedConsent.json.profile.employer_preview_consent, false);
+  assert.equal(forcedConsent.status, 403);
+  const gradsAfterBlockedEdit = await apiRequest('/api/graduates', { token: adminToken });
+  assert.equal(gradsAfterBlockedEdit.status, 200);
+  const ivanRecord = gradsAfterBlockedEdit.json.graduates.find((g: any) => g.id === 'grad-ivan');
+  assert.ok(ivanRecord);
+  assert.equal(ivanRecord.employer_preview_consent, false);
+  assert.notEqual(ivanRecord.career_summary, 'Officer editorial check note');
 
   // Admin creates new company (always starts pending)
   const createComp = await apiRequest('/api/companies', {
@@ -1660,4 +1665,366 @@ test('13. Integer bounds validation, strict 2-hour absolute demo workspace expir
     resetAllRateLimits();
   }
 });
+
+test('14. FIX-09: Personal graduate profile editing restricted strictly to own graduate account on both PUT and PATCH, blocking CEDeC/employer/other graduates and mass assignment', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  try {
+    const gradLogin = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(gradLogin.status, 200);
+    const gradToken = gradLogin.json.token as string;
+    const ownProfile = gradLogin.json.profile;
+
+    // Same workspace tokens for CEDeC officer and Employer
+    const adminLogin = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      token: gradToken,
+      body: { role: 'cedec_admin', fresh: false },
+    });
+    assert.equal(adminLogin.status, 200);
+    const adminToken = adminLogin.json.token as string;
+
+    const empLogin = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      token: gradToken,
+      body: { role: 'employer', fresh: false },
+    });
+    assert.equal(empLogin.status, 200);
+    const empToken = empLogin.json.token as string;
+
+    // 1. Own graduate can update via PATCH and PUT (including experience_years, career_summary, graduation_year 2015)
+    const ownPatch = await apiRequest(`/api/graduates/${ownProfile.id}`, {
+      method: 'PATCH',
+      token: gradToken,
+      body: {
+        experience_years: '1–2 years',
+        career_summary: 'Updated concise career summary for FIX-04.',
+        graduation_year: 2015,
+        availability: '1 Month Notice',
+      },
+    });
+    assert.equal(ownPatch.status, 200);
+    assert.equal(ownPatch.json.profile.experience_years, '1–2 years');
+    assert.equal(ownPatch.json.profile.career_summary, 'Updated concise career summary for FIX-04.');
+    assert.equal(ownPatch.json.profile.graduation_year, 2015);
+    assert.equal(ownPatch.json.profile.availability, '1 Month Notice');
+
+    // Attempt mass assignment on PUT — server-controlled fields MUST remain untouched
+    const ownPut = await apiRequest(`/api/graduates/${ownProfile.id}`, {
+      method: 'PUT',
+      token: gradToken,
+      body: {
+        ...ownPatch.json.profile,
+        id: 'grad-hijacked',
+        user_id: 'user-hijacked',
+        email: 'hijacked@evil.test',
+        completion_score: 999,
+        updated_at: '1999-01-01T00:00:00.000Z',
+        career_summary: 'Updated via PUT with mass-assignment attempt.',
+      },
+    });
+    assert.equal(ownPut.status, 200);
+    assert.equal(ownPut.json.profile.id, ownProfile.id);
+    assert.equal(ownPut.json.profile.user_id, ownProfile.user_id);
+    assert.equal(ownPut.json.profile.email, ownProfile.email);
+    assert.ok(ownPut.json.profile.completion_score <= 100);
+    assert.notEqual(ownPut.json.profile.updated_at, '1999-01-01T00:00:00.000Z');
+
+    // 2. Graduate CANNOT edit another graduate's profile via PUT or PATCH -> 403
+    assert.equal(
+      (
+        await apiRequest('/api/graduates/grad-daniel', {
+          method: 'PATCH',
+          token: gradToken,
+          body: { full_name: 'Tampered' },
+        })
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await apiRequest('/api/graduates/grad-daniel', {
+          method: 'PUT',
+          token: gradToken,
+          body: { full_name: 'Tampered' },
+        })
+      ).status,
+      403
+    );
+
+    // 3. CEDeC Officer CANNOT edit any graduate profile via PUT or PATCH -> 403
+    const cedecPatch = await apiRequest(`/api/graduates/${ownProfile.id}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: { career_summary: 'CEDeC attempted overwrite' },
+    });
+    assert.equal(cedecPatch.status, 403);
+
+    const cedecPut = await apiRequest(`/api/graduates/${ownProfile.id}`, {
+      method: 'PUT',
+      token: adminToken,
+      body: { career_summary: 'CEDeC attempted PUT overwrite' },
+    });
+    assert.equal(cedecPut.status, 403);
+
+    // Confirm CEDeC read-only access, analytics, referrals, and CSV export remain intact
+    const cedecGrads = await apiRequest('/api/graduates', { token: adminToken });
+    assert.equal(cedecGrads.status, 200);
+    assert.ok(cedecGrads.json.graduates.length >= 2);
+    const refreshedOwn = cedecGrads.json.graduates.find((g: any) => g.id === ownProfile.id);
+    assert.equal(refreshedOwn.career_summary, 'Updated via PUT with mass-assignment attempt.');
+
+    assert.equal((await apiRequest('/api/analytics', { token: adminToken })).status, 200);
+    assert.equal((await apiRequest('/api/export/csv', { token: adminToken })).status, 200);
+    const cedecRef = await apiRequest('/api/referrals', {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        graduate_id: ownProfile.id,
+        company_id: 'comp-kibing',
+        recommended_position: 'Solar Process Analyst',
+      },
+    });
+    assert.equal(cedecRef.status, 201);
+
+    // 4. Employer CANNOT edit any graduate profile via PUT or PATCH -> 403
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${ownProfile.id}`, {
+          method: 'PATCH',
+          token: empToken,
+          body: { career_summary: 'Employer overwrite' },
+        })
+      ).status,
+      403
+    );
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${ownProfile.id}`, {
+          method: 'PUT',
+          token: empToken,
+          body: { career_summary: 'Employer PUT overwrite' },
+        })
+      ).status,
+      403
+    );
+
+    // 5. Unauthenticated PUT and PATCH -> 401
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${ownProfile.id}`, {
+          method: 'PATCH',
+          body: { career_summary: 'Anon overwrite' },
+        })
+      ).status,
+      401
+    );
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${ownProfile.id}`, {
+          method: 'PUT',
+          body: { career_summary: 'Anon PUT overwrite' },
+        })
+      ).status,
+      401
+    );
+  } finally {
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+  }
+});
+
+test('15. FIX-01/03/04/07/08: Backend validates string lengths, array bounds/types, runtime enums, graduation year 1980–2035, and preserves unchanged legacy values', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  try {
+    // Registration rejects overlong career_summary (>1,000), invalid arrays, invalid enums, and out-of-range year
+    const longSummaryReg = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Summary Length Test',
+        email: 'summary.len@example.my',
+        password: 'ValidPassword123!',
+        career_summary: 'A'.repeat(1001),
+        account_consent: true,
+      },
+    });
+    assert.equal(longSummaryReg.status, 400);
+
+    const badArrayTypeReg = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Bad Array Test',
+        email: 'bad.array@example.my',
+        password: 'ValidPassword123!',
+        technical_skills: 'Python',
+        account_consent: true,
+      },
+    });
+    assert.equal(badArrayTypeReg.status, 400);
+
+    const badEnumReg = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Bad Enum Test',
+        email: 'bad.enum@example.my',
+        password: 'ValidPassword123!',
+        availability: 'Custom Arbitrary Text',
+        account_consent: true,
+      },
+    });
+    assert.equal(badEnumReg.status, 400);
+
+    const yearTooLowReg = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Year 1979 Test',
+        email: 'year.1979@example.my',
+        password: 'ValidPassword123!',
+        graduation_year: 1979,
+        account_consent: true,
+      },
+    });
+    assert.equal(yearTooLowReg.status, 400);
+
+    const yearTooHighReg = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Year 2036 Test',
+        email: 'year.2036@example.my',
+        password: 'ValidPassword123!',
+        graduation_year: 2036,
+        account_consent: true,
+      },
+    });
+    assert.equal(yearTooHighReg.status, 400);
+
+    // Valid historical graduate (2010) with 1,000-char career_summary succeeds and gets education completion credit
+    const historicalReg = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Alumni Sabah 2010',
+        email: 'alumni.2010@example.my',
+        password: 'ValidPassword123!',
+        institution: 'Universiti Malaysia Sabah (UMS)',
+        qualification_level: 'Bachelor Degree',
+        programme: 'Civil Engineering',
+        graduation_year: 2010,
+        career_summary: 'Experienced Sabah STEM alumni returning to technical leadership. '.padEnd(
+          1000,
+          'x'
+        ),
+        availability: 'Immediate',
+        experience_years: 'More than 2 years',
+        account_consent: true,
+      },
+    });
+    assert.equal(historicalReg.status, 201);
+    assert.equal(historicalReg.json.profile.graduation_year, 2010);
+    assert.equal(historicalReg.json.profile.career_summary.length, 1000);
+    assert.ok(historicalReg.json.profile.completion_score >= 35);
+
+    const alumniToken = historicalReg.json.token as string;
+    const alumniId = historicalReg.json.profile.id as string;
+
+    // PATCH rejects >50 items, >80 char item, non-string array element, >150 full_name, >300 portfolio_url, invalid enum
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${alumniId}`, {
+          method: 'PATCH',
+          token: alumniToken,
+          body: { technical_skills: Array.from({ length: 51 }, (_, i) => `Skill ${i}`) },
+        })
+      ).status,
+      400
+    );
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${alumniId}`, {
+          method: 'PATCH',
+          token: alumniToken,
+          body: { technical_skills: ['S'.repeat(81)] },
+        })
+      ).status,
+      400
+    );
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${alumniId}`, {
+          method: 'PATCH',
+          token: alumniToken,
+          body: { languages: [123] },
+        })
+      ).status,
+      400
+    );
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${alumniId}`, {
+          method: 'PATCH',
+          token: alumniToken,
+          body: { full_name: 'N'.repeat(151) },
+        })
+      ).status,
+      400
+    );
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${alumniId}`, {
+          method: 'PATCH',
+          token: alumniToken,
+          body: { portfolio_url: `https://example.com/${'p'.repeat(290)}` },
+        })
+      ).status,
+      400
+    );
+    assert.equal(
+      (
+        await apiRequest(`/api/graduates/${alumniId}`, {
+          method: 'PATCH',
+          token: alumniToken,
+          body: { experience_years: 'Not A Valid Bucket' },
+        })
+      ).status,
+      400
+    );
+
+    // Legacy seed record (grad-hafiz has availability: 'Available after June 2027') can update unrelated fields without losing legacy value
+    const hafizLogin = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'hafiz.azman@example.com', password: 'SampleGrad2026!' },
+    });
+    assert.equal(hafizLogin.status, 200);
+    const hafizToken = hafizLogin.json.token as string;
+    const hafizProfile = hafizLogin.json.profile;
+    assert.equal(hafizProfile.availability, 'Available after June 2027');
+
+    const hafizPutUnchangedLegacy = await apiRequest(`/api/graduates/${hafizProfile.id}`, {
+      method: 'PUT',
+      token: hafizToken,
+      body: {
+        ...hafizProfile,
+        phone: '016-5559999',
+      },
+    });
+    assert.equal(hafizPutUnchangedLegacy.status, 200);
+    assert.equal(hafizPutUnchangedLegacy.json.profile.availability, 'Available after June 2027');
+    assert.equal(hafizPutUnchangedLegacy.json.profile.phone, '016-5559999');
+
+    // Changing legacy availability to a NEW non-standard value is rejected (400)
+    const hafizBadNewAvail = await apiRequest(`/api/graduates/${hafizProfile.id}`, {
+      method: 'PATCH',
+      token: hafizToken,
+      body: { availability: 'Maybe next year' },
+    });
+    assert.equal(hafizBadNewAvail.status, 400);
+  } finally {
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+  }
+});
+
 

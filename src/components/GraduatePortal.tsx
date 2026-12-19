@@ -22,6 +22,7 @@ import {
   getAvailabilityLabel,
   getDisciplineLabel,
   getEmploymentStatusOptionCopy,
+  getExperienceLabel,
   getLocationLabel,
   getQualificationLabel,
   getTranscriptStatusLabel,
@@ -30,18 +31,30 @@ import {
   type Locale,
 } from '../shared/i18n';
 import {
+  AVAILABILITY_OPTIONS,
   DISCIPLINE_SKILL_SUGGESTIONS,
   EMPLOYMENT_STATUS_OPTIONS,
+  EXPERIENCE_YEARS_OPTIONS,
+  GRADUATION_YEAR_OPTIONS,
   LANGUAGE_OPTIONS,
   PRACTICAL_SKILL_SUGGESTIONS,
+  PROFILE_FIELD_MAX_LENGTHS,
+  QUALIFICATION_LEVEL_OPTIONS,
   SABAH_LOCATIONS,
   SOFT_SKILL_SUGGESTIONS,
+  TRANSCRIPT_STATUS_OPTIONS,
   containsSensitiveIdData,
   findSensitiveIdField,
   getFirstName,
   getProfileChecklist,
+  getResumeContactItems,
+  getResumeSkillsAndLanguages,
+  isStandardAvailability,
+  isStandardExperienceYears,
+  isValidGraduationYear,
   validateExpectedSalary,
   validatePortfolioUrl,
+  type ProfileLengthFieldKey,
 } from '../shared/logic';
 import type {
   EmploymentStatus,
@@ -79,6 +92,7 @@ type ProfileFieldKey =
   | 'institution'
   | 'faculty'
   | 'programme'
+  | 'graduation_year'
   | 'career_summary'
   | 'fyp_title'
   | 'fyp_summary'
@@ -89,7 +103,12 @@ type ProfileFieldKey =
   | 'expected_salary_rm'
   | 'portfolio_url';
 
-type ProfileFieldErrorCode = 'invalid_portfolio' | 'invalid_salary' | 'pdpa_mykad';
+type ProfileFieldErrorCode =
+  | 'invalid_portfolio'
+  | 'invalid_salary'
+  | 'invalid_grad_year'
+  | 'max_length'
+  | 'pdpa_mykad';
 
 const PROFILE_FIELD_META: Record<
   ProfileFieldKey,
@@ -100,6 +119,7 @@ const PROFILE_FIELD_META: Record<
   institution: { section: 'education', elementId: 'prof-inst' },
   faculty: { section: 'education', elementId: 'prof-fac' },
   programme: { section: 'education', elementId: 'prof-prog' },
+  graduation_year: { section: 'education', elementId: 'prof-year' },
   career_summary: { section: 'education', elementId: 'prof-summary' },
   fyp_title: { section: 'experience', elementId: 'prof-fyp-title' },
   fyp_summary: { section: 'experience', elementId: 'prof-fyp-summary' },
@@ -292,10 +312,23 @@ export function GraduatePortal({
     if (code === 'invalid_salary') {
       return w.errExpectedSalary;
     }
+    if (code === 'invalid_grad_year') {
+      return w.errGradYearRange;
+    }
+    if (code === 'max_length') {
+      const max = PROFILE_FIELD_MAX_LENGTHS[field as ProfileLengthFieldKey];
+      return max ? interpolate(w.errMaxLength, { max: max.toLocaleString('en-US') }) : undefined;
+    }
     if (code === 'pdpa_mykad') {
       return w.errMyKad;
     }
     return undefined;
+  };
+
+  const isLegacyUnchangedString = (field: ProfileLengthFieldKey, rawValue: string): boolean => {
+    const existingRaw = profile?.[field];
+    if (typeof existingRaw !== 'string') return false;
+    return rawValue.trim() === existingRaw.trim();
   };
 
   const validateSingleProfileField = (
@@ -308,16 +341,44 @@ export function GraduatePortal({
       if (!validateExpectedSalary(nextSalaryRaw).valid) {
         nextCode = 'invalid_salary';
       }
+    } else if (field === 'graduation_year') {
+      const yr = nextDraft.graduation_year;
+      if (
+        yr !== null &&
+        yr !== undefined &&
+        !isValidGraduationYear(yr) &&
+        yr !== profile?.graduation_year
+      ) {
+        nextCode = 'invalid_grad_year';
+      }
     } else if (field === 'portfolio_url') {
-      if (nextDraft.portfolio_url?.trim() && !validatePortfolioUrl(nextDraft.portfolio_url).valid) {
+      const rawUrl = nextDraft.portfolio_url || '';
+      const check = rawUrl.trim() ? validatePortfolioUrl(rawUrl) : { valid: true, normalized: '' };
+      if (rawUrl.trim() && !check.valid) {
         nextCode = 'invalid_portfolio';
-      } else if (containsSensitiveIdData({ portfolio_url: nextDraft.portfolio_url }).blocked) {
+      } else if (containsSensitiveIdData({ portfolio_url: rawUrl }).blocked) {
         nextCode = 'pdpa_mykad';
+      } else if (
+        (check.normalized.length > PROFILE_FIELD_MAX_LENGTHS.portfolio_url ||
+          rawUrl.trim().length > PROFILE_FIELD_MAX_LENGTHS.portfolio_url) &&
+        !isLegacyUnchangedString('portfolio_url', rawUrl)
+      ) {
+        nextCode = 'max_length';
       }
     } else {
       const value = nextDraft[field];
-      if (typeof value === 'string' && containsSensitiveIdData({ [field]: value }).blocked) {
-        nextCode = 'pdpa_mykad';
+      if (typeof value === 'string') {
+        if (containsSensitiveIdData({ [field]: value }).blocked) {
+          nextCode = 'pdpa_mykad';
+        } else if (field in PROFILE_FIELD_MAX_LENGTHS) {
+          const lengthKey = field as ProfileLengthFieldKey;
+          if (
+            value.trim().length > PROFILE_FIELD_MAX_LENGTHS[lengthKey] &&
+            !isLegacyUnchangedString(lengthKey, value)
+          ) {
+            nextCode = 'max_length';
+          }
+        }
       }
     }
 
@@ -341,7 +402,13 @@ export function GraduatePortal({
 
     if (nextDraft && key in PROFILE_FIELD_META) {
       const fieldKey = key as ProfileFieldKey;
-      if (profileFieldErrors[fieldKey]) {
+      if (
+        profileFieldErrors[fieldKey] ||
+        (key === 'career_summary' &&
+          typeof value === 'string' &&
+          value.trim().length > PROFILE_FIELD_MAX_LENGTHS.career_summary &&
+          !isLegacyUnchangedString('career_summary', value))
+      ) {
         validateSingleProfileField(fieldKey, nextDraft, salaryInput);
       }
     }
@@ -374,7 +441,7 @@ export function GraduatePortal({
 
     const nextFieldErrors: Partial<Record<ProfileFieldKey, ProfileFieldErrorCode>> = {};
 
-    const textPayload: Record<string, string> = {
+    const textPayload: Record<ProfileLengthFieldKey, string> = {
       full_name: draft.full_name || '',
       phone: draft.phone || '',
       institution: draft.institution || '',
@@ -390,10 +457,26 @@ export function GraduatePortal({
       portfolio_url: draft.portfolio_url || '',
     };
 
-    for (const [field, val] of Object.entries(textPayload)) {
+    for (const [field, val] of Object.entries(textPayload) as Array<
+      [ProfileLengthFieldKey, string]
+    >) {
       if (findSensitiveIdField({ [field]: val })) {
-        nextFieldErrors[field as ProfileFieldKey] = 'pdpa_mykad';
+        nextFieldErrors[field] = 'pdpa_mykad';
+      } else if (
+        val.trim().length > PROFILE_FIELD_MAX_LENGTHS[field] &&
+        !isLegacyUnchangedString(field, val)
+      ) {
+        nextFieldErrors[field] = 'max_length';
       }
+    }
+
+    if (
+      draft.graduation_year !== null &&
+      draft.graduation_year !== undefined &&
+      !isValidGraduationYear(draft.graduation_year) &&
+      draft.graduation_year !== profile?.graduation_year
+    ) {
+      nextFieldErrors.graduation_year = 'invalid_grad_year';
     }
 
     if (!validateExpectedSalary(salaryInput).valid) {
@@ -404,6 +487,11 @@ export function GraduatePortal({
       const check = validatePortfolioUrl(draft.portfolio_url);
       if (!check.valid) {
         nextFieldErrors.portfolio_url = 'invalid_portfolio';
+      } else if (
+        check.normalized.length > PROFILE_FIELD_MAX_LENGTHS.portfolio_url &&
+        !isLegacyUnchangedString('portfolio_url', draft.portfolio_url)
+      ) {
+        nextFieldErrors.portfolio_url = 'max_length';
       }
     }
 
@@ -1085,14 +1173,7 @@ export function GraduatePortal({
                               className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
                             >
                               <option value="">{w.selectQualification}</option>
-                              {(
-                                [
-                                  'Bachelor Degree',
-                                  'TVET Diploma',
-                                  'SKM Certificate',
-                                  'Postgraduate (Master / PhD)',
-                                ] as const
-                              ).map((val) => (
+                              {QUALIFICATION_LEVEL_OPTIONS.map((val) => (
                                 <option key={val} value={val}>
                                   {getQualificationLabel(val, locale)}
                                 </option>
@@ -1130,6 +1211,10 @@ export function GraduatePortal({
                             </label>
                             <select
                               id="prof-year"
+                              aria-invalid={Boolean(profileFieldErrors.graduation_year) || undefined}
+                              aria-describedby={
+                                profileFieldErrors.graduation_year ? 'prof-year-error' : undefined
+                              }
                               value={draft.graduation_year ? String(draft.graduation_year) : ''}
                               onChange={(e) =>
                                 updateDraft(
@@ -1137,15 +1222,31 @@ export function GraduatePortal({
                                   e.target.value ? Number(e.target.value) : null
                                 )
                               }
-                              className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                              onBlur={() => validateSingleProfileField('graduation_year', draft)}
+                              className={`mt-1.5 min-h-11 w-full rounded-lg border bg-white px-3.5 py-2.5 text-base ${
+                                profileFieldErrors.graduation_year
+                                  ? 'border-[#C24141]'
+                                  : 'border-[#CBD5E1]'
+                              }`}
                             >
                               <option value="">{w.selectYear}</option>
-                              {[2027, 2026, 2025, 2024, 2023, 2022].map((y) => (
+                              {draft.graduation_year !== null &&
+                                draft.graduation_year !== undefined &&
+                                !isValidGraduationYear(draft.graduation_year) && (
+                                  <option value={String(draft.graduation_year)}>
+                                    {draft.graduation_year} {g.legacyValueTag}
+                                  </option>
+                                )}
+                              {GRADUATION_YEAR_OPTIONS.map((y) => (
                                 <option key={y} value={String(y)}>
                                   {y}
                                 </option>
                               ))}
                             </select>
+                            <InlineFieldError
+                              id="prof-year-error"
+                              message={resolveProfileFieldError('graduation_year')}
+                            />
                           </div>
                           <div>
                             <label htmlFor="prof-trans" className="block text-sm font-semibold">
@@ -1160,13 +1261,7 @@ export function GraduatePortal({
                               className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
                             >
                               <option value="">{w.selectTranscript}</option>
-                              {(
-                                [
-                                  'Official Transcript Available',
-                                  'Temporary / Provisional Transcript',
-                                  'Final-Year Student (In Progress)',
-                                ] as const
-                              ).map((val) => (
+                              {TRANSCRIPT_STATUS_OPTIONS.map((val) => (
                                 <option key={val} value={val}>
                                   {getTranscriptStatusLabel(val, locale)}
                                 </option>
@@ -1176,15 +1271,37 @@ export function GraduatePortal({
                         </div>
 
                         <div>
-                          <label htmlFor="prof-summary" className="block text-sm font-semibold">
-                            {g.careerSummaryLabel}
-                          </label>
+                          <div className="flex flex-wrap items-baseline justify-between gap-2">
+                            <label htmlFor="prof-summary" className="block text-sm font-semibold">
+                              {g.careerSummaryLabel}
+                            </label>
+                            <span
+                              className={`text-xs tabular-nums ${
+                                (draft.career_summary || '').trim().length >
+                                PROFILE_FIELD_MAX_LENGTHS.career_summary
+                                  ? 'font-semibold text-[#C24141]'
+                                  : 'text-[#607080]'
+                              }`}
+                            >
+                              {interpolate(w.charCount, {
+                                count: (draft.career_summary || '')
+                                  .trim()
+                                  .length.toLocaleString('en-US'),
+                                max: PROFILE_FIELD_MAX_LENGTHS.career_summary.toLocaleString('en-US'),
+                              })}
+                            </span>
+                          </div>
+                          <p id="prof-summary-hint" className="mt-1 text-xs text-[#607080]">
+                            {g.careerSummaryGuidance}
+                          </p>
                           <textarea
                             id="prof-summary"
                             rows={3}
                             aria-invalid={Boolean(profileFieldErrors.career_summary) || undefined}
                             aria-describedby={
-                              profileFieldErrors.career_summary ? 'prof-summary-error' : undefined
+                              profileFieldErrors.career_summary
+                                ? 'prof-summary-error prof-summary-hint'
+                                : 'prof-summary-hint'
                             }
                             value={draft.career_summary}
                             onChange={(e) => updateDraft('career_summary', e.target.value)}
@@ -1196,6 +1313,14 @@ export function GraduatePortal({
                                 : 'border-[#CBD5E1]'
                             }`}
                           />
+                          {(draft.career_summary || '').trim().length >
+                            PROFILE_FIELD_MAX_LENGTHS.career_summary &&
+                            isLegacyUnchangedString('career_summary', draft.career_summary || '') &&
+                            !profileFieldErrors.career_summary && (
+                              <p className="mt-1.5 text-xs text-[#B45309]">
+                                {g.legacySummaryNotice}
+                              </p>
+                            )}
                           <InlineFieldError
                             id="prof-summary-error"
                             message={resolveProfileFieldError('career_summary')}
@@ -1522,16 +1647,39 @@ export function GraduatePortal({
                               className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
                             >
                               <option value="">{w.selectAvailability}</option>
-                              {(
-                                [
-                                  'Immediate',
-                                  '2 Weeks Notice',
-                                  '1 Month Notice',
-                                  'After Graduation',
-                                ] as const
-                              ).map((val) => (
+                              {draft.availability &&
+                                !isStandardAvailability(draft.availability) && (
+                                  <option value={draft.availability}>
+                                    {draft.availability} {g.legacyValueTag}
+                                  </option>
+                                )}
+                              {AVAILABILITY_OPTIONS.map((val) => (
                                 <option key={val} value={val}>
                                   {getAvailabilityLabel(val, locale)}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div>
+                            <label htmlFor="prof-exp" className="block text-sm font-semibold">
+                              {g.experienceLabel}
+                            </label>
+                            <select
+                              id="prof-exp"
+                              value={draft.experience_years || ''}
+                              onChange={(e) => updateDraft('experience_years', e.target.value)}
+                              className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                            >
+                              <option value="">{w.selectExperience}</option>
+                              {draft.experience_years &&
+                                !isStandardExperienceYears(draft.experience_years) && (
+                                  <option value={draft.experience_years}>
+                                    {draft.experience_years} {g.legacyValueTag}
+                                  </option>
+                                )}
+                              {EXPERIENCE_YEARS_OPTIONS.map((val) => (
+                                <option key={val} value={val}>
+                                  {getExperienceLabel(val, locale)}
                                 </option>
                               ))}
                             </select>
@@ -1926,161 +2074,172 @@ export function GraduatePortal({
                     </div>
 
                     <article className="print-only-sheet rounded-2xl border border-[#DFE5EB] bg-white p-5 sm:p-10 space-y-6 shadow-xs">
-                      <header className="flex items-start justify-between gap-4 border-b border-[#DFE5EB] pb-5">
-                        <div className="min-w-0">
-                          <h2 className="text-xl sm:text-2xl font-bold text-[#102536]">
-                            {profile.full_name}
-                          </h2>
-                          <p className="mt-1 text-base font-medium text-[#008278]">
-                            {[
-                              profile.qualification_level
-                                ? getQualificationLabel(profile.qualification_level, locale)
-                                : '',
-                              profile.programme,
-                            ]
-                              .filter(Boolean)
-                              .join(` ${w.summaryInConnector} `)}
-                          </p>
-                          <p className="mt-2 break-words text-sm text-[#607080]">
-                            {[
-                              profile.email,
-                              profile.phone,
-                              profile.preferred_location
-                                ? getLocationLabel(profile.preferred_location, locale)
-                                : '',
-                              profile.portfolio_url,
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                        </div>
-                        <SaharaLogoEmblem size="md" alt="SaHARA" className="shrink-0" />
-                      </header>
+                      {(() => {
+                        const resumeContactItems = getResumeContactItems(profile);
+                        const resumeSkillsAndLangs = getResumeSkillsAndLanguages(profile);
+                        const safeCerts = Array.isArray(profile.certifications)
+                          ? profile.certifications.filter(
+                              (c) => typeof c === 'string' && c.trim().length > 0
+                            )
+                          : [];
+                        return (
+                          <>
+                            <header className="flex items-start justify-between gap-4 border-b border-[#DFE5EB] pb-5">
+                              <div className="min-w-0">
+                                <h2 className="text-xl sm:text-2xl font-bold text-[#102536]">
+                                  {profile.full_name}
+                                </h2>
+                                <p className="mt-1 text-base font-medium text-[#008278]">
+                                  {[
+                                    profile.qualification_level
+                                      ? getQualificationLabel(profile.qualification_level, locale)
+                                      : '',
+                                    profile.programme,
+                                  ]
+                                    .filter(Boolean)
+                                    .join(` ${w.summaryInConnector} `)}
+                                </p>
+                                {resumeContactItems.length > 0 && (
+                                  <p className="mt-2 break-words text-sm text-[#607080]">
+                                    {resumeContactItems.map((item) => item.value).join(' · ')}
+                                  </p>
+                                )}
+                              </div>
+                              <SaharaLogoEmblem size="md" alt="SaHARA" className="shrink-0" />
+                            </header>
 
-                      {profile.career_summary && (
-                        <section>
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                            {g.resumeSummaryHeading}
-                          </h3>
-                          <p className="mt-2 text-sm leading-relaxed text-[#102536]">
-                            {profile.career_summary}
-                          </p>
-                        </section>
-                      )}
-
-                      <section>
-                        <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                          {g.resumeEducationHeading}
-                        </h3>
-                        <div className="mt-2 text-sm text-[#102536]">
-                          <p className="font-semibold">
-                            {profile.institution || g.resumeInstitutionFallback}
-                          </p>
-                          <p className="text-[#607080]">
-                            {[
-                              profile.qualification_level
-                                ? getQualificationLabel(profile.qualification_level, locale)
-                                : '',
-                              profile.programme,
-                              profile.faculty,
-                              profile.graduation_year
-                                ? interpolate(g.resumeCohort, { year: profile.graduation_year })
-                                : '',
-                            ]
-                              .filter(Boolean)
-                              .join(' · ')}
-                          </p>
-                          {profile.transcript_status && (
-                            <p className="mt-1 text-xs text-[#607080]">
-                              {g.resumeTranscriptPrefix}{' '}
-                              {getTranscriptStatusLabel(profile.transcript_status, locale)}
-                            </p>
-                          )}
-                        </div>
-                      </section>
-
-                      {(profile.technical_skills.length > 0 ||
-                        profile.practical_skills.length > 0 ||
-                        profile.soft_skills.length > 0) && (
-                        <section>
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                            {g.resumeSkillsHeading}
-                          </h3>
-                          <div className="mt-2 space-y-1.5 text-sm text-[#102536]">
-                            {profile.technical_skills.length > 0 && (
-                              <p>
-                                <strong>{g.resumeTechnicalLabel}</strong>{' '}
-                                {profile.technical_skills.join(', ')}
-                              </p>
+                            {profile.career_summary && (
+                              <section>
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
+                                  {g.resumeSummaryHeading}
+                                </h3>
+                                <p className="mt-2 text-sm leading-relaxed text-[#102536]">
+                                  {profile.career_summary}
+                                </p>
+                              </section>
                             )}
-                            {profile.practical_skills.length > 0 && (
-                              <p>
-                                <strong>{g.resumePracticalLabel}</strong>{' '}
-                                {profile.practical_skills.join(', ')}
-                              </p>
-                            )}
-                            {profile.soft_skills.length > 0 && (
-                              <p>
-                                <strong>{g.resumeSoftLabel}</strong>{' '}
-                                {profile.soft_skills.join(', ')}
-                              </p>
-                            )}
-                            {profile.languages.length > 0 && (
-                              <p>
-                                <strong>{g.resumeLanguagesLabel}</strong>{' '}
-                                {profile.languages.join(', ')}
-                              </p>
-                            )}
-                          </div>
-                        </section>
-                      )}
 
-                      {!profile.fyp_not_applicable && profile.fyp_title && (
-                        <section>
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                            {g.resumeFypHeading}
-                          </h3>
-                          <p className="mt-2 text-sm font-semibold text-[#102536]">
-                            {profile.fyp_title}
-                          </p>
-                          {profile.fyp_summary && (
-                            <p className="mt-1 text-sm leading-relaxed text-[#607080]">
-                              {profile.fyp_summary}
-                            </p>
-                          )}
-                        </section>
-                      )}
+                            <section>
+                              <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
+                                {g.resumeEducationHeading}
+                              </h3>
+                              <div className="mt-2 text-sm text-[#102536]">
+                                <p className="font-semibold">
+                                  {profile.institution || g.resumeInstitutionFallback}
+                                </p>
+                                <p className="text-[#607080]">
+                                  {[
+                                    profile.qualification_level
+                                      ? getQualificationLabel(profile.qualification_level, locale)
+                                      : '',
+                                    profile.programme,
+                                    profile.faculty,
+                                    profile.graduation_year
+                                      ? interpolate(g.resumeCohort, {
+                                          year: profile.graduation_year,
+                                        })
+                                      : '',
+                                  ]
+                                    .filter(Boolean)
+                                    .join(' · ')}
+                                </p>
+                                {profile.transcript_status && (
+                                  <p className="mt-1 text-xs text-[#607080]">
+                                    {g.resumeTranscriptPrefix}{' '}
+                                    {getTranscriptStatusLabel(profile.transcript_status, locale)}
+                                  </p>
+                                )}
+                              </div>
+                            </section>
 
-                      {!profile.internship_not_applicable && profile.internship_org && (
-                        <section>
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                            {g.resumeInternshipHeading}
-                          </h3>
-                          <p className="mt-2 text-sm font-semibold text-[#102536]">
-                            {profile.internship_role
-                              ? `${profile.internship_role} — ${profile.internship_org}`
-                              : profile.internship_org}
-                          </p>
-                          {profile.internship_summary && (
-                            <p className="mt-1 text-sm leading-relaxed text-[#607080]">
-                              {profile.internship_summary}
-                            </p>
-                          )}
-                        </section>
-                      )}
+                            {resumeSkillsAndLangs.hasAnySkills && (
+                              <section>
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
+                                  {g.resumeSkillsHeading}
+                                </h3>
+                                <div className="mt-2 space-y-1.5 text-sm text-[#102536]">
+                                  {resumeSkillsAndLangs.technical_skills.length > 0 && (
+                                    <p>
+                                      <strong>{g.resumeTechnicalLabel}</strong>{' '}
+                                      {resumeSkillsAndLangs.technical_skills.join(', ')}
+                                    </p>
+                                  )}
+                                  {resumeSkillsAndLangs.practical_skills.length > 0 && (
+                                    <p>
+                                      <strong>{g.resumePracticalLabel}</strong>{' '}
+                                      {resumeSkillsAndLangs.practical_skills.join(', ')}
+                                    </p>
+                                  )}
+                                  {resumeSkillsAndLangs.soft_skills.length > 0 && (
+                                    <p>
+                                      <strong>{g.resumeSoftLabel}</strong>{' '}
+                                      {resumeSkillsAndLangs.soft_skills.join(', ')}
+                                    </p>
+                                  )}
+                                </div>
+                              </section>
+                            )}
 
-                      {profile.certifications.length > 0 && (
-                        <section>
-                          <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                            {g.resumeCertsHeading}
-                          </h3>
-                          <ul className="mt-2 list-disc pl-5 text-sm text-[#102536] space-y-1">
-                            {profile.certifications.map((c) => (
-                              <li key={c}>{c}</li>
-                            ))}
-                          </ul>
-                        </section>
-                      )}
+                            {resumeSkillsAndLangs.hasLanguages && (
+                              <section>
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
+                                  {g.resumeLanguagesHeading}
+                                </h3>
+                                <p className="mt-2 text-sm text-[#102536]">
+                                  {resumeSkillsAndLangs.languages.join(', ')}
+                                </p>
+                              </section>
+                            )}
+
+                            {!profile.fyp_not_applicable && profile.fyp_title && (
+                              <section>
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
+                                  {g.resumeFypHeading}
+                                </h3>
+                                <p className="mt-2 text-sm font-semibold text-[#102536]">
+                                  {profile.fyp_title}
+                                </p>
+                                {profile.fyp_summary && (
+                                  <p className="mt-1 text-sm leading-relaxed text-[#607080]">
+                                    {profile.fyp_summary}
+                                  </p>
+                                )}
+                              </section>
+                            )}
+
+                            {!profile.internship_not_applicable && profile.internship_org && (
+                              <section>
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
+                                  {g.resumeInternshipHeading}
+                                </h3>
+                                <p className="mt-2 text-sm font-semibold text-[#102536]">
+                                  {profile.internship_role
+                                    ? `${profile.internship_role} — ${profile.internship_org}`
+                                    : profile.internship_org}
+                                </p>
+                                {profile.internship_summary && (
+                                  <p className="mt-1 text-sm leading-relaxed text-[#607080]">
+                                    {profile.internship_summary}
+                                  </p>
+                                )}
+                              </section>
+                            )}
+
+                            {safeCerts.length > 0 && (
+                              <section>
+                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
+                                  {g.resumeCertsHeading}
+                                </h3>
+                                <ul className="mt-2 list-disc pl-5 text-sm text-[#102536] space-y-1">
+                                  {safeCerts.map((c) => (
+                                    <li key={c}>{c}</li>
+                                  ))}
+                                </ul>
+                              </section>
+                            )}
+                          </>
+                        );
+                      })()}
                     </article>
                   </div>
                 )}

@@ -1,6 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  AVAILABILITY_OPTIONS,
+  EXPERIENCE_YEARS_OPTIONS,
+  GRADUATION_YEAR_MAX,
+  GRADUATION_YEAR_MIN,
+  GRADUATION_YEAR_OPTIONS,
+  PROFILE_ARRAY_MAX_ITEMS,
+  PROFILE_ARRAY_MAX_ITEM_LENGTH,
+  PROFILE_FIELD_MAX_LENGTHS,
+  QUALIFICATION_LEVEL_OPTIONS,
+  TRANSCRIPT_STATUS_OPTIONS,
   buildDeduplicatedGraduatesCsv,
   calculateProfileCompletion,
   canReceiveReferral,
@@ -10,18 +20,26 @@ import {
   getConfirmPasswordStatus,
   getFirstName,
   getProfileChecklist,
+  getResumeContactItems,
+  getResumeSkillsAndLanguages,
+  isStandardAvailability,
+  isStandardExperienceYears,
   isValidEmailAddress,
+  isValidGraduationYear,
   isValidRegistrationPassword,
   maskGraduateForEmployerPreview,
+  parseGraduationYear,
   sanitizeCsvCell,
   validateCompanyVerificationFields,
   validateCompanyVerificationInput,
   validateEmployerDemandInput,
   validateExpectedSalary,
+  validateGraduateProfilePayload,
   validateGraduateWizardStep,
   validateLoginInput,
   validateNewCompanyInput,
   validatePortfolioUrl,
+  validateProfileStringArray,
   validateRegistrationPasswordPair,
   type WizardStepValidationInput,
 } from './logic';
@@ -603,5 +621,290 @@ test('validateGraduateWizardStep validates Steps 1 to 5 with field-specific code
     assert.deepEqual(validateGraduateWizardStep(step, makeValidWizardInput()), {});
   }
 });
+
+test('FIX-01 & FIX-02: Graduation year options span 2035..1980 descending and completion scoring accepts full 1980–2035 range', () => {
+  assert.equal(GRADUATION_YEAR_MIN, 1980);
+  assert.equal(GRADUATION_YEAR_MAX, 2035);
+  assert.equal(GRADUATION_YEAR_OPTIONS.length, 56);
+  assert.equal(GRADUATION_YEAR_OPTIONS[0], 2035);
+  assert.equal(GRADUATION_YEAR_OPTIONS[GRADUATION_YEAR_OPTIONS.length - 1], 1980);
+  for (let i = 1; i < GRADUATION_YEAR_OPTIONS.length; i += 1) {
+    assert.equal(GRADUATION_YEAR_OPTIONS[i - 1] - GRADUATION_YEAR_OPTIONS[i], 1);
+  }
+
+  for (const validYear of [1980, 2010, 2015, 2026, 2035]) {
+    assert.equal(isValidGraduationYear(validYear), true);
+    assert.deepEqual(parseGraduationYear(validYear), { valid: true, value: validYear });
+    assert.deepEqual(parseGraduationYear(String(validYear)), { valid: true, value: validYear });
+  }
+
+  for (const invalidYear of [1979, 2036, 2024.5, NaN, Infinity, 'abc', true]) {
+    assert.equal(isValidGraduationYear(invalidYear), false);
+    assert.equal(parseGraduationYear(invalidYear).valid, false);
+  }
+  assert.deepEqual(parseGraduationYear(null), { valid: true, value: null });
+  assert.deepEqual(parseGraduationYear(''), { valid: true, value: null });
+
+  const baseProfile = makeSampleGraduate({
+    technical_skills: [],
+    practical_skills: [],
+    soft_skills: [],
+    fyp_title: '',
+    fyp_not_applicable: false,
+    internship_org: '',
+    internship_not_applicable: false,
+    employment_status: '',
+    preferred_field: '',
+    preferred_location: '',
+    availability: '',
+  });
+
+  // Valid historical & future graduation years earn education checklist + 5 pts (50 vs 45)
+  for (const yr of [1980, 2010, 2015, 2035]) {
+    const p = { ...baseProfile, graduation_year: yr };
+    const checklist = getProfileChecklist(p);
+    const eduItem = checklist.find((item) => item.id === 'education');
+    assert.equal(eduItem?.completed, true, `Year ${yr} must complete education checklist`);
+    assert.equal(calculateProfileCompletion(p), 50);
+  }
+
+  // Out-of-range, fractional, and null graduation years must NOT earn education credit
+  for (const yr of [1979, 2036, 2024.5, null]) {
+    const p = { ...baseProfile, graduation_year: yr as number | null };
+    const checklist = getProfileChecklist(p);
+    const eduItem = checklist.find((item) => item.id === 'education');
+    assert.equal(eduItem?.completed, false, `Year ${String(yr)} must not complete education checklist`);
+    assert.equal(calculateProfileCompletion(p), 45);
+  }
+});
+
+test('FIX-03, FIX-04 & FIX-07: Career summary wizard validation and standard option allowlists', () => {
+  assert.deepEqual(AVAILABILITY_OPTIONS, [
+    'Immediate',
+    '2 Weeks Notice',
+    '1 Month Notice',
+    'After Graduation',
+  ]);
+  assert.deepEqual(EXPERIENCE_YEARS_OPTIONS, [
+    'Fresh Graduate (No work experience yet)',
+    'Less than 1 year (Internship)',
+    '1–2 years',
+    'More than 2 years',
+  ]);
+  assert.equal(QUALIFICATION_LEVEL_OPTIONS.length, 4);
+  assert.equal(TRANSCRIPT_STATUS_OPTIONS.length, 3);
+
+  assert.equal(isStandardAvailability('Immediate'), true);
+  assert.equal(isStandardAvailability(''), true);
+  assert.equal(isStandardAvailability('Available after June 2027'), false);
+  assert.equal(isStandardExperienceYears('1–2 years'), true);
+  assert.equal(isStandardExperienceYears('Legacy 5 years'), false);
+
+  // Career summary optional in Step 4, accepts up to 1,000 chars, rejects > 1,000 and MyKad
+  assert.deepEqual(
+    validateGraduateWizardStep(4, makeValidWizardInput({ career_summary: '' })),
+    {}
+  );
+  assert.deepEqual(
+    validateGraduateWizardStep(4, makeValidWizardInput({ career_summary: 'a'.repeat(1000) })),
+    {}
+  );
+  assert.deepEqual(
+    validateGraduateWizardStep(4, makeValidWizardInput({ career_summary: 'a'.repeat(1001) })),
+    { career_summary: 'max_length' }
+  );
+  assert.deepEqual(
+    validateGraduateWizardStep(
+      4,
+      makeValidWizardInput({ career_summary: 'Contact me, IC 020514-12-5432' })
+    ),
+    { career_summary: 'pdpa_mykad' }
+  );
+
+  // Step 2 rejects out-of-range graduation years
+  assert.deepEqual(
+    validateGraduateWizardStep(2, makeValidWizardInput({ graduation_year: '1979' })),
+    { graduation_year: 'invalid_grad_year' }
+  );
+  assert.deepEqual(
+    validateGraduateWizardStep(2, makeValidWizardInput({ graduation_year: '2036' })),
+    { graduation_year: 'invalid_grad_year' }
+  );
+  assert.deepEqual(
+    validateGraduateWizardStep(2, makeValidWizardInput({ graduation_year: '1980' })),
+    {}
+  );
+});
+
+test('FIX-05 & FIX-06: Resume helper renders Languages independently of Skills and excludes preferred_location from header', () => {
+  // FIX-06: Contact header never leaks preferred_location
+  const withLocation = makeSampleGraduate({
+    email: 'aisyah.stem@gmail.com',
+    phone: '013-8824190',
+    preferred_location: 'Kota Kinabalu',
+    portfolio_url: 'https://github.com/aisyah-ums',
+  });
+  const headerItems = getResumeContactItems(withLocation);
+  assert.deepEqual(
+    headerItems.map((i) => i.value),
+    ['aisyah.stem@gmail.com', '013-8824190', 'https://github.com/aisyah-ums']
+  );
+  assert.ok(!headerItems.some((i) => i.value.includes('Kota Kinabalu')));
+
+  // FIX-05 Scenario 1: Both skills and languages
+  const both = getResumeSkillsAndLanguages(
+    makeSampleGraduate({
+      technical_skills: ['TypeScript'],
+      practical_skills: [],
+      soft_skills: ['Team Collaboration'],
+      languages: ['Bahasa Melayu', 'English'],
+    })
+  );
+  assert.equal(both.hasAnySkills, true);
+  assert.equal(both.hasLanguages, true);
+  assert.deepEqual(both.languages, ['Bahasa Melayu', 'English']);
+
+  // FIX-05 Scenario 2: Languages only, zero skills
+  const langsOnly = getResumeSkillsAndLanguages(
+    makeSampleGraduate({
+      technical_skills: [],
+      practical_skills: [],
+      soft_skills: [],
+      languages: ['Bahasa Melayu', 'Kadazandusun'],
+    })
+  );
+  assert.equal(langsOnly.hasAnySkills, false);
+  assert.equal(langsOnly.hasLanguages, true);
+  assert.deepEqual(langsOnly.languages, ['Bahasa Melayu', 'Kadazandusun']);
+
+  // FIX-05 Scenario 3: Skills only, zero languages
+  const skillsOnly = getResumeSkillsAndLanguages(
+    makeSampleGraduate({
+      technical_skills: ['Python'],
+      practical_skills: [],
+      soft_skills: [],
+      languages: [],
+    })
+  );
+  assert.equal(skillsOnly.hasAnySkills, true);
+  assert.equal(skillsOnly.hasLanguages, false);
+
+  // FIX-05 Scenario 4: Neither skills nor languages
+  const neither = getResumeSkillsAndLanguages(
+    makeSampleGraduate({
+      technical_skills: [],
+      practical_skills: [],
+      soft_skills: [],
+      languages: [],
+    })
+  );
+  assert.equal(neither.hasAnySkills, false);
+  assert.equal(neither.hasLanguages, false);
+
+  // FIX-05 Scenario 5: Null / missing / whitespace-only arrays do not throw
+  const malformed = getResumeSkillsAndLanguages({
+    technical_skills: null as unknown as string[],
+    practical_skills: undefined as unknown as string[],
+    soft_skills: ['   '],
+    languages: ['  ', 'English'],
+  });
+  assert.equal(malformed.hasAnySkills, false);
+  assert.equal(malformed.hasLanguages, true);
+  assert.deepEqual(malformed.languages, ['English']);
+});
+
+test('FIX-08: Graduate profile payload validation enforces string lengths, array caps, runtime enums, and preserves unchanged legacy values', () => {
+  // All 13 string field max lengths enforced
+  for (const [field, limit] of Object.entries(PROFILE_FIELD_MAX_LENGTHS)) {
+    const over =
+      field === 'portfolio_url'
+        ? `https://example.com/${'a'.repeat(limit)}`
+        : 'x'.repeat(limit + 1);
+    const res = validateGraduateProfilePayload({ [field]: over });
+    assert.equal(res.valid, false, `Expected ${field} over ${limit} chars to fail`);
+    assert.equal(res.field, field);
+  }
+
+  // Array type, max item count (50), and max item length (80)
+  assert.equal(validateProfileStringArray('technical_skills', 'not-an-array').valid, false);
+  assert.equal(validateProfileStringArray('technical_skills', [123]).valid, false);
+  assert.equal(
+    validateProfileStringArray(
+      'technical_skills',
+      Array.from({ length: PROFILE_ARRAY_MAX_ITEMS + 1 }, (_, i) => `Skill ${i}`)
+    ).valid,
+    false
+  );
+  assert.equal(
+    validateProfileStringArray('languages', ['x'.repeat(PROFILE_ARRAY_MAX_ITEM_LENGTH + 1)]).valid,
+    false
+  );
+  assert.equal(
+    validateProfileStringArray(
+      'technical_skills',
+      Array.from({ length: PROFILE_ARRAY_MAX_ITEMS }, (_, i) => `Skill ${i}`)
+    ).valid,
+    true
+  );
+
+  // Runtime enum checks
+  assert.equal(
+    validateGraduateProfilePayload({ qualification_level: 'Fake Degree' }).valid,
+    false
+  );
+  assert.equal(
+    validateGraduateProfilePayload({ transcript_status: 'Fake Transcript' }).valid,
+    false
+  );
+  assert.equal(
+    validateGraduateProfilePayload({ employment_status: 'Fake Status' }).valid,
+    false
+  );
+  assert.equal(
+    validateGraduateProfilePayload({ availability: 'Sometime Next Decade' }).valid,
+    false
+  );
+  assert.equal(
+    validateGraduateProfilePayload({ experience_years: '99 years' }).valid,
+    false
+  );
+
+  // Legacy value preservation on partial / unrelated updates
+  const legacyExisting = makeSampleGraduate({
+    availability: 'Available after June 2027',
+    career_summary: 'L'.repeat(1200),
+    graduation_year: 1975,
+  });
+
+  // Unchanged legacy values pass when updating unrelated field
+  assert.equal(
+    validateGraduateProfilePayload(
+      {
+        availability: 'Available after June 2027',
+        career_summary: 'L'.repeat(1200),
+        graduation_year: 1975,
+        phone: '013-9998888',
+      },
+      legacyExisting
+    ).valid,
+    true
+  );
+
+  // Changing legacy availability to another invalid string fails
+  assert.equal(
+    validateGraduateProfilePayload(
+      { availability: 'Another Invalid Custom Value' },
+      legacyExisting
+    ).valid,
+    false
+  );
+
+  // Changing legacy availability to a valid standard option succeeds
+  assert.equal(
+    validateGraduateProfilePayload({ availability: 'Immediate' }, legacyExisting).valid,
+    true
+  );
+});
+
 
 

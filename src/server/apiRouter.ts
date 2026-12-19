@@ -7,10 +7,9 @@ import {
   canReceiveReferral,
   computeAnalytics,
   containsSensitiveIdData,
-  EMPLOYMENT_STATUS_OPTIONS,
   maskGraduateForEmployerPreview,
   validateCompanyVerificationInput,
-  validatePortfolioUrl,
+  validateGraduateProfilePayload,
 } from '../shared/logic.ts';
 import type {
   Company,
@@ -60,11 +59,6 @@ import {
 interface AuthedRequest extends Request {
   session?: SessionTokenPayload;
 }
-
-const VALID_EMPLOYMENT_STATUSES = new Set<string>([
-  '',
-  ...EMPLOYMENT_STATUS_OPTIONS.map((o) => o.value),
-]);
 
 const VALID_DEMAND_STATUSES = new Set<DemandStatus>([
   'Submitted',
@@ -335,18 +329,13 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      const portfolioCheck = validatePortfolioUrl(String(body.portfolio_url || ''));
-      if (!portfolioCheck.valid) {
-        res.status(400).json({ error: portfolioCheck.error });
+      const payloadCheck = validateGraduateProfilePayload(body);
+      if (!payloadCheck.valid) {
+        res.status(400).json({ error: payloadCheck.error, field: payloadCheck.field });
         return;
       }
 
       const rawStatus = String(body.employment_status || '').trim();
-      if (rawStatus && !VALID_EMPLOYMENT_STATUSES.has(rawStatus)) {
-        res.status(400).json({ error: 'Please select a valid employment status option.' });
-        return;
-      }
-
       const now = new Date().toISOString();
       const userId = `user-${crypto.randomUUID()}`;
       const gradId = `grad-${crypto.randomUUID()}`;
@@ -365,18 +354,7 @@ export function createApiRouter(): express.Router {
         is_demo: demoMode,
       };
 
-      const hasGradYear =
-        body.graduation_year !== undefined &&
-        body.graduation_year !== null &&
-        String(body.graduation_year).trim() !== '';
-      const gradYearNum = hasGradYear ? Number(body.graduation_year) : null;
-      if (
-        gradYearNum !== null &&
-        (!Number.isInteger(gradYearNum) || gradYearNum < 1980 || gradYearNum > 2035)
-      ) {
-        res.status(400).json({ error: 'Please select a valid graduation year between 1980 and 2035.' });
-        return;
-      }
+      const gradYearNum = payloadCheck.parsedGraduationYear ?? null;
 
       const hasExpectedSalary =
         body.expected_salary_rm !== undefined &&
@@ -405,9 +383,9 @@ export function createApiRouter(): express.Router {
         programme: String(body.programme || '').trim(),
         graduation_year: gradYearNum,
         transcript_status: String(body.transcript_status || '').trim() as TranscriptStatus,
-        technical_skills: toStringArray(body.technical_skills),
-        practical_skills: toStringArray(body.practical_skills),
-        soft_skills: toStringArray(body.soft_skills),
+        technical_skills: payloadCheck.normalizedArrays.technical_skills ?? [],
+        practical_skills: payloadCheck.normalizedArrays.practical_skills ?? [],
+        soft_skills: payloadCheck.normalizedArrays.soft_skills ?? [],
         fyp_title: String(body.fyp_title || '').trim(),
         fyp_summary: String(body.fyp_summary || '').trim(),
         fyp_not_applicable: Boolean(body.fyp_not_applicable),
@@ -415,7 +393,7 @@ export function createApiRouter(): express.Router {
         internship_role: String(body.internship_role || '').trim(),
         internship_summary: String(body.internship_summary || '').trim(),
         internship_not_applicable: Boolean(body.internship_not_applicable),
-        certifications: toStringArray(body.certifications),
+        certifications: payloadCheck.normalizedArrays.certifications ?? [],
         employment_status: rawStatus as EmploymentStatus,
         employment_status_updated_at: rawStatus ? now : null,
         preferred_field: String(body.preferred_field || '').trim(),
@@ -423,8 +401,8 @@ export function createApiRouter(): express.Router {
         availability: String(body.availability || '').trim(),
         experience_years: String(body.experience_years || '').trim(),
         expected_salary_rm: expectedSalaryNum,
-        languages: toStringArray(body.languages),
-        portfolio_url: portfolioCheck.normalized,
+        languages: payloadCheck.normalizedArrays.languages ?? [],
+        portfolio_url: payloadCheck.normalizedPortfolioUrl ?? '',
         career_summary: String(body.career_summary || '').trim(),
         account_consent: true,
         // Never opt into employer preview by default unless explicitly checked
@@ -827,9 +805,15 @@ export function createApiRouter(): express.Router {
   );
 
   // ---- GRADUATES: UPDATE FULL PROFILE (PUT) OR STATUS / CONSENT (PATCH) ----
+  // Owner-only access control (FIX-09): only the graduate/student who owns this profile may edit it.
   async function handleGraduateUpdate(req: AuthedRequest, res: Response): Promise<void> {
     try {
       const session = req.session!;
+      if (session.role !== 'graduate') {
+        res.status(403).json({ error: 'Only the profile owner can edit personal graduate/student profiles.' });
+        return;
+      }
+
       const gradId = req.params.id;
       const existing = await db.findGraduateById(gradId);
 
@@ -838,12 +822,8 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      if (session.role === 'graduate' && existing.user_id !== session.sub) {
-        res.status(403).json({ error: 'You do not have permission to edit another graduate’s profile.' });
-        return;
-      }
-      if (session.role === 'employer') {
-        res.status(403).json({ error: 'You do not have permission to edit graduate profiles.' });
+      if (existing.user_id !== session.sub) {
+        res.status(403).json({ error: 'You do not have permission to edit another user’s profile.' });
         return;
       }
 
@@ -854,21 +834,10 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      if (body.portfolio_url !== undefined) {
-        const urlCheck = validatePortfolioUrl(String(body.portfolio_url || ''));
-        if (!urlCheck.valid) {
-          res.status(400).json({ error: urlCheck.error });
-          return;
-        }
-        body.portfolio_url = urlCheck.normalized;
-      }
-
-      if (body.employment_status !== undefined) {
-        const statusStr = String(body.employment_status || '').trim();
-        if (!VALID_EMPLOYMENT_STATUSES.has(statusStr)) {
-          res.status(400).json({ error: 'Please select a valid employment status.' });
-          return;
-        }
+      const payloadCheck = validateGraduateProfilePayload(body, existing);
+      if (!payloadCheck.valid) {
+        res.status(400).json({ error: payloadCheck.error, field: payloadCheck.field });
+        return;
       }
 
       const now = new Date().toISOString();
@@ -878,18 +847,8 @@ export function createApiRouter(): express.Router {
 
       const gradYearVal =
         body.graduation_year !== undefined
-          ? body.graduation_year === '' || body.graduation_year === null
-            ? null
-            : Number(body.graduation_year)
+          ? payloadCheck.parsedGraduationYear ?? null
           : existing.graduation_year;
-      if (
-        body.graduation_year !== undefined &&
-        gradYearVal !== null &&
-        (!Number.isInteger(gradYearVal) || gradYearVal < 1980 || gradYearVal > 2035)
-      ) {
-        res.status(400).json({ error: 'Please select a valid graduation year between 1980 and 2035.' });
-        return;
-      }
 
       const salaryVal =
         body.expected_salary_rm !== undefined
@@ -908,8 +867,13 @@ export function createApiRouter(): express.Router {
         return;
       }
 
+      // Server-controlled identity & metadata fields (id, user_id, email, completion_score,
+      // updated_at, employment_status_updated_at) cannot be overridden by client input.
       const updated: GraduateProfile = {
         ...existing,
+        id: existing.id,
+        user_id: existing.user_id,
+        email: existing.email,
         full_name:
           body.full_name !== undefined
             ? String(body.full_name).trim() || existing.full_name
@@ -932,14 +896,16 @@ export function createApiRouter(): express.Router {
             : existing.transcript_status,
         technical_skills:
           body.technical_skills !== undefined
-            ? toStringArray(body.technical_skills)
+            ? payloadCheck.normalizedArrays.technical_skills ?? existing.technical_skills
             : existing.technical_skills,
         practical_skills:
           body.practical_skills !== undefined
-            ? toStringArray(body.practical_skills)
+            ? payloadCheck.normalizedArrays.practical_skills ?? existing.practical_skills
             : existing.practical_skills,
         soft_skills:
-          body.soft_skills !== undefined ? toStringArray(body.soft_skills) : existing.soft_skills,
+          body.soft_skills !== undefined
+            ? payloadCheck.normalizedArrays.soft_skills ?? existing.soft_skills
+            : existing.soft_skills,
         fyp_title:
           body.fyp_title !== undefined ? String(body.fyp_title).trim() : existing.fyp_title,
         fyp_summary:
@@ -966,7 +932,7 @@ export function createApiRouter(): express.Router {
             : existing.internship_not_applicable,
         certifications:
           body.certifications !== undefined
-            ? toStringArray(body.certifications)
+            ? payloadCheck.normalizedArrays.certifications ?? existing.certifications
             : existing.certifications,
         employment_status:
           body.employment_status !== undefined
@@ -994,22 +960,24 @@ export function createApiRouter(): express.Router {
         expected_salary_rm:
           salaryVal !== null && !Number.isNaN(salaryVal) && salaryVal >= 0 ? salaryVal : null,
         languages:
-          body.languages !== undefined ? toStringArray(body.languages) : existing.languages,
+          body.languages !== undefined
+            ? payloadCheck.normalizedArrays.languages ?? existing.languages
+            : existing.languages,
         portfolio_url:
           body.portfolio_url !== undefined
-            ? String(body.portfolio_url).trim()
+            ? payloadCheck.normalizedPortfolioUrl ?? ''
             : existing.portfolio_url,
         career_summary:
           body.career_summary !== undefined
             ? String(body.career_summary).trim()
             : existing.career_summary,
-        // PDPA explicit consent: only the graduate themselves may grant or withdraw sharing consents
+        // PDPA explicit consent: only the profile owner may grant or withdraw sharing consents
         account_consent:
-          session.role === 'graduate' && body.account_consent !== undefined
+          body.account_consent !== undefined
             ? Boolean(body.account_consent === true)
             : existing.account_consent,
         employer_preview_consent:
-          session.role === 'graduate' && body.employer_preview_consent !== undefined
+          body.employer_preview_consent !== undefined
             ? Boolean(body.employer_preview_consent === true)
             : existing.employer_preview_consent,
         updated_at: now,
@@ -1023,8 +991,8 @@ export function createApiRouter(): express.Router {
     }
   }
 
-  router.put('/graduates/:id', requireAuth(['graduate', 'cedec_admin']), handleGraduateUpdate);
-  router.patch('/graduates/:id', requireAuth(['graduate', 'cedec_admin']), handleGraduateUpdate);
+  router.put('/graduates/:id', requireAuth(['graduate']), handleGraduateUpdate);
+  router.patch('/graduates/:id', requireAuth(['graduate']), handleGraduateUpdate);
 
   // ---- COMPANIES: LIST / CREATE / VERIFY OR REVOKE ----
   router.get(

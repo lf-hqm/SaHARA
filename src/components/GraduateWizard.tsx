@@ -15,16 +15,23 @@ import {
 } from 'lucide-react';
 import { api, ApiError, type AuthResponse } from '../lib/apiClient';
 import {
+  AVAILABILITY_OPTIONS,
   DISCIPLINE_SKILL_SUGGESTIONS,
   EMPLOYMENT_STATUS_OPTIONS,
+  EXPERIENCE_YEARS_OPTIONS,
+  GRADUATION_YEAR_OPTIONS,
   LANGUAGE_OPTIONS,
   PRACTICAL_SKILL_SUGGESTIONS,
+  PROFILE_FIELD_MAX_LENGTHS,
+  QUALIFICATION_LEVEL_OPTIONS,
   SABAH_LOCATIONS,
   SOFT_SKILL_SUGGESTIONS,
+  TRANSCRIPT_STATUS_OPTIONS,
   containsSensitiveIdData,
   getConfirmPasswordStatus,
   validateGraduateWizardStep,
   validatePortfolioUrl,
+  type ProfileLengthFieldKey,
   type WizardFieldErrorCode,
   type WizardValidationFieldKey,
 } from '../shared/logic';
@@ -141,7 +148,7 @@ const WIZARD_STEP_FIELDS: Record<1 | 2 | 3 | 4 | 5, WizardValidationFieldKey[]> 
   1: ['full_name', 'email', 'password', 'confirm_password', 'phone'],
   2: ['institution', 'faculty', 'qualification_level', 'programme', 'graduation_year'],
   3: ['fyp_title', 'fyp_summary', 'internship_org', 'internship_role', 'internship_summary'],
-  4: ['preferred_field', 'expected_salary_rm', 'portfolio_url'],
+  4: ['preferred_field', 'career_summary', 'expected_salary_rm', 'portfolio_url'],
   5: ['account_consent'],
 };
 
@@ -162,6 +169,7 @@ const WIZARD_FIELD_STEP_MAP: Record<WizardValidationFieldKey, 1 | 2 | 3 | 4 | 5>
   internship_role: 3,
   internship_summary: 3,
   preferred_field: 4,
+  career_summary: 4,
   expected_salary_rm: 4,
   portfolio_url: 4,
   account_consent: 5,
@@ -184,6 +192,7 @@ const WIZARD_FIELD_ELEMENT_IDS: Record<WizardValidationFieldKey, string> = {
   internship_role: 'wiz-int-role',
   internship_summary: 'wiz-int-summary',
   preferred_field: 'wiz-pref-field',
+  career_summary: 'wiz-career-summary',
   expected_salary_rm: 'wiz-salary',
   portfolio_url: 'wiz-portfolio',
   account_consent: 'wiz-account-consent',
@@ -304,6 +313,7 @@ export function GraduateWizard({
     internship_role: nextForm.internship_not_applicable ? '' : nextForm.internship_role,
     internship_summary: nextForm.internship_not_applicable ? '' : nextForm.internship_summary,
     preferred_field: nextForm.preferred_field,
+    career_summary: nextForm.career_summary,
     expected_salary_rm: nextForm.expected_salary_rm,
     portfolio_url: nextForm.portfolio_url,
     account_consent: nextForm.account_consent,
@@ -338,6 +348,8 @@ export function GraduateWizard({
         return w.errProgramme;
       case 'required_grad_year':
         return w.errGradYear;
+      case 'invalid_grad_year':
+        return w.errGradYearRange;
       case 'invalid_salary':
         return w.errExpectedSalary;
       case 'invalid_portfolio': {
@@ -348,6 +360,12 @@ export function GraduateWizard({
         return w.errConsent;
       case 'pdpa_mykad':
         return w.errMyKad;
+      case 'max_length': {
+        const max = PROFILE_FIELD_MAX_LENGTHS[field as ProfileLengthFieldKey];
+        return max
+          ? interpolate(w.errMaxLength, { max: max.toLocaleString('en-US') })
+          : undefined;
+      }
       default:
         return undefined;
     }
@@ -1076,14 +1094,7 @@ export function GraduateWizard({
                       }`}
                     >
                       <option value="">{w.selectQualification}</option>
-                      {(
-                        [
-                          'Bachelor Degree',
-                          'TVET Diploma',
-                          'SKM Certificate',
-                          'Postgraduate (Master / PhD)',
-                        ] as const
-                      ).map((val) => (
+                      {QUALIFICATION_LEVEL_OPTIONS.map((val) => (
                         <option key={val} value={val}>
                           {getQualificationLabel(val, locale)}
                         </option>
@@ -1140,7 +1151,7 @@ export function GraduateWizard({
                       }`}
                     >
                       <option value="">{w.selectYear}</option>
-                      {[2027, 2026, 2025, 2024, 2023, 2022].map((yr) => (
+                      {GRADUATION_YEAR_OPTIONS.map((yr) => (
                         <option key={yr} value={String(yr)}>
                           {yr}
                         </option>
@@ -1169,13 +1180,7 @@ export function GraduateWizard({
                     className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
                   >
                     <option value="">{w.selectTranscript}</option>
-                    {(
-                      [
-                        'Official Transcript Available',
-                        'Temporary / Provisional Transcript',
-                        'Final-Year Student (In Progress)',
-                      ] as const
-                    ).map((val) => (
+                    {TRANSCRIPT_STATUS_OPTIONS.map((val) => (
                       <option key={val} value={val}>
                         {getTranscriptStatusLabel(val, locale)}
                       </option>
@@ -1548,15 +1553,75 @@ export function GraduateWizard({
                       className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
                     >
                       <option value="">{w.selectAvailability}</option>
-                      {(['Immediate', '2 Weeks Notice', '1 Month Notice', 'After Graduation'] as const).map(
-                        (val) => (
-                          <option key={val} value={val}>
-                            {getAvailabilityLabel(val, locale)}
-                          </option>
-                        )
-                      )}
+                      {AVAILABILITY_OPTIONS.map((val) => (
+                        <option key={val} value={val}>
+                          {getAvailabilityLabel(val, locale)}
+                        </option>
+                      ))}
                     </select>
                   </div>
+                </div>
+
+                {/* Optional Career Summary (FIX-04) */}
+                <div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <label
+                      htmlFor="wiz-career-summary"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {w.careerSummaryLabel}{' '}
+                      <span className="font-normal text-[#607080]">{w.optionalTag}</span>
+                    </label>
+                    <span
+                      className={`text-xs tabular-nums ${
+                        form.career_summary.trim().length > PROFILE_FIELD_MAX_LENGTHS.career_summary
+                          ? 'font-semibold text-[#C24141]'
+                          : 'text-[#607080]'
+                      }`}
+                    >
+                      {interpolate(w.charCount, {
+                        count: form.career_summary.trim().length.toLocaleString('en-US'),
+                        max: PROFILE_FIELD_MAX_LENGTHS.career_summary.toLocaleString('en-US'),
+                      })}
+                    </span>
+                  </div>
+                  <p id="wiz-career-summary-hint" className="mt-1 text-xs text-[#607080]">
+                    {w.careerSummaryGuidance}
+                  </p>
+                  <textarea
+                    id="wiz-career-summary"
+                    rows={3}
+                    aria-invalid={Boolean(fieldErrors.career_summary) || undefined}
+                    aria-describedby={
+                      fieldErrors.career_summary
+                        ? 'wiz-career-summary-error wiz-career-summary-hint'
+                        : 'wiz-career-summary-hint'
+                    }
+                    value={form.career_summary}
+                    onChange={(e) => {
+                      const nextVal = e.target.value;
+                      updateField('career_summary', nextVal);
+                      if (
+                        nextVal.trim().length > PROFILE_FIELD_MAX_LENGTHS.career_summary &&
+                        !fieldErrors.career_summary
+                      ) {
+                        revalidateSingleField(
+                          'career_summary',
+                          { ...form, career_summary: nextVal },
+                          confirmPassword
+                        );
+                      }
+                    }}
+                    onBlur={() => handleFieldBlur('career_summary')}
+                    placeholder={w.careerSummaryPlaceholder}
+                    className={`mt-1.5 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                      fieldErrors.career_summary ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                    }`}
+                  />
+                  <InlineFieldError
+                    id="wiz-career-summary-error"
+                    message={resolveFieldError('career_summary')}
+                  />
                 </div>
 
                 {/* Progressive Disclosure for Optional Preferences */}
@@ -1589,14 +1654,7 @@ export function GraduateWizard({
                             className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
                           >
                             <option value="">{w.selectExperience}</option>
-                            {(
-                              [
-                                'Fresh Graduate (No work experience yet)',
-                                'Less than 1 year (Internship)',
-                                '1–2 years',
-                                'More than 2 years',
-                              ] as const
-                            ).map((val) => (
+                            {EXPERIENCE_YEARS_OPTIONS.map((val) => (
                               <option key={val} value={val}>
                                 {getExperienceLabel(val, locale)}
                               </option>
@@ -1801,6 +1859,14 @@ export function GraduateWizard({
                           ? getAvailabilityLabel(form.availability, locale)
                           : w.summaryNotSet}
                       </p>
+                      {form.career_summary.trim() && (
+                        <p className="mt-1 break-words text-[#607080]">
+                          {w.summaryCareerSummary}{' '}
+                          {form.career_summary.trim().length > 140
+                            ? `${form.career_summary.trim().slice(0, 140)}…`
+                            : form.career_summary.trim()}
+                        </p>
+                      )}
                     </div>
                     <button
                       type="button"

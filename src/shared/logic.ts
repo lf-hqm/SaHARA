@@ -4,8 +4,10 @@ import type {
   EmployerDemand,
   EmploymentStatus,
   GraduateProfile,
+  QualificationLevel,
   Referral,
   ReferralStatus,
+  TranscriptStatus,
 } from './types.ts';
 
 export const REFERRAL_PIPELINE_STEPS: ReferralStatus[] = [
@@ -115,6 +117,202 @@ export const SABAH_LOCATIONS = [
   'Willing to Relocate (Malaysia)',
 ];
 
+export const GRADUATION_YEAR_MIN = 1980;
+export const GRADUATION_YEAR_MAX = 2035;
+
+/**
+ * Descending list of selectable graduation years from 2035 down to 1980 inclusive.
+ */
+export const GRADUATION_YEAR_OPTIONS: readonly number[] = Array.from(
+  { length: GRADUATION_YEAR_MAX - GRADUATION_YEAR_MIN + 1 },
+  (_, idx) => GRADUATION_YEAR_MAX - idx
+);
+
+export function isValidGraduationYear(value: unknown): value is number {
+  return (
+    typeof value === 'number' &&
+    Number.isInteger(value) &&
+    value >= GRADUATION_YEAR_MIN &&
+    value <= GRADUATION_YEAR_MAX
+  );
+}
+
+export function parseGraduationYear(value: unknown): {
+  valid: boolean;
+  value: number | null;
+} {
+  if (value === null || value === undefined) {
+    return { valid: true, value: null };
+  }
+  if (typeof value === 'boolean') {
+    return { valid: false, value: null };
+  }
+  const str = String(value).trim();
+  if (str === '') {
+    return { valid: true, value: null };
+  }
+  if (!/^-?\d+(\.\d+)?$/.test(str)) {
+    return { valid: false, value: null };
+  }
+  const num = Number(str);
+  if (!isValidGraduationYear(num)) {
+    return { valid: false, value: null };
+  }
+  return { valid: true, value: num };
+}
+
+export const QUALIFICATION_LEVEL_OPTIONS: readonly Exclude<QualificationLevel, ''>[] = [
+  'Bachelor Degree',
+  'TVET Diploma',
+  'SKM Certificate',
+  'Postgraduate (Master / PhD)',
+];
+
+export const TRANSCRIPT_STATUS_OPTIONS: readonly Exclude<TranscriptStatus, ''>[] = [
+  'Official Transcript Available',
+  'Temporary / Provisional Transcript',
+  'Final-Year Student (In Progress)',
+];
+
+export const AVAILABILITY_OPTIONS = [
+  'Immediate',
+  '2 Weeks Notice',
+  '1 Month Notice',
+  'After Graduation',
+] as const;
+
+export const EXPERIENCE_YEARS_OPTIONS = [
+  'Fresh Graduate (No work experience yet)',
+  'Less than 1 year (Internship)',
+  '1–2 years',
+  'More than 2 years',
+] as const;
+
+export const PROFILE_FIELD_MAX_LENGTHS = {
+  full_name: 150,
+  phone: 40,
+  institution: 200,
+  faculty: 200,
+  programme: 200,
+  career_summary: 1000,
+  fyp_title: 200,
+  fyp_summary: 2000,
+  internship_org: 200,
+  internship_role: 150,
+  internship_summary: 2000,
+  preferred_field: 200,
+  portfolio_url: 300,
+} as const;
+
+export type ProfileLengthFieldKey = keyof typeof PROFILE_FIELD_MAX_LENGTHS;
+
+export const PROFILE_ARRAY_FIELDS = [
+  'technical_skills',
+  'practical_skills',
+  'soft_skills',
+  'certifications',
+  'languages',
+] as const;
+
+export type ProfileArrayFieldKey = (typeof PROFILE_ARRAY_FIELDS)[number];
+
+export const PROFILE_ARRAY_MAX_ITEMS = 50;
+export const PROFILE_ARRAY_MAX_ITEM_LENGTH = 80;
+
+export function isStandardAvailability(value: string | null | undefined): boolean {
+  if (!value) return true;
+  return (AVAILABILITY_OPTIONS as readonly string[]).includes(value);
+}
+
+export function isStandardExperienceYears(value: string | null | undefined): boolean {
+  if (!value) return true;
+  return (EXPERIENCE_YEARS_OPTIONS as readonly string[]).includes(value);
+}
+
+export interface ResumeContactItem {
+  type: 'email' | 'phone' | 'portfolio';
+  value: string;
+  href?: string;
+}
+
+/**
+ * Builds the contact header items for the generated resume.
+ * Intentionally excludes preferred_location because it represents desired work
+ * location rather than the user's current residential address.
+ */
+export function getResumeContactItems(profile: Partial<GraduateProfile>): ResumeContactItem[] {
+  const items: ResumeContactItem[] = [];
+  const email = typeof profile.email === 'string' ? profile.email.trim() : '';
+  if (email) {
+    items.push({ type: 'email', value: email });
+  }
+  const phone = typeof profile.phone === 'string' ? profile.phone.trim() : '';
+  if (phone) {
+    items.push({ type: 'phone', value: phone });
+  }
+  const portfolioRaw = typeof profile.portfolio_url === 'string' ? profile.portfolio_url.trim() : '';
+  if (portfolioRaw) {
+    const check = validatePortfolioUrl(portfolioRaw);
+    if (check.valid && check.normalized) {
+      items.push({ type: 'portfolio', value: portfolioRaw, href: check.normalized });
+    }
+  }
+  return items;
+}
+
+export function normalizeDisplayStringList(list: unknown): string[] {
+  if (!Array.isArray(list)) return [];
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of list) {
+    if (typeof item !== 'string') continue;
+    const trimmed = item.trim();
+    if (!trimmed || seen.has(trimmed)) continue;
+    seen.add(trimmed);
+    result.push(trimmed);
+  }
+  return result;
+}
+
+export interface ResumeSkillsAndLanguages {
+  technical_skills: string[];
+  practical_skills: string[];
+  soft_skills: string[];
+  languages: string[];
+  hasTechnicalSkills: boolean;
+  hasPracticalSkills: boolean;
+  hasSoftSkills: boolean;
+  hasAnySkills: boolean;
+  hasLanguages: boolean;
+}
+
+/**
+ * Normalizes resume skills and languages independently so languages render
+ * whenever valid language entries exist even if all skill arrays are empty.
+ */
+export function getResumeSkillsAndLanguages(
+  profile: Partial<GraduateProfile>
+): ResumeSkillsAndLanguages {
+  const technical_skills = normalizeDisplayStringList(profile.technical_skills);
+  const practical_skills = normalizeDisplayStringList(profile.practical_skills);
+  const soft_skills = normalizeDisplayStringList(profile.soft_skills);
+  const languages = normalizeDisplayStringList(profile.languages);
+  const hasTechnicalSkills = technical_skills.length > 0;
+  const hasPracticalSkills = practical_skills.length > 0;
+  const hasSoftSkills = soft_skills.length > 0;
+  return {
+    technical_skills,
+    practical_skills,
+    soft_skills,
+    languages,
+    hasTechnicalSkills,
+    hasPracticalSkills,
+    hasSoftSkills,
+    hasAnySkills: hasTechnicalSkills || hasPracticalSkills || hasSoftSkills,
+    hasLanguages: languages.length > 0,
+  };
+}
+
 export interface ChecklistItem {
   id: 'education' | 'skills' | 'experience' | 'employment' | 'sharing';
   labelEn: string;
@@ -128,7 +326,7 @@ export function getProfileChecklist(profile: Partial<GraduateProfile>): Checklis
     profile.institution?.trim() &&
       profile.qualification_level?.trim() &&
       profile.programme?.trim() &&
-      profile.graduation_year
+      isValidGraduationYear(profile.graduation_year)
   );
 
   const skillsDone = Boolean(
@@ -202,7 +400,7 @@ export function calculateProfileCompletion(profile: Partial<GraduateProfile>): n
   if (profile.institution?.trim()) points += 5;
   if (profile.qualification_level?.trim()) points += 5;
   if (profile.programme?.trim()) points += 10;
-  if (profile.graduation_year && profile.graduation_year >= 2015 && profile.graduation_year <= 2035) {
+  if (isValidGraduationYear(profile.graduation_year)) {
     points += 5;
   }
 
@@ -962,6 +1160,7 @@ export type WizardValidationFieldKey =
   | 'internship_org'
   | 'internship_role'
   | 'internship_summary'
+  | 'career_summary'
   | 'preferred_field'
   | 'expected_salary_rm'
   | 'portfolio_url'
@@ -979,8 +1178,10 @@ export type WizardFieldErrorCode =
   | 'required_qualification'
   | 'required_programme'
   | 'required_grad_year'
+  | 'invalid_grad_year'
   | 'invalid_salary'
   | 'invalid_portfolio'
+  | 'max_length'
   | 'required_consent'
   | 'pdpa_mykad';
 
@@ -1000,6 +1201,7 @@ export interface WizardStepValidationInput {
   internship_org: string;
   internship_role: string;
   internship_summary: string;
+  career_summary?: string;
   preferred_field: string;
   expected_salary_rm: string;
   portfolio_url: string;
@@ -1011,6 +1213,16 @@ export function validateGraduateWizardStep(
   input: WizardStepValidationInput
 ): Partial<Record<WizardValidationFieldKey, WizardFieldErrorCode>> {
   const errors: Partial<Record<WizardValidationFieldKey, WizardFieldErrorCode>> = {};
+
+  const checkLengthFields = (fields: ProfileLengthFieldKey[]) => {
+    for (const field of fields) {
+      if (errors[field]) continue;
+      const val = input[field as keyof WizardStepValidationInput];
+      if (typeof val === 'string' && val.trim().length > PROFILE_FIELD_MAX_LENGTHS[field]) {
+        errors[field] = 'max_length';
+      }
+    }
+  };
 
   const checkPdpaFields = (fields: WizardValidationFieldKey[]) => {
     for (const field of fields) {
@@ -1048,6 +1260,7 @@ export function validateGraduateWizardStep(
       errors.confirm_password = 'password_mismatch';
     }
 
+    checkLengthFields(['full_name', 'phone']);
     checkPdpaFields(['full_name', 'email', 'phone']);
   }
 
@@ -1063,11 +1276,21 @@ export function validateGraduateWizardStep(
     }
     if (!input.graduation_year) {
       errors.graduation_year = 'required_grad_year';
+    } else if (!parseGraduationYear(input.graduation_year).valid) {
+      errors.graduation_year = 'invalid_grad_year';
     }
+    checkLengthFields(['institution', 'faculty', 'programme']);
     checkPdpaFields(['institution', 'faculty', 'programme']);
   }
 
   if (step === 3) {
+    checkLengthFields([
+      'fyp_title',
+      'fyp_summary',
+      'internship_org',
+      'internship_role',
+      'internship_summary',
+    ]);
     checkPdpaFields([
       'fyp_title',
       'fyp_summary',
@@ -1086,9 +1309,12 @@ export function validateGraduateWizardStep(
       const urlCheck = validatePortfolioUrl(input.portfolio_url);
       if (!urlCheck.valid) {
         errors.portfolio_url = 'invalid_portfolio';
+      } else if (urlCheck.normalized.length > PROFILE_FIELD_MAX_LENGTHS.portfolio_url) {
+        errors.portfolio_url = 'max_length';
       }
     }
-    checkPdpaFields(['preferred_field', 'portfolio_url']);
+    checkLengthFields(['career_summary', 'preferred_field', 'portfolio_url']);
+    checkPdpaFields(['career_summary', 'preferred_field', 'portfolio_url']);
   }
 
   if (step === 5) {
@@ -1099,5 +1325,311 @@ export function validateGraduateWizardStep(
 
   return errors;
 }
+
+const VALID_QUALIFICATION_SET = new Set<string>(['', ...QUALIFICATION_LEVEL_OPTIONS]);
+const VALID_TRANSCRIPT_SET = new Set<string>(['', ...TRANSCRIPT_STATUS_OPTIONS]);
+const VALID_AVAILABILITY_SET = new Set<string>(['', ...AVAILABILITY_OPTIONS]);
+const VALID_EXPERIENCE_SET = new Set<string>(['', ...EXPERIENCE_YEARS_OPTIONS]);
+const VALID_EMPLOYMENT_SET = new Set<string>([
+  '',
+  ...EMPLOYMENT_STATUS_OPTIONS.map((o) => o.value),
+]);
+
+const PROFILE_FIELD_LABELS_EN: Record<ProfileLengthFieldKey, string> = {
+  full_name: 'Full name',
+  phone: 'Phone number',
+  institution: 'Institution',
+  faculty: 'Faculty or department',
+  programme: 'Programme or course',
+  career_summary: 'Career summary',
+  fyp_title: 'Final-year project title',
+  fyp_summary: 'Final-year project summary',
+  internship_org: 'Internship organisation',
+  internship_role: 'Internship role',
+  internship_summary: 'Internship summary',
+  preferred_field: 'Preferred career field',
+  portfolio_url: 'Portfolio or LinkedIn URL',
+};
+
+const PROFILE_ARRAY_LABELS_EN: Record<ProfileArrayFieldKey, string> = {
+  technical_skills: 'Technical skills',
+  practical_skills: 'Practical skills',
+  soft_skills: 'Soft skills',
+  certifications: 'Certifications',
+  languages: 'Languages',
+};
+
+function arraysEqualStrings(a: readonly string[], b: readonly string[]): boolean {
+  if (a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i += 1) {
+    if (a[i] !== b[i]) return false;
+  }
+  return true;
+}
+
+export interface ProfileArrayValidationResult {
+  valid: boolean;
+  items: string[];
+  error?: string;
+}
+
+/**
+ * Validates and normalizes a submitted profile string array field.
+ * Preserves unchanged legacy arrays without silent truncation, rejects malformed
+ * non-array/non-string values, enforces max 50 items and max 80 chars per item.
+ */
+export function validateProfileStringArray(
+  field: ProfileArrayFieldKey,
+  rawValue: unknown,
+  existingArray?: readonly string[] | null
+): ProfileArrayValidationResult {
+  const label = PROFILE_ARRAY_LABELS_EN[field];
+  if (rawValue === undefined) {
+    return { valid: true, items: Array.isArray(existingArray) ? [...existingArray] : [] };
+  }
+
+  if (!Array.isArray(rawValue)) {
+    return {
+      valid: false,
+      items: [],
+      error: `${label} must be provided as a list of text entries.`,
+    };
+  }
+
+  for (const item of rawValue) {
+    if (typeof item !== 'string') {
+      return {
+        valid: false,
+        items: [],
+        error: `${label} must be provided as a list of text entries.`,
+      };
+    }
+  }
+  const rawStrings = rawValue as string[];
+
+  // If the submitted array matches the exact existing legacy array, preserve it without silent data loss
+  const trimmedNonEmpty: string[] = [];
+  const seen = new Set<string>();
+  for (const item of rawStrings) {
+    const trimmed = item.trim();
+    if (!trimmed) continue;
+    if (!seen.has(trimmed)) {
+      seen.add(trimmed);
+      trimmedNonEmpty.push(trimmed);
+    }
+  }
+
+  if (existingArray && arraysEqualStrings(trimmedNonEmpty, existingArray)) {
+    return { valid: true, items: [...existingArray] };
+  }
+
+  if (trimmedNonEmpty.length > PROFILE_ARRAY_MAX_ITEMS) {
+    return {
+      valid: false,
+      items: [],
+      error: `${label} cannot exceed ${PROFILE_ARRAY_MAX_ITEMS} items.`,
+    };
+  }
+
+  for (const item of trimmedNonEmpty) {
+    if (item.length > PROFILE_ARRAY_MAX_ITEM_LENGTH) {
+      return {
+        valid: false,
+        items: [],
+        error: `Each entry in ${label.toLowerCase()} must be ${PROFILE_ARRAY_MAX_ITEM_LENGTH} characters or fewer.`,
+      };
+    }
+  }
+
+  return { valid: true, items: trimmedNonEmpty };
+}
+
+export interface GraduateProfilePayloadValidationResult {
+  valid: boolean;
+  error?: string;
+  field?: string;
+  normalizedArrays: Partial<Record<ProfileArrayFieldKey, string[]>>;
+  normalizedPortfolioUrl?: string;
+  parsedGraduationYear?: number | null;
+}
+
+/**
+ * Shared runtime validator for graduate registration and profile updates (FIX-08).
+ * Enforces string max lengths, array structure/count/item-length limits, runtime enum
+ * allowlists, graduation year bounds (1980-2035), and portfolio URL safety while
+ * preserving unchanged legacy values on partial/unrelated updates.
+ */
+export function validateGraduateProfilePayload(
+  body: Record<string, unknown>,
+  existing?: GraduateProfile | null
+): GraduateProfilePayloadValidationResult {
+  const normalizedArrays: Partial<Record<ProfileArrayFieldKey, string[]>> = {};
+
+  // 1. String max-length checks (reject new/changed oversized values; never reject unchanged legacy values)
+  for (const field of Object.keys(PROFILE_FIELD_MAX_LENGTHS) as ProfileLengthFieldKey[]) {
+    if (body[field] === undefined) continue;
+    const raw = body[field];
+    if (raw !== null && typeof raw !== 'string') {
+      return {
+        valid: false,
+        field,
+        error: `${PROFILE_FIELD_LABELS_EN[field]} must be a valid text value.`,
+        normalizedArrays,
+      };
+    }
+    const trimmed = String(raw ?? '').trim();
+    const existingVal = existing ? String(existing[field] ?? '').trim() : undefined;
+    if (existing && trimmed === existingVal) {
+      continue;
+    }
+    const maxLen = PROFILE_FIELD_MAX_LENGTHS[field];
+    if (trimmed.length > maxLen) {
+      return {
+        valid: false,
+        field,
+        error: `${PROFILE_FIELD_LABELS_EN[field]} must be ${maxLen.toLocaleString('en-US')} characters or fewer.`,
+        normalizedArrays,
+      };
+    }
+  }
+
+  // 2. Portfolio URL format & normalized length
+  let normalizedPortfolioUrl: string | undefined;
+  if (body.portfolio_url !== undefined) {
+    const rawPortfolio = String(body.portfolio_url ?? '').trim();
+    const existingPortfolio = existing ? String(existing.portfolio_url ?? '').trim() : undefined;
+    const urlCheck = validatePortfolioUrl(rawPortfolio);
+    if (!urlCheck.valid) {
+      return {
+        valid: false,
+        field: 'portfolio_url',
+        error: urlCheck.error,
+        normalizedArrays,
+      };
+    }
+    if (
+      (!existing || rawPortfolio !== existingPortfolio) &&
+      urlCheck.normalized.length > PROFILE_FIELD_MAX_LENGTHS.portfolio_url
+    ) {
+      return {
+        valid: false,
+        field: 'portfolio_url',
+        error: `Portfolio or LinkedIn URL must be ${PROFILE_FIELD_MAX_LENGTHS.portfolio_url} characters or fewer.`,
+        normalizedArrays,
+      };
+    }
+    normalizedPortfolioUrl = urlCheck.normalized;
+  }
+
+  // 3. Array fields: reject malformed non-array/non-string, enforce 50 items & 80 chars/item
+  for (const field of PROFILE_ARRAY_FIELDS) {
+    if (body[field] === undefined) continue;
+    const existingArr = existing && Array.isArray(existing[field]) ? existing[field] : null;
+    const arrCheck = validateProfileStringArray(field, body[field], existingArr);
+    if (!arrCheck.valid) {
+      return {
+        valid: false,
+        field,
+        error: arrCheck.error,
+        normalizedArrays,
+      };
+    }
+    normalizedArrays[field] = arrCheck.items;
+  }
+
+  // 4. Runtime enum allowlists (allow '' where optional; allow unchanged legacy values on update)
+  const enumChecks: Array<{
+    field: 'qualification_level' | 'transcript_status' | 'availability' | 'experience_years' | 'employment_status';
+    allowlist: Set<string>;
+    errorMessage: string;
+  }> = [
+    {
+      field: 'qualification_level',
+      allowlist: VALID_QUALIFICATION_SET,
+      errorMessage: 'Please select a valid qualification level.',
+    },
+    {
+      field: 'transcript_status',
+      allowlist: VALID_TRANSCRIPT_SET,
+      errorMessage: 'Please select a valid transcript status.',
+    },
+    {
+      field: 'availability',
+      allowlist: VALID_AVAILABILITY_SET,
+      errorMessage: 'Please select a valid availability option.',
+    },
+    {
+      field: 'experience_years',
+      allowlist: VALID_EXPERIENCE_SET,
+      errorMessage: 'Please select a valid experience level option.',
+    },
+    {
+      field: 'employment_status',
+      allowlist: VALID_EMPLOYMENT_SET,
+      errorMessage: 'Please select a valid employment status.',
+    },
+  ];
+
+  for (const check of enumChecks) {
+    if (body[check.field] === undefined) continue;
+    const raw = body[check.field];
+    if (raw !== null && typeof raw !== 'string') {
+      return {
+        valid: false,
+        field: check.field,
+        error: check.errorMessage,
+        normalizedArrays,
+      };
+    }
+    const trimmed = String(raw ?? '').trim();
+    const existingVal = existing ? String(existing[check.field] ?? '').trim() : undefined;
+    if (existing && trimmed === existingVal) {
+      continue;
+    }
+    if (!check.allowlist.has(trimmed)) {
+      return {
+        valid: false,
+        field: check.field,
+        error: check.errorMessage,
+        normalizedArrays,
+      };
+    }
+  }
+
+  // 5. Graduation year range (1980-2035 inclusive, or unchanged legacy value)
+  let parsedGraduationYear: number | null | undefined;
+  if (body.graduation_year !== undefined) {
+    const rawYear = body.graduation_year;
+    if (
+      existing &&
+      existing.graduation_year !== null &&
+      existing.graduation_year !== undefined &&
+      rawYear !== null &&
+      rawYear !== '' &&
+      Number(rawYear) === existing.graduation_year
+    ) {
+      parsedGraduationYear = existing.graduation_year;
+    } else {
+      const yearCheck = parseGraduationYear(rawYear);
+      if (!yearCheck.valid) {
+        return {
+          valid: false,
+          field: 'graduation_year',
+          error: `Please select a valid graduation year between ${GRADUATION_YEAR_MIN} and ${GRADUATION_YEAR_MAX}.`,
+          normalizedArrays,
+        };
+      }
+      parsedGraduationYear = yearCheck.value;
+    }
+  }
+
+  return {
+    valid: true,
+    normalizedArrays,
+    normalizedPortfolioUrl,
+    parsedGraduationYear,
+  };
+}
+
 
 
