@@ -1,4 +1,4 @@
-# SaHARA — Step 5B.2c Database Migration, Verification & Recovery Guide (Revised)
+# SaHARA — Step 5B.3b.1 Database Migration, Verification & Recovery Guide (PG 17.12 Reconciled)
 
 > **STATUS: PREPARATION ONLY — DO NOT EXECUTE AGAINST LIVE SUPABASE WITHOUT EXPLICIT PROJECT OWNER APPROVAL (STEP 5B.3)**
 >
@@ -6,16 +6,39 @@
 
 ---
 
+## 0. Verified Live Supabase Baseline & Step 5B.3b.1 Compatibility Reconciliation
+
+### 0.1 Verified Live Read-Only Preflight Snapshot (PostgreSQL 17.12)
+The completed read-only live Supabase preflight confirmed:
+- **PostgreSQL engine**: **PostgreSQL 17.12** (PG 17 `MAINTAIN` privilege active).
+- **Existing schema inventory**: **5 application tables** (`users`, `companies`, `graduate_profiles`, `referrals`, `employer_demands`), **83 columns**, **15 constraints**, **7 indexes**, and **RLS enabled on all 5 tables**.
+- **Verified live `public.users.role` CHECK constraint**: `CHECK (role = ANY (ARRAY['graduate'::text, 'cedec_admin'::text, 'employer'::text]))`.
+- **Recorded snapshot data & privilege posture**: **0 existing application records** at the recorded snapshot; **0 explicit column-level grants**; **no parent role memberships** for `anon`, `authenticated`, or `service_role`; **60 confirmed unnecessary table grants** across the 5 existing application tables; `public.register_graduate_atomic` RPC remains **absent**.
+- **Proposed Step 5B.2 availability**: All **15 proposed `graduate_profiles` column names** are available; `public.graduate_private_profiles` is absent; no detected proposed constraint or index naming conflicts in the returned inventories; **no Step 4 tables exist**.
+
+> **Empty-Table Integrity Caveat**: Because the recorded snapshot contained 0 application rows, empty-table integrity checks do **NOT** prove compatibility with populated production data if records are inserted before Step 5B.3 execution. Re-run `database/preflight_step_5b2.sql` immediately before Step 5B.3 (and right after `pg_dump`) to confirm live data integrity at execution time.
+
+### 0.2 Step 5B.3b.1 PostgreSQL Compatibility Corrections Applied Across All 5 SQL Scripts
+1. **`DB5-009` — Corrected `PUBLIC` Privilege Inspection**: In PostgreSQL, `PUBLIC` is a pseudo-grantee (OID `0`), not a catalog role (`pg_roles`), so `has_table_privilege('public', ...)` and `has_function_privilege('public', ...)` fail with `ERROR: role "public" does not exist`. All 5 SQL scripts now inspect `PUBLIC` exclusively via PostgreSQL ACL catalog metadata (`aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner)))` for tables, `aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner)))` for functions — catching both explicit `PUBLIC` grants and default `proacl IS NULL` `EXECUTE` — and `aclexplode(a.attacl)` for explicit column grants where `acl.grantee = 0`), while retaining `has_table_privilege()` / `has_function_privilege()` (including `WITH GRANT OPTION`) for actual roles (`anon`, `authenticated`, `service_role`).
+2. **`DB5-010` — Corrected PostgreSQL ARE Role Constraint Normalisation**: In PostgreSQL POSIX/ARE regular expressions, `\b` represents ASCII backspace (`0x08`), not a word boundary, which previously prevented `::text\b` from stripping `::text` casts on the verified live constraint `CHECK (role = ANY (ARRAY['graduate'::text, 'cedec_admin'::text, 'employer'::text]))`. Preflight Check 03, Migration Sections `1d` & `5g`, and Verify 08 now use `::text(?![A-Za-z0-9_])` and `[[:space:]]+`, while strictly enforcing exact 3-role parity (`cedec_admin`, `employer`, `graduate`), `TEXT NOT NULL`, non-generated/non-identity, single validated single-column CHECK, and rejecting extra/missing/duplicate roles or `OR TRUE` bypasses.
+3. **Additional Manual-Preflight Gap Closures**:
+   - Expanded Step 4 exclusion checks to all **8** object names (`institutions`, `account_requests`, `registration_requests`, `admin_audit_logs`, `audit_logs`, `super_admins`, `account_approvals`, `institution_company_partnerships`).
+   - Checked proposed index names against **all `pg_class` relation kinds** (not only `relkind IN ('i', 'I')`) to catch collisions with tables, views, sequences, or composite types in `public`.
+   - Replaced `id LIKE '%\%'` (broken because `\` is PostgreSQL `LIKE`'s default escape character) with `position('\' IN id) > 0` alongside `position('/' IN id) > 0`, `position('..' IN id) > 0`, and `btrim(id) = ''`.
+   - Hardened Migration Section `5g` post-DDL role constraint re-assertion to perform the full canonical check matching Section `1d`.
+
+---
+
 ## 1. Exact Preparation Files & Execution Order
 
 | Order | File Path | Mode | Mandatory / Optional | Purpose |
 | --- | --- | --- | --- | --- |
-| 1 | `database/preflight_step_5b2.sql` | **Read-Only (`READ ONLY` txn)** | **Mandatory** | Runs 20 numbered metadata/count checks (`PASS`/`FAIL`/`WARNING`/`REVIEW`) establishing the live baseline before any DDL is approved. |
+| 1 | `database/preflight_step_5b2.sql` | **Read-Only (`READ ONLY` txn)** | **Mandatory** | Runs 20 numbered metadata/count checks (`PASS`/`FAIL`/`WARNING`/`REVIEW`) establishing the live baseline before any DDL is approved (including PG 17.12 `PUBLIC` ACL and `users.role` checks). |
 | 2 | *(External manual backup)* `pg_dump` | **Read-Only Logical Export** | **Mandatory Blocker** | Produces a local protected custom-format `.dump` backup and verifies archive readability (`pg_restore --list`) + restore readiness. |
 | 3 | `database/migration_5b2_profile_foundation.sql` | **Strict One-Time Transactional DDL** | **Mandatory (Step 5B.3)** | Adds 15 optional/defaulted columns to `public.graduate_profiles`, composite uniqueness `(id, user_id)`, 2 justified partial btree indexes, and `public.graduate_private_profiles` with owner-bound `profile_photo_path`, RLS, 0 policies, and least-privilege `service_role` CRUD. |
-| 4 | `database/verify_step_5b2.sql` | **Read-Only (`READ ONLY` txn)** | **Mandatory (Step 5B.3)** | Independently verifies final schema, exact `users.role` constraint, all 22 constraints, all 5 indexes, RLS, effective/direct/column/grant-option privileges, record preservation, and absence of Step 4 objects (`CRITICAL` vs `INFO`). |
-| 5 | `database/remediation_step_5b2_existing_table_privileges.sql` | **Targeted Transactional Grant Fix** | **Optional (Separate Approval)** | Run ONLY if Preflight Checks 08–10 confirm excess privileges (`PUBLIC`/`anon`/`authenticated` grants or `TRUNCATE`/`REFERENCES`/`TRIGGER`/`MAINTAIN`/`GRANT OPTION` on `service_role`) on the 5 baseline tables. |
-| 6 | `database/remediation_step_5b2_register_rpc.sql` | **Transactional RPC Install** | **Optional (Separate Approval)** | Run ONLY if Preflight Check 13 confirms `public.register_graduate_atomic(JSONB, JSONB)` is absent. Aborts safely if any function of that name already exists. |
+| 4 | `database/verify_step_5b2.sql` | **Read-Only (`READ ONLY` txn)** | **Mandatory (Step 5B.3)** | Independently verifies final schema, exact `users.role` constraint, all 22 constraints, all 5 indexes, RLS, effective/direct/column/grant-option privileges (including `PUBLIC` OID `0`), record preservation, and absence of all 8 Step 4 objects (`CRITICAL` vs `INFO`). |
+| 5 | `database/remediation_step_5b2_existing_table_privileges.sql` | **Targeted Transactional Grant Fix** | **Optional (Separate Approval)** | Removes the 60 confirmed excess grants (`PUBLIC`/`anon`/`authenticated` grants and `TRUNCATE`/`REFERENCES`/`TRIGGER`/`MAINTAIN`/`GRANT OPTION` on `service_role`) on the 5 baseline tables while preserving `service_role` CRUD (`SELECT, INSERT, UPDATE, DELETE`) and RLS without touching Supabase event triggers, managed role memberships, or global `ALTER DEFAULT PRIVILEGES`. |
+| 6 | `database/remediation_step_5b2_register_rpc.sql` | **Transactional RPC Install** | **Optional (Separate Approval)** | Restores the confirmed-absent `public.register_graduate_atomic(JSONB, JSONB)` RPC using `SECURITY INVOKER`, `SET search_path = public`, schema-qualified tables, graduate-only enforcement, and `EXECUTE` restricted exclusively to `service_role`. Aborts safely if any function of that name already exists. |
 
 ---
 
@@ -45,23 +68,23 @@ To inspect every check reliably in Supabase SQL Editor, run the file either:
 | Check ID | What It Checks | Expected Result to Proceed | Stop / Action Required If Not Expected |
 | --- | --- | --- | --- |
 | `01_postgres_version_and_role` | PG major version, PG 17+ `MAINTAIN` flag, `current_user` | `status = 'PASS'`; note `server_version_num` (e.g. `170004` = PG 17) | Ensure your local `pg_dump` matches or exceeds this PG major version. |
-| `02_core_tables_rls_triggers_rules` | 5 core tables exist, ownership, RLS enabled, 0 policies, 0 unexpected triggers/rules | All 5 core tables: `table_exists = true`, `rls_enabled = true`, `rls_policy_count = 0`, `status = 'PASS'` | **STOP** if any core table is missing or `graduate_private_profiles`/Step 4 table exists (`FAIL`). Review any custom triggers/rules (`REVIEW`). |
-| `03_exact_users_role_constraint` | **DB5-001**: `users.role` is `text NOT NULL`, exactly 1 validated CHECK permitting `{cedec_admin, employer, graduate}` | `status = 'PASS'`, `permitted_roles_extracted = {cedec_admin,employer,graduate}` | **STOP immediately** on `FAIL`. Do not run the migration until the role constraint discrepancy is reviewed. |
+| `02_core_tables_rls_triggers_rules` | 5 core tables exist, ownership, RLS enabled, 0 policies, 0 unexpected custom triggers/rewrite rules; absence of `graduate_private_profiles` & all 8 Step 4 objects | All 5 core tables: `table_exists = true`, `rls_enabled = true`, `rls_policy_count = 0`, `status = 'PASS'` | **STOP** if any core table is missing or `graduate_private_profiles`/any of the 8 Step 4 objects exist (`FAIL`). Review any custom triggers/rules (`REVIEW`). |
+| `03_exact_users_role_constraint` | **DB5-001 / DB5-010**: `users.role` is `text NOT NULL` (non-generated, non-identity), exactly 1 validated single-column CHECK permitting `{cedec_admin, employer, graduate}` using PG ARE `::text(?![A-Za-z0-9_])` normalisation | `status = 'PASS'`, `permitted_roles_extracted = {cedec_admin,employer,graduate}` | **STOP immediately** on `FAIL`. Do not run the migration until the role constraint discrepancy is reviewed. |
 | `04_baseline_key_columns` | `users.id`, `users.role`, `graduate_profiles.id`, `graduate_profiles.user_id` are `text NOT NULL` | All 4 rows `status = 'PASS'` | **STOP** on `FAIL`. |
 | `05_existing_column_definitions` | Full catalog dump of existing columns, typmods, defaults | Informational baseline reference | Save output for audit records. |
 | `06_existing_constraints` | Existing PK/UNIQUE/FK/CHECK constraints and `is_validated` | All constraints `is_validated = true` (`PASS`) | Investigate any `WARNING` (`is_validated = false`). |
 | `07_existing_indexes` | Existing indexes, access methods, `indisvalid`, `indisready` | All rows `status = 'PASS'` | **STOP** if any existing index is invalid (`FAIL`). |
-| `08_direct_table_acls` | Direct ACLs (including `PUBLIC` and `is_grantable`) on core tables | `service_role` CRUD only (`PASS`); `REVIEW` flags excess grants | If `REVIEW` appears on the 5 core tables, plan optional **Script #5** (`remediation_step_5b2_existing_table_privileges.sql`). |
-| `09_effective_table_privileges` | Effective privileges (`has_table_privilege`) for `PUBLIC`, `anon`, `authenticated`, `service_role` | Only `service_role` `SELECT/INSERT/UPDATE/DELETE` (`PASS`) | If `PUBLIC`/`anon`/`authenticated` or `TRUNCATE`/`REFERENCES`/`TRIGGER`/`MAINTAIN` appear (`REVIEW`), confirm whether to approve **Script #5**. |
-| `10_column_privileges` | Explicit column-level grants (`pg_attribute.attacl`) | 0 rows returned | If any rows appear (`REVIEW`), **Script #5** cleans them up. |
-| `11_role_memberships` | `pg_auth_members` inheritance for Supabase roles | Informational (`REVIEW`) — **never modify** | Record if `anon`/`authenticated` inherit unexpected parent roles. |
+| `08_direct_table_acls` | Direct ACLs (including `PUBLIC` OID `0` and `is_grantable`) on core tables | `service_role` CRUD only (`PASS`); `REVIEW` flags excess grants | Confirmed 60 excess grants in PG 17.12 live baseline -> approve optional **Script #5** (`remediation_step_5b2_existing_table_privileges.sql`). |
+| `09_effective_table_privileges` | **DB5-009**: `PUBLIC` via `aclexplode(COALESCE(relacl, acldefault('r', relowner)))` (`grantee = 0`, including `is_grantable`) and `anon`/`authenticated`/`service_role` via `has_table_privilege` (including `WITH GRANT OPTION`) | Only `service_role` `SELECT/INSERT/UPDATE/DELETE` (`PASS`) | If `PUBLIC`/`anon`/`authenticated` or `TRUNCATE`/`REFERENCES`/`TRIGGER`/`MAINTAIN`/`GRANT OPTION` appear (`REVIEW`), confirm approval of **Script #5**. |
+| `10_column_privileges` | Explicit column-level grants (`pg_attribute.attacl`) | 0 rows returned | Confirmed 0 rows in live baseline; if any rows appear (`REVIEW`), **Script #5** cleans them up. |
+| `11_role_memberships` | `pg_auth_members` inheritance for Supabase roles | Informational (`REVIEW`) — **never modify** | Confirmed no parent memberships for `anon`/`authenticated`/`service_role`. |
 | `12_default_privileges` | `pg_default_acl` in `public` schema | Informational (`REVIEW`) — **never modify globally** | Explains whether new tables auto-receive grants (explicitly revoked inside the migration). |
-| `13_registration_rpc_status` | `public.register_graduate_atomic` existence, signature, `SECURITY INVOKER`, EXECUTE grants | `PASS` (exists & secure) or `REVIEW` (absent) | If `rpc_exists = false` (`REVIEW`), confirm whether to approve optional **Script #6**. If `WARNING`, inspect live function definition manually (do NOT overwrite). |
+| `13_registration_rpc_status` | **DB5-009**: `public.register_graduate_atomic` existence, owner, signature, `SECURITY INVOKER`, complete effective function ACL (including `proacl IS NULL` default `PUBLIC` `EXECUTE`) | `PASS` (exists & secure) or `REVIEW` (absent) | Confirmed `rpc_exists = false` (`REVIEW`) in live baseline -> confirm whether to approve optional **Script #6**. If `WARNING`, inspect live function definition manually (do NOT overwrite). |
 | `14_proposed_column_conflicts` | **DB5-002**: All 15 proposed `graduate_profiles` columns | All 15 rows: `already_exists = false`, `status = 'PASS'` | **STOP** if ANY row is `FAIL` (strict one-time migration will refuse to run). |
-| `15_table_conflicts_and_step4_check` | **DB5-003**: `graduate_private_profiles` and Step 4 tables absent | All 6 rows: `currently_exists = false`, `status = 'PASS'` | **STOP** if ANY row is `FAIL`. |
+| `15_table_conflicts_and_step4_check` | **DB5-003**: `graduate_private_profiles` and all 8 excluded Step 4 objects absent | All 9 rows: `currently_exists = false`, `status = 'PASS'` | **STOP** if ANY row is `FAIL`. |
 | `16_proposed_constraint_conflicts` | **DB5-004**: All 20 proposed constraint names absent | All 20 rows: `already_exists = false`, `status = 'PASS'` | **STOP** if ANY row is `FAIL`. |
-| `17_proposed_index_conflicts` | **DB5-005**: All 5 proposed index names absent | All 5 rows: `already_exists = false`, `status = 'PASS'` | **STOP** if ANY row is `FAIL`. |
-| `18_ownership_and_fk_integrity` | Orphaned profiles, NULL keys, duplicate `user_id`, unsafe `graduate_id` chars (`/`, `\`, `..`), invalid roles | All counts = `0`, `status = 'PASS'` | **STOP** on `FAIL`. Fix data integrity before adding composite FK. |
+| `17_proposed_index_conflicts` | **DB5-005**: All 5 proposed index names checked against **all `pg_class` relation kinds** in `public` | All 5 rows: `already_exists = false`, `status = 'PASS'` | **STOP** if ANY row is `FAIL` (reports `existing_relkind`). |
+| `18_ownership_and_fk_integrity` | Orphaned profiles, NULL keys, duplicate `user_id`, unsafe `graduate_id` chars (`position()` for `/`, `\`, `..`, blank), invalid roles | All counts = `0`, `status = 'PASS'` | **STOP** on `FAIL`. Re-verify immediately before Step 5B.3 (empty-table snapshot does not cover later writes). |
 | `19_baseline_record_counts` | Baseline aggregate row counts (no PII) | Record all 8 counts | Compare with Post-Migration Verify 09. |
 | `20_database_size_check` | DB size vs 500 MB Free Plan read-only limit | `pct_of_500mb_free_limit < 70%` (`PASS`) | **STOP** if `>= 85%` (`FAIL`); review storage cleanup if `>= 70%` (`WARNING`). |
 
@@ -225,9 +248,9 @@ Additional mandatory Step 5C verification gates:
 
 ---
 
-## 9. Reproducible Disposable PostgreSQL 17 Test Procedure (DB5-008 — 13 Required Scenarios)
+## 9. Reproducible Disposable PostgreSQL 17 Test Procedure (DB5-008 / DB5-009 / DB5-010 — 16 Required Scenarios)
 
-Because no local PostgreSQL server (`psql`/`postgres`/`docker`) is installed in the Google AI Studio build container, run this reproducible test suite against a **disposable local PostgreSQL 17 instance** (e.g., local PostgreSQL 17 or `docker run --rm -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:17`) — **NEVER against the live Supabase project** — before executing Step 5B.3:
+Because no local PostgreSQL server (`psql`/`postgres`/`docker`/`podman`/`supabase`) is installed in the Google AI Studio build container, run this reproducible test suite against a **disposable local PostgreSQL 17 instance** (e.g., local PostgreSQL 17.12 or `docker run --rm -e POSTGRES_PASSWORD=test -p 55432:5432 postgres:17`) — **NEVER against the live Supabase project** — before executing Step 5B.3:
 
 ```bash
 # 0. Verify you are connected ONLY to localhost disposable DB (NEVER supabase.co)
@@ -245,37 +268,54 @@ END $$;
 SQL
 ```
 
-### Run All 13 Verification Scenarios (Synthetic Records Only)
+### Run All 16 Verification Scenarios (Synthetic Records Only)
 
-1. **Test 1 — Clean baseline migration**:
-   Create `sahara_test_clean`, load `database/schema.sql`, seed 3 synthetic rows (`graduate`, `cedec_admin`, `employer`) + 1 synthetic `graduate_profiles` row (`grad-syn-001` / `user-syn-001`), run `database/preflight_step_5b2.sql` (confirm all critical checks `PASS`), then run `database/migration_5b2_profile_foundation.sql` -> MUST `COMMIT` cleanly with zero errors.
-2. **Test 2 — Preservation of existing synthetic records**:
-   Confirm synthetic `users` and `graduate_profiles` rows retain identical values and `academic_stage IS NULL`, `opportunity_preference IS NULL`, `graduate_private_profiles` count = `0`.
-3. **Test 3 — Expected 15 columns & `graduate_private_profiles` table**:
-   Run `database/verify_step_5b2.sql` -> Checks 01 and 02 MUST return `PASS` for every column (exact `numeric(5,2)`, defaults, nullability).
-4. **Test 4 — Correct constraints & indexes**:
-   Verify Checks 03 and 04 in `database/verify_step_5b2.sql` -> all 22 constraints validated (`PASS`) and all 5 indexes valid/ready with `text_ops` (`PASS`). Also test inserting malformed JSONB `{}` into `other_links` -> MUST raise clean CHECK violation (not a `cannot get array length of a scalar/object` runtime error).
-5. **Test 5 — Correct RLS & privilege configuration**:
-   Verify Checks 05, 06, and 07 in `database/verify_step_5b2.sql` -> `PASS` for all rows (RLS enabled, 0 policies, 0 triggers/rules, `service_role` CRUD only without `GRANT OPTION` or `MAINTAIN`, zero access for `PUBLIC`/`anon`/`authenticated`).
-6. **Test 6 — Rejection of incompatible pre-existing column**:
-   In fresh DB `sahara_test_bad_col` loaded with `database/schema.sql`, run `ALTER TABLE public.graduate_profiles ADD COLUMN cgpa NUMERIC(10,4);` then run `database/migration_5b2_profile_foundation.sql` -> MUST abort in Section 1e with `DB5-002/DB5-008` error and roll back cleanly.
-7. **Test 7 — Rejection of incompatible constraint**:
-   In fresh DB `sahara_test_bad_con` loaded with `database/schema.sql`, add a dummy constraint named `chk_gp_headline_length` -> MUST abort in Section 1g with `DB5-004/DB5-008` error and roll back cleanly.
-8. **Test 8 — Rejection of incompatible index**:
-   In fresh DB `sahara_test_bad_idx` loaded with `database/schema.sql`, add a dummy index named `idx_graduate_profiles_academic_stage` on `(full_name)` -> MUST abort in Section 1h with `DB5-005/DB5-008` error and roll back cleanly.
-9. **Test 9 — Rejection of unexpected account role definition (DB5-001)**:
-   In fresh DB `sahara_test_bad_role` loaded with `database/schema.sql`, drop `users_role_check` and add `CHECK (role IN ('graduate', 'cedec_admin', 'employer', 'super_admin'))` -> `preflight_step_5b2.sql` Check 03 MUST report `FAIL`, and `migration_5b2_profile_foundation.sql` MUST abort in Section 1d (`DB5-001`) and roll back cleanly.
-10. **Test 10 — Rejection of mismatched private profile ownership (DB5-003)**:
+1. **Test 1 — Valid live-equivalent `users.role` constraint (`DB5-010`)**:
+   Create `sahara_test_clean`, load `database/schema.sql`, confirm `pg_get_constraintdef` renders `CHECK ((role = ANY (ARRAY['graduate'::text, 'cedec_admin'::text, 'employer'::text])))` (or live PG 17.12 equivalent), seed 3 synthetic rows (`graduate`, `cedec_admin`, `employer`) + 1 synthetic `graduate_profiles` row (`grad-syn-001` / `user-syn-001`), and run `database/preflight_step_5b2.sql` -> Check 03 MUST report `status = 'PASS'` with `permitted_roles_extracted = {cedec_admin,employer,graduate}` and zero `role "public" does not exist` errors across all 20 checks.
+2. **Test 2 — Rejection of invalid `users.role` constraints (`DB5-001` / `DB5-010`)**:
+   In fresh DB `sahara_test_bad_role` loaded with `database/schema.sql`, test each invalid variant independently:
+   - Extra role (`'super_admin'`),
+   - Missing role (omitting `'employer'`),
+   - Duplicate role literal (`ARRAY['graduate'::text, 'graduate'::text, 'cedec_admin'::text, 'employer'::text]`),
+   - `OR TRUE` bypass (`CHECK (role = ANY (ARRAY['graduate'::text, 'cedec_admin'::text, 'employer'::text]) OR TRUE)`),
+   - `NOT VALID` constraint, and
+   - Nullable `users.role` (`DROP NOT NULL`).
+   In every case, `preflight_step_5b2.sql` Check 03 MUST report `FAIL` and `migration_5b2_profile_foundation.sql` MUST abort in Section `1d` and roll back cleanly.
+3. **Test 3 — Detection of `PUBLIC` table grants (`DB5-009`)**:
+   In `sahara_test_privs`, execute `GRANT SELECT ON TABLE public.users TO PUBLIC;` and `GRANT INSERT ON TABLE public.users TO PUBLIC WITH GRANT OPTION;` -> `preflight_step_5b2.sql` Check 09 MUST detect `PUBLIC` (`has_privilege = true`, `has_grant_option = true`, `status = 'REVIEW'`) with zero `role "public" does not exist` errors.
+4. **Test 4 — Detection of `PUBLIC` function `EXECUTE` grants & default function ACL (`proacl IS NULL`) (`DB5-009`)**:
+   In `sahara_test_privs`, create a test function `public.register_graduate_atomic(p_user jsonb, p_profile jsonb)` WITHOUT revoking `PUBLIC` (so `proacl IS NULL`, granting default `PUBLIC` `EXECUTE` via `acldefault('f', proowner)`), then also test an explicit `GRANT EXECUTE ON FUNCTION ... TO PUBLIC WITH GRANT OPTION;` -> `preflight_step_5b2.sql` Check 13 and `verify_step_5b2.sql` Verify 11 MUST both detect `public_can_execute = true` (and `uses_default_function_acl = true` when `proacl IS NULL`) and flag `WARNING`/`REVIEW`.
+5. **Test 5 — Actual role effective privileges & 60 simulated excess grants remediation (`DB5-006` / `DB5-009`)**:
+   In `sahara_test_privs`, grant `ALL PRIVILEGES` (including PG 17 `MAINTAIN`) on all 5 core tables (`users`, `companies`, `graduate_profiles`, `referrals`, `employer_demands`) to `anon`, `authenticated`, and `service_role` (simulating the 60 confirmed excess grants on PG 17.12: `5 tables × (8 anon + 8 authenticated + 4 excess service_role) = 100` or exact 60 excess non-CRUD/client grants), verify Preflight Checks 08–09 report them, then run `database/remediation_step_5b2_existing_table_privileges.sql` -> MUST `COMMIT` cleanly, remove all excess `PUBLIC`/`anon`/`authenticated`/non-CRUD `service_role` grants, and preserve `service_role` `SELECT, INSERT, UPDATE, DELETE` (without `GRANT OPTION`) and RLS.
+6. **Test 6 — Optional atomic registration RPC installation, success & rollback (`DB5-009`)**:
+   In `sahara_test_clean` (where `public.register_graduate_atomic` is dropped/absent), run `database/remediation_step_5b2_register_rpc.sql` -> MUST `COMMIT` cleanly, verify `public_can_execute = false`, `anon_can_execute = false`, `authenticated_can_execute = false`, `service_role_can_execute = true`, `is_security_definer = false`, `search_path=public`; then verify:
+   - Calling `public.register_graduate_atomic(valid_user_json, valid_profile_json)` as `service_role` succeeds and returns redacted user (`password_hash` omitted) + profile;
+   - Calling with a non-graduate role (`'employer'` / `'cedec_admin'`) raises `42501` and rolls back;
+   - Calling with a duplicate email or broken profile payload rolls back BOTH `public.users` and `public.graduate_profiles` atomically;
+   - Re-running `remediation_step_5b2_register_rpc.sql` aborts safely without overwriting the existing function.
+7. **Test 7 — Clean profile foundation migration & preservation of synthetic records**:
+   Run `database/migration_5b2_profile_foundation.sql` against `sahara_test_clean` -> MUST `COMMIT` cleanly with zero errors; confirm synthetic `users` and `graduate_profiles` rows retain identical values, `academic_stage IS NULL`, `opportunity_preference IS NULL`, and `graduate_private_profiles` count = `0`.
+8. **Test 8 — Exact 15 columns, `graduate_private_profiles`, 22 constraints, 5 indexes & privileges**:
+   Run `database/verify_step_5b2.sql` -> ALL `CRITICAL` checks (Verify 01–10) MUST return `PASS` (including Verify 06 `PUBLIC` OID `0` & `anon`/`authenticated`/`service_role` privilege matrix, Verify 08 `users.role` constraint, and Verify 10 all 8 Step 4 objects absent). Also test inserting malformed JSONB `{}` into `other_links` -> MUST raise a clean CHECK violation (not a `cannot get array length of a scalar/object` runtime error).
+9. **Test 9 — Rejection of incompatible pre-existing column (`DB5-002`)**:
+   In fresh DB `sahara_test_bad_col` loaded with `database/schema.sql`, run `ALTER TABLE public.graduate_profiles ADD COLUMN cgpa NUMERIC(10,4);` then run `database/migration_5b2_profile_foundation.sql` -> MUST abort in Section `1e` with `DB5-002/DB5-008` error and roll back cleanly.
+10. **Test 10 — Rejection of incompatible constraint (`DB5-004`)**:
+    In fresh DB `sahara_test_bad_con` loaded with `database/schema.sql`, add a dummy constraint named `chk_gp_headline_length` -> MUST abort in Section `1g` with `DB5-004/DB5-008` error and roll back cleanly.
+11. **Test 11 — Rejection of incompatible index or non-index `pg_class` relation name collision (`DB5-005`)**:
+    In fresh DB `sahara_test_bad_idx` loaded with `database/schema.sql`, test both a dummy index AND a dummy view/table named `idx_graduate_profiles_academic_stage` -> Preflight Check 17 MUST report `FAIL` with `existing_relkind` and Migration Section `1h` MUST abort and roll back cleanly.
+12. **Test 12 — Rejection of unsafe `graduate_id` characters (`/` / `\` / `..`)**:
+    In fresh DB `sahara_test_bad_id`, seed a synthetic `graduate_profiles` row whose `id` contains a literal backslash (`grad\bad`) -> Preflight Check 18 (`position('\' IN id) > 0`) MUST report `unsafe_graduate_id_chars = 1` (`FAIL`) and Migration Section `1i` MUST abort cleanly.
+13. **Test 13 — Rejection of mismatched private profile ownership (`DB5-003`)**:
     In `sahara_test_clean`, insert a second synthetic graduate (`grad-syn-002` / `user-syn-002`), then attempt `INSERT INTO public.graduate_private_profiles (graduate_id, user_id) VALUES ('grad-syn-001', 'user-syn-002');` -> MUST fail with foreign key violation on `fk_gpp_graduate_owner`.
-11. **Test 11 — Rejection of another graduate's photo path (DB5-007)**:
+14. **Test 14 — Rejection of another graduate's photo path (`DB5-007`)**:
     In `sahara_test_clean`:
     - `INSERT INTO public.graduate_private_profiles (graduate_id, user_id, profile_photo_path) VALUES ('grad-syn-001', 'user-syn-001', 'graduates/grad-syn-002/avatar.jpg');` -> MUST fail `chk_gpp_profile_photo_path`.
     - `INSERT INTO public.graduate_private_profiles (graduate_id, user_id, profile_photo_path) VALUES ('grad-syn-001', 'user-syn-001', 'graduates/grad-syn-001/avatar.webp');` -> MUST succeed.
     - Test `https://evil.com/a.jpg`, `graduates/grad-syn-001/../grad-syn-002/a.jpg`, `graduates/grad-syn-001/sub/a.jpg`, `graduates/grad-syn-001/a.svg`, and a 260-char path -> ALL MUST fail `chk_gpp_profile_photo_path`.
-12. **Test 12 — Transaction rollback when a migration assertion fails**:
+15. **Test 15 — Transaction rollback when a migration assertion fails**:
     In a copy of the migration inside `sahara_test_rollback`, intentionally inject a failing assertion in Section 5 (e.g., `RAISE EXCEPTION 'simulated assertion failure';`) and run -> confirm `graduate_private_profiles` and all 15 columns do NOT exist afterward (full atomic rollback).
-13. **Test 13 — Safe behaviour when migration is executed a second time (Strict One-Time Policy)**:
-    Re-run `database/migration_5b2_profile_foundation.sql` against `sahara_test_clean` -> MUST abort immediately in Section 1e (`DB5-002/DB5-008`), roll back cleanly, and leave existing synthetic records and schema completely intact (`verify_step_5b2.sql` still passes 100%).
+16. **Test 16 — Safe behaviour when migration is executed a second time (Strict One-Time Policy)**:
+    Re-run `database/migration_5b2_profile_foundation.sql` against `sahara_test_clean` -> MUST abort immediately in Section `1e` (`DB5-002/DB5-008`), roll back cleanly, and leave existing synthetic records and schema completely intact (`verify_step_5b2.sql` still passes 100%).
 
 ---
 

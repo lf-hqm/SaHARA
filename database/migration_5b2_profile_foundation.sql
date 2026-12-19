@@ -103,10 +103,19 @@ BEGIN
       array_to_string(v_missing_tables, ', ');
   END IF;
 
-  -- 1b. Verify no unintended Step 4 tables exist
+  -- 1b. Verify no unintended Step 4 objects exist in public schema
   SELECT ARRAY(
     SELECT s4_tbl
-    FROM unnest(ARRAY['institutions', 'registration_requests', 'audit_logs', 'super_admins', 'account_approvals']) AS s4_tbl
+    FROM unnest(ARRAY[
+      'institutions',
+      'account_requests',
+      'registration_requests',
+      'admin_audit_logs',
+      'audit_logs',
+      'super_admins',
+      'account_approvals',
+      'institution_company_partnerships'
+    ]) AS s4_tbl
     WHERE EXISTS (
       SELECT 1
       FROM pg_class c
@@ -116,7 +125,7 @@ BEGIN
   ) INTO v_step4_tables;
 
   IF array_length(v_step4_tables, 1) IS NOT NULL THEN
-    RAISE EXCEPTION 'Step 5B.2c aborted: unexpected Step 4 table(s) detected: %',
+    RAISE EXCEPTION 'Step 5B.2c aborted: unexpected Step 4 object(s) detected: %',
       array_to_string(v_step4_tables, ', ');
   END IF;
 
@@ -207,15 +216,17 @@ BEGIN
       v_role_con_name, v_role_raw_def;
   END IF;
 
+  -- DB5-010: Use PostgreSQL ARE negative lookahead `::text(?![A-Za-z0-9_])`
+  -- (NEVER `\b`, which matches ASCII backspace 0x08 in PostgreSQL regexes).
   v_role_norm_def := btrim(
     regexp_replace(
       regexp_replace(
-        regexp_replace(v_role_raw_def, '^CHECK\s*', '', 'i'),
-        '::text\b',
+        regexp_replace(v_role_raw_def, '^CHECK[[:space:]]+', '', 'i'),
+        '::text(?![A-Za-z0-9_])',
         '',
         'gi'
       ),
-      '\s+',
+      '[[:space:]]+',
       ' ',
       'g'
     )
@@ -329,8 +340,13 @@ BEGIN
   END IF;
 
   -- 1h. DB5-005 & DB5-008: Abort if ANY proposed index name already exists in public
+  --     across ALL pg_class relation kinds (tables, indexes, views, sequences, types, etc.).
   SELECT ARRAY(
-    SELECT format('%s (%s)', idx.relname, pg_get_indexdef(idx.oid))
+    SELECT format('%s (relkind=%s%s)',
+      obj.relname,
+      obj.relkind,
+      CASE WHEN obj.relkind IN ('i', 'I') THEN ', ' || pg_get_indexdef(obj.oid) ELSE '' END
+    )
     FROM unnest(ARRAY[
       'idx_graduate_profiles_academic_stage',
       'idx_graduate_profiles_opportunity_preference',
@@ -338,26 +354,27 @@ BEGIN
       'graduate_private_profiles_pkey',
       'graduate_private_profiles_user_id_key'
     ]) AS proposed_idx
-    JOIN pg_class idx
-      ON idx.relname = proposed_idx
-     AND idx.relnamespace = 'public'::regnamespace
-     AND idx.relkind IN ('i', 'I')
+    JOIN pg_class obj
+      ON obj.relname = proposed_idx
+     AND obj.relnamespace = 'public'::regnamespace
   ) INTO v_existing_indexes;
 
   IF array_length(v_existing_indexes, 1) IS NOT NULL THEN
-    RAISE EXCEPTION 'Step 5B.2c aborted (DB5-005/DB5-008): proposed index name(s) already exist in public schema: %',
+    RAISE EXCEPTION 'Step 5B.2c aborted (DB5-005/DB5-008): proposed index name(s) conflict with existing public relation(s): %',
       array_to_string(v_existing_indexes, '; ');
   END IF;
 
-  -- 1i. Verify baseline ownership integrity on graduate_profiles before adding composite uniqueness
+  -- 1i. Verify baseline ownership integrity and photo-segment-safe graduate IDs
+  --     before adding composite uniqueness (uses literal position(), never LIKE '%\%').
   SELECT
     (SELECT COUNT(*) FROM public.graduate_profiles gp LEFT JOIN public.users u ON u.id = gp.user_id WHERE u.id IS NULL)
     + (SELECT COUNT(*) FROM public.graduate_profiles WHERE id IS NULL OR user_id IS NULL)
     + (SELECT COUNT(*) - COUNT(DISTINCT user_id) FROM public.graduate_profiles)
+    + (SELECT COUNT(*) FROM public.graduate_profiles WHERE position('/' IN id) > 0 OR position('\' IN id) > 0 OR position('..' IN id) > 0 OR btrim(id) = '')
   INTO v_bad_ownership_count;
 
   IF v_bad_ownership_count <> 0 THEN
-    RAISE EXCEPTION 'Step 5B.2c aborted: detected % baseline ownership/FK integrity issue(s) in public.graduate_profiles.',
+    RAISE EXCEPTION 'Step 5B.2c aborted: detected % baseline ownership, FK, or unsafe graduate_id issue(s) in public.graduate_profiles.',
       v_bad_ownership_count;
   END IF;
 END $$;
@@ -622,9 +639,18 @@ DECLARE
   v_col_grant_count INTEGER;
   v_direct_acl_bad INTEGER;
   v_role_attnum SMALLINT;
+  v_role_type TEXT;
+  v_role_not_null BOOLEAN;
+  v_role_gen CHAR(1);
+  v_role_ident CHAR(1);
+  v_role_con_count INTEGER;
+  v_role_con_validated BOOLEAN;
+  v_role_con_key SMALLINT[];
   v_role_raw_def TEXT;
   v_role_norm_def TEXT;
+  v_role_literals TEXT[];
   v_role_distinct TEXT[];
+  v_public_acl_count INTEGER;
 BEGIN
   -- 5a. DB5-002: Verify all 15 new graduate_profiles columns match EXACT type,
   --     typmod (numeric(5,2)), nullability, default, non-generated, non-identity.
@@ -866,7 +892,7 @@ BEGIN
        OR (
          CASE
            WHEN spec.expected_pred IS NULL THEN i.indpred IS NOT NULL
-           ELSE regexp_replace(btrim(COALESCE(pg_get_expr(i.indpred, i.indrelid), ''), '() '), '\s+', ' ', 'g')
+           ELSE regexp_replace(btrim(COALESCE(pg_get_expr(i.indpred, i.indrelid), ''), '() '), '[[:space:]]+', ' ', 'g')
                 IS DISTINCT FROM spec.expected_pred
          END
        )
@@ -908,19 +934,32 @@ BEGIN
       v_priv_trigger_count, v_priv_rule_count;
   END IF;
 
-  -- 5f. DB5-006: Comprehensive effective, direct ACL, column-level, and grant-option
-  --     privilege assertions on public.graduate_private_profiles (PG 15/16/17+ safe).
+  -- 5f. DB5-006 & DB5-009: Comprehensive effective, direct ACL, PUBLIC (OID 0),
+  --     column-level, and grant-option privilege assertions on public.graduate_private_profiles.
   v_priv_list := ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
   IF v_is_pg17 THEN
     v_priv_list := array_append(v_priv_list, 'MAINTAIN');
   END IF;
 
-  -- Zero effective privileges for PUBLIC, anon, and authenticated across ALL privilege types
-  FOREACH v_role IN ARRAY ARRAY['public', 'anon', 'authenticated']
+  -- DB5-009: Verify PUBLIC (grantee OID 0) has ZERO privileges or grant options via ACL metadata
+  SELECT COUNT(*) INTO v_public_acl_count
+  FROM pg_class c
+  CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) AS acl
+  WHERE c.oid = v_priv_oid
+    AND acl.grantee = 0;
+
+  IF v_public_acl_count <> 0 THEN
+    RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-006/DB5-009): PUBLIC (grantee OID 0) retains % ACL entry/entries on public.graduate_private_profiles.',
+      v_public_acl_count;
+  END IF;
+
+  -- Zero effective privileges and zero grant options for actual roles anon and authenticated
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated']
   LOOP
     FOREACH v_priv IN ARRAY v_priv_list
     LOOP
-      IF has_table_privilege(v_role, v_priv_oid, v_priv) THEN
+      IF has_table_privilege(v_role, v_priv_oid, v_priv)
+         OR has_table_privilege(v_role, v_priv_oid, v_priv || ' WITH GRANT OPTION') THEN
         RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-006): role "%" retains effective "%" privilege on public.graduate_private_profiles (check inherited privileges or default ACLs).',
           v_role, v_priv;
       END IF;
@@ -970,7 +1009,7 @@ BEGIN
     RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-006): unexpected direct ACL entry found on public.graduate_private_profiles.';
   END IF;
 
-  -- Explicit column-level grant check on public.graduate_private_profiles
+  -- Explicit column-level grant check on public.graduate_private_profiles (including PUBLIC OID 0)
   SELECT COUNT(*) INTO v_col_grant_count
   FROM pg_attribute a
   CROSS JOIN LATERAL aclexplode(a.attacl) AS acl
@@ -987,33 +1026,80 @@ BEGIN
     RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-006): unexpected explicit column-level grant(s) found on public.graduate_private_profiles.';
   END IF;
 
-  -- 5g. DB5-001 re-assertion: confirm public.users.role CHECK constraint remained untouched
-  SELECT a.attnum INTO v_role_attnum
+  -- 5g. DB5-001 & DB5-010 full post-DDL re-assertion: confirm public.users.role
+  --     column and exact validated 3-role canonical CHECK constraint remain untouched.
+  SELECT
+    a.attnum,
+    format_type(a.atttypid, a.atttypmod),
+    a.attnotnull,
+    a.attgenerated,
+    a.attidentity
+  INTO v_role_attnum, v_role_type, v_role_not_null, v_role_gen, v_role_ident
   FROM pg_attribute a
-  WHERE a.attrelid = 'public.users'::regclass AND a.attname = 'role' AND a.attnum > 0 AND NOT a.attisdropped;
+  WHERE a.attrelid = 'public.users'::regclass
+    AND a.attname = 'role'
+    AND a.attnum > 0
+    AND NOT a.attisdropped;
 
-  SELECT pg_get_constraintdef(con.oid) INTO v_role_raw_def
+  IF v_role_attnum IS NULL
+     OR v_role_type <> 'text'
+     OR v_role_not_null IS DISTINCT FROM TRUE
+     OR v_role_gen <> ''
+     OR v_role_ident <> '' THEN
+    RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-001): public.users.role column drifted unexpectedly.';
+  END IF;
+
+  SELECT COUNT(*) INTO v_role_con_count
   FROM pg_constraint con
   WHERE con.conrelid = 'public.users'::regclass
     AND con.contype = 'c'
-    AND v_role_attnum = ANY(con.conkey)
-    AND con.convalidated = TRUE;
+    AND v_role_attnum = ANY(con.conkey);
+
+  IF v_role_con_count <> 1 THEN
+    RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-001): expected exactly 1 CHECK constraint on public.users.role, found %.',
+      v_role_con_count;
+  END IF;
+
+  SELECT con.convalidated, con.conkey, pg_get_constraintdef(con.oid)
+  INTO v_role_con_validated, v_role_con_key, v_role_raw_def
+  FROM pg_constraint con
+  WHERE con.conrelid = 'public.users'::regclass
+    AND con.contype = 'c'
+    AND v_role_attnum = ANY(con.conkey);
+
+  IF v_role_con_validated IS DISTINCT FROM TRUE OR array_length(v_role_con_key, 1) <> 1 THEN
+    RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-001): public.users.role CHECK constraint validation or column binding drifted.';
+  END IF;
 
   v_role_norm_def := btrim(
     regexp_replace(
       regexp_replace(
-        regexp_replace(COALESCE(v_role_raw_def, ''), '^CHECK\s*', '', 'i'),
-        '::text\b', '', 'gi'
+        regexp_replace(COALESCE(v_role_raw_def, ''), '^CHECK[[:space:]]+', '', 'i'),
+        '::text(?![A-Za-z0-9_])', '', 'gi'
       ),
-      '\s+', ' ', 'g'
+      '[[:space:]]+', ' ', 'g'
     )
   );
 
-  SELECT ARRAY_AGG(DISTINCT m[1] ORDER BY m[1]) INTO v_role_distinct
+  IF NOT (
+    v_role_norm_def ~ '^\({0,2}role = ANY \(ARRAY\[(''[a-z0-9_]+''(, ''[a-z0-9_]+'')*)\]\)\){0,2}$'
+    OR v_role_norm_def ~ '^\({0,2}role IN \((''[a-z0-9_]+''(, ''[a-z0-9_]+'')*)\)\){0,2}$'
+    OR v_role_norm_def ~ '^\({0,2}\(?role = ''[a-z0-9_]+''\)?( OR \(?role = ''[a-z0-9_]+''\)?)*\){0,2}$'
+  ) THEN
+    RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-001/DB5-010): public.users.role constraint is not in canonical exact-set form: %',
+      v_role_raw_def;
+  END IF;
+
+  SELECT
+    ARRAY_AGG(m[1] ORDER BY m[1]),
+    ARRAY_AGG(DISTINCT m[1] ORDER BY m[1])
+  INTO v_role_literals, v_role_distinct
   FROM regexp_matches(v_role_norm_def, '''([a-z0-9_]+)''', 'g') AS m;
 
-  IF v_role_distinct IS DISTINCT FROM ARRAY['cedec_admin', 'employer', 'graduate'] THEN
-    RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-001): public.users.role constraint drifted unexpectedly.';
+  IF v_role_literals IS DISTINCT FROM ARRAY['cedec_admin', 'employer', 'graduate']
+     OR v_role_distinct IS DISTINCT FROM ARRAY['cedec_admin', 'employer', 'graduate'] THEN
+    RAISE EXCEPTION 'Step 5B.2c post-DDL assertion failed (DB5-001/DB5-010): public.users.role constraint drifted unexpectedly (%).',
+      COALESCE(array_to_string(v_role_distinct, ', '), 'NONE');
   END IF;
 
   -- 5h. Confirm zero unexpected private records or auto-classifications were created

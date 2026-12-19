@@ -1,12 +1,13 @@
 -- =============================================================================
--- SaHARA — Step 5B.2c OPTIONAL SEPARATE REMEDIATION: Existing Table Privileges
+-- SaHARA — Step 5B.3b.1 OPTIONAL SEPARATE REMEDIATION: Existing Table Privileges
 -- =============================================================================
 -- STATUS: OPTIONAL PROPOSAL — DO NOT EXECUTE WITHOUT EXPLICIT OWNER APPROVAL
 --
--- Background (Section 16 & DB5-006):
---   Earlier live database audits reported unnecessary effective privileges
---   (TRUNCATE, REFERENCES, TRIGGER, PG 17 MAINTAIN, and legacy public/anon/
---   authenticated grants) on the 5 existing application tables:
+-- Background (Section 16, DB5-006, DB5-009 & Verified PG 17.12 Live Preflight):
+--   The completed read-only live Supabase preflight (PostgreSQL 17.12) confirmed
+--   60 unnecessary table grants (including TRUNCATE, REFERENCES, TRIGGER, PG 17
+--   MAINTAIN, and legacy anon/authenticated/PUBLIC grants) across the 5 existing
+--   application tables:
 --     1. public.users
 --     2. public.companies
 --     3. public.graduate_profiles
@@ -63,9 +64,19 @@ DECLARE
   v_missing_tables TEXT[];
   v_missing_roles TEXT[];
   v_tbl TEXT;
+  v_tbl_oid OID;
+  v_role TEXT;
+  v_priv TEXT;
   v_excess_count INTEGER := 0;
+  v_table_has_excess BOOLEAN;
   v_is_pg17 BOOLEAN := (current_setting('server_version_num')::INTEGER >= 170000);
+  v_all_privs TEXT[];
 BEGIN
+  v_all_privs := ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
+  IF v_is_pg17 THEN
+    v_all_privs := array_append(v_all_privs, 'MAINTAIN');
+  END IF;
+
   SELECT ARRAY(
     SELECT req_tbl
     FROM unnest(ARRAY['users', 'companies', 'graduate_profiles', 'referrals', 'employer_demands']) AS req_tbl
@@ -93,23 +104,57 @@ BEGIN
       array_to_string(v_missing_roles, ', ');
   END IF;
 
-  -- Confirm preflight findings: check whether any excess privilege or missing
-  -- service_role CRUD currently exists (raises informative NOTICE summary).
+  -- Confirm preflight findings: inspect PUBLIC via ACL metadata (grantee OID 0,
+  -- DB5-009) and actual roles via has_table_privilege() across all privileges.
   FOREACH v_tbl IN ARRAY ARRAY['users', 'companies', 'graduate_profiles', 'referrals', 'employer_demands']
   LOOP
-    IF has_table_privilege('public', format('public.%I', v_tbl), 'SELECT')
-       OR has_table_privilege('anon', format('public.%I', v_tbl), 'SELECT')
-       OR has_table_privilege('authenticated', format('public.%I', v_tbl), 'SELECT')
-       OR has_table_privilege('service_role', format('public.%I', v_tbl), 'TRUNCATE')
-       OR has_table_privilege('service_role', format('public.%I', v_tbl), 'REFERENCES')
-       OR has_table_privilege('service_role', format('public.%I', v_tbl), 'TRIGGER')
-       OR (v_is_pg17 AND has_table_privilege('service_role', format('public.%I', v_tbl), 'MAINTAIN'))
-    THEN
+    v_tbl_oid := format('public.%I', v_tbl)::regclass;
+    v_table_has_excess := EXISTS (
+      SELECT 1
+      FROM pg_class c
+      CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) AS acl
+      WHERE c.oid = v_tbl_oid
+        AND acl.grantee = 0
+    )
+    OR has_table_privilege('service_role', v_tbl_oid, 'TRUNCATE')
+    OR has_table_privilege('service_role', v_tbl_oid, 'REFERENCES')
+    OR has_table_privilege('service_role', v_tbl_oid, 'TRIGGER')
+    OR (v_is_pg17 AND has_table_privilege('service_role', v_tbl_oid, 'MAINTAIN'))
+    OR has_table_privilege('service_role', v_tbl_oid, 'SELECT WITH GRANT OPTION')
+    OR has_table_privilege('service_role', v_tbl_oid, 'INSERT WITH GRANT OPTION')
+    OR has_table_privilege('service_role', v_tbl_oid, 'UPDATE WITH GRANT OPTION')
+    OR has_table_privilege('service_role', v_tbl_oid, 'DELETE WITH GRANT OPTION')
+    OR EXISTS (
+      SELECT 1
+      FROM pg_attribute a
+      CROSS JOIN LATERAL aclexplode(a.attacl) AS acl
+      WHERE a.attrelid = v_tbl_oid
+        AND a.attnum > 0
+        AND NOT a.attisdropped
+        AND a.attacl IS NOT NULL
+        AND (acl.grantee = 0 OR pg_get_userbyid(acl.grantee) IN ('anon', 'authenticated', 'service_role'))
+    );
+
+    IF NOT v_table_has_excess THEN
+      FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated']
+      LOOP
+        FOREACH v_priv IN ARRAY v_all_privs
+        LOOP
+          IF has_table_privilege(v_role, v_tbl_oid, v_priv)
+             OR has_table_privilege(v_role, v_tbl_oid, v_priv || ' WITH GRANT OPTION')
+          THEN
+            v_table_has_excess := TRUE;
+          END IF;
+        END LOOP;
+      END LOOP;
+    END IF;
+
+    IF v_table_has_excess THEN
       v_excess_count := v_excess_count + 1;
     END IF;
   END LOOP;
 
-  RAISE NOTICE 'Existing-table privilege remediation proceeding: % of 5 core tables currently exhibit excess application-role privileges.', v_excess_count;
+  RAISE NOTICE 'Existing-table privilege remediation proceeding: % of 5 core tables currently exhibit excess application-role or PUBLIC privileges.', v_excess_count;
 END $$;
 
 -- -----------------------------------------------------------------------------
@@ -208,7 +253,7 @@ GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE
 TO service_role;
 
 -- -----------------------------------------------------------------------------
--- SECTION 4: COMPREHENSIVE IN-TRANSACTION VERIFICATION ASSERTIONS (DB5-006)
+-- SECTION 4: COMPREHENSIVE IN-TRANSACTION VERIFICATION ASSERTIONS (DB5-006 / DB5-009)
 -- -----------------------------------------------------------------------------
 DO $$
 DECLARE
@@ -220,6 +265,7 @@ DECLARE
   v_all_privs TEXT[];
   v_rls BOOLEAN;
   v_policy_count INTEGER;
+  v_public_acl_count INTEGER;
   v_col_grant_count INTEGER;
 BEGIN
   v_all_privs := ARRAY['SELECT', 'INSERT', 'UPDATE', 'DELETE', 'TRUNCATE', 'REFERENCES', 'TRIGGER'];
@@ -267,13 +313,29 @@ BEGIN
         v_tbl;
     END IF;
 
-    -- Confirm PUBLIC, anon, and authenticated have ZERO effective privileges across ALL types
-    FOREACH v_role IN ARRAY ARRAY['public', 'anon', 'authenticated']
+    -- Confirm PUBLIC (pseudo-grantee OID 0, DB5-009) has ZERO table ACL entries
+    SELECT COUNT(*) INTO v_public_acl_count
+    FROM pg_class c
+    CROSS JOIN LATERAL aclexplode(COALESCE(c.relacl, acldefault('r', c.relowner))) AS acl
+    WHERE c.oid = v_tbl_oid
+      AND acl.grantee = 0;
+
+    IF v_public_acl_count <> 0 THEN
+      RAISE EXCEPTION 'Privilege remediation blocked: PUBLIC (grantee OID 0) retains % effective table privilege entry/entries on public.% after object-level REVOKE.',
+        v_public_acl_count, v_tbl;
+    END IF;
+
+    -- Confirm actual roles anon and authenticated have ZERO effective privileges or GRANT OPTION across ALL types
+    FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated']
     LOOP
       FOREACH v_priv IN ARRAY v_all_privs
       LOOP
         IF has_table_privilege(v_role, v_tbl_oid, v_priv) THEN
           RAISE EXCEPTION 'Privilege remediation blocked: role "%" retains effective "%" privilege on public.% after object-level REVOKE (check inherited role memberships — do NOT alter global roles without review).',
+            v_role, v_priv, v_tbl;
+        END IF;
+        IF has_table_privilege(v_role, v_tbl_oid, v_priv || ' WITH GRANT OPTION') THEN
+          RAISE EXCEPTION 'Privilege remediation blocked: role "%" retains "% WITH GRANT OPTION" on public.% after object-level REVOKE.',
             v_role, v_priv, v_tbl;
         END IF;
       END LOOP;

@@ -1,12 +1,13 @@
 -- =============================================================================
--- SaHARA — Step 5B.2c OPTIONAL SEPARATE REMEDIATION: Restore Atomic Registration RPC
+-- SaHARA — Step 5B.3b.1 OPTIONAL SEPARATE REMEDIATION: Restore Atomic Registration RPC
 -- =============================================================================
 -- STATUS: OPTIONAL PROPOSAL — DO NOT EXECUTE WITHOUT EXPLICIT OWNER APPROVAL
 --
--- Background (Section 17):
---   Previous live database checks reported that `public.register_graduate_atomic`
---   was absent from the hosted Supabase database, even though it is defined in
---   `database/schema.sql:127-257` and `database/migration_2_0.sql:251-344`.
+-- Background (Section 17, DB5-009 & Verified PG 17.12 Live Preflight):
+--   The completed read-only live Supabase preflight (PostgreSQL 17.12) confirmed
+--   that `public.register_graduate_atomic` remains absent from the hosted Supabase
+--   database, even though it is defined in `database/schema.sql:127-257` and
+--   `database/migration_2_0.sql:251-344`.
 --   When absent, `src/server/db.ts:1023-1048` falls back to two HTTP calls with
 --   compensating rollback; installing the RPC restores single-transaction
 --   PostgreSQL atomicity without modifying active backend fallback code.
@@ -62,13 +63,20 @@ BEGIN
 
   SELECT string_agg(
     format(
-      'public.%s(%s) RETURNS %s [secdef=%s, config=%s, public_exec=%s, anon_exec=%s, auth_exec=%s, service_exec=%s]',
+      'public.%s(%s) RETURNS %s [secdef=%s, config=%s, default_acl=%s, acl=%s, public_exec=%s, anon_exec=%s, auth_exec=%s, service_exec=%s]',
       p.proname,
       pg_get_function_identity_arguments(p.oid),
       pg_get_function_result(p.oid),
       p.prosecdef,
       COALESCE(array_to_string(p.proconfig, ','), 'none'),
-      has_function_privilege('public', p.oid, 'EXECUTE'),
+      (p.proacl IS NULL),
+      COALESCE(p.proacl, acldefault('f', p.proowner))::TEXT,
+      EXISTS (
+        SELECT 1
+        FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+        WHERE acl.grantee = 0
+          AND acl.privilege_type = 'EXECUTE'
+      ),
       has_function_privilege('anon', p.oid, 'EXECUTE'),
       has_function_privilege('authenticated', p.oid, 'EXECUTE'),
       has_function_privilege('service_role', p.oid, 'EXECUTE')
@@ -226,7 +234,7 @@ REVOKE ALL ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) FROM PUBLIC
 GRANT EXECUTE ON FUNCTION public.register_graduate_atomic(JSONB, JSONB) TO service_role;
 
 -- -----------------------------------------------------------------------------
--- SECTION 4: IN-TRANSACTION VERIFICATION ASSERTIONS (Signature, Security, ACLs)
+-- SECTION 4: IN-TRANSACTION VERIFICATION ASSERTIONS (Signature, Security, ACLs, DB5-009)
 -- -----------------------------------------------------------------------------
 DO $$
 DECLARE
@@ -234,6 +242,7 @@ DECLARE
   v_secdef BOOLEAN;
   v_config TEXT[];
   v_return_type TEXT;
+  v_public_fn_acl_count INTEGER;
   v_role TEXT;
 BEGIN
   SELECT p.prosecdef, p.proconfig, pg_get_function_result(p.oid)
@@ -262,10 +271,28 @@ BEGIN
     RAISE EXCEPTION 'RPC restoration assertion failed: service_role unexpectedly holds EXECUTE WITH GRANT OPTION.';
   END IF;
 
-  FOREACH v_role IN ARRAY ARRAY['public', 'anon', 'authenticated']
+  -- Confirm PUBLIC (pseudo-grantee OID 0, DB5-009) has ZERO function ACL entries
+  -- (explicitly checks COALESCE(p.proacl, acldefault('f', p.proowner)) so default
+  -- PUBLIC EXECUTE when proacl IS NULL is also caught).
+  SELECT COUNT(*) INTO v_public_fn_acl_count
+  FROM pg_proc p
+  CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+  WHERE p.oid = v_fn_oid
+    AND acl.grantee = 0;
+
+  IF v_public_fn_acl_count <> 0 THEN
+    RAISE EXCEPTION 'RPC restoration assertion failed: PUBLIC (grantee OID 0) retains % effective function ACL entry/entries on public.register_graduate_atomic.',
+      v_public_fn_acl_count;
+  END IF;
+
+  FOREACH v_role IN ARRAY ARRAY['anon', 'authenticated']
   LOOP
     IF has_function_privilege(v_role, v_fn_oid, 'EXECUTE') THEN
       RAISE EXCEPTION 'RPC restoration assertion failed: role "%" retains effective EXECUTE privilege on public.register_graduate_atomic.',
+        v_role;
+    END IF;
+    IF has_function_privilege(v_role, v_fn_oid, 'EXECUTE WITH GRANT OPTION') THEN
+      RAISE EXCEPTION 'RPC restoration assertion failed: role "%" retains EXECUTE WITH GRANT OPTION on public.register_graduate_atomic.',
         v_role;
     END IF;
   END LOOP;

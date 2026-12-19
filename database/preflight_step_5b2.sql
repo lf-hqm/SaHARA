@@ -83,8 +83,9 @@ SELECT
     WHEN e.table_name IS NOT NULL AND o.oid IS NULL THEN 'FAIL'
     WHEN e.table_name IS NOT NULL AND (o.rls_enabled IS DISTINCT FROM TRUE OR o.rls_policy_count > 0) THEN 'REVIEW'
     WHEN e.table_name IS NULL AND o.table_name IN (
-      'graduate_private_profiles', 'institutions', 'registration_requests',
-      'audit_logs', 'super_admins', 'account_approvals'
+      'graduate_private_profiles', 'institutions', 'account_requests',
+      'registration_requests', 'admin_audit_logs', 'audit_logs',
+      'super_admins', 'account_approvals', 'institution_company_partnerships'
     ) THEN 'FAIL'
     WHEN o.custom_trigger_count > 0 OR o.custom_rule_count > 0 THEN 'REVIEW'
     WHEN e.table_name IS NULL THEN 'REVIEW'
@@ -125,16 +126,17 @@ role_checks AS (
     con.convalidated,
     con.conkey,
     pg_get_constraintdef(con.oid) AS raw_def,
-    -- Strip leading CHECK, benign ::text casts, and collapse whitespace
+    -- Strip leading CHECK, benign ::text casts (using PostgreSQL ARE negative lookahead,
+    -- NOT \b which matches ASCII backspace 0x08 in PostgreSQL regexes), and collapse whitespace
     btrim(
       regexp_replace(
         regexp_replace(
-          regexp_replace(pg_get_constraintdef(con.oid), '^CHECK\s*', '', 'i'),
-          '::text\b',
+          regexp_replace(pg_get_constraintdef(con.oid), '^CHECK[[:space:]]+', '', 'i'),
+          '::text(?![A-Za-z0-9_])',
           '',
           'gi'
         ),
-        '\s+',
+        '[[:space:]]+',
         ' ',
         'g'
       )
@@ -362,10 +364,13 @@ WHERE n.nspname = 'public'
 ORDER BY c.relname, grantee, acl.privilege_type;
 
 -- -----------------------------------------------------------------------------
--- CHECK 09: Effective Table Privileges (Direct + PUBLIC + Inherited; PG 17 Safe)
+-- CHECK 09: Effective Table Privileges (Actual Roles + PUBLIC ACL OID 0; PG 17 Safe)
+--   DB5-009: PUBLIC is a pseudo-grantee (OID 0 in relacl), NOT a PostgreSQL role;
+--   inspect PUBLIC via aclexplode(COALESCE(relacl, acldefault('r', relowner)))
+--   and retain has_table_privilege() for actual roles (anon, authenticated, service_role).
 -- -----------------------------------------------------------------------------
 WITH target_tables AS (
-  SELECT c.oid, c.relname AS table_name
+  SELECT c.oid, c.relname AS table_name, c.relacl, c.relowner
   FROM pg_class c
   JOIN pg_namespace n ON n.oid = c.relnamespace
   WHERE n.nspname = 'public'
@@ -390,37 +395,53 @@ priv_list AS (
   UNION ALL
   SELECT 'MAINTAIN'
   WHERE current_setting('server_version_num')::INTEGER >= 170000
+),
+evaluated AS (
+  SELECT
+    t.table_name,
+    r.role_name,
+    p.priv AS privilege_type,
+    CASE
+      WHEN r.role_name = 'PUBLIC' THEN EXISTS (
+        SELECT 1
+        FROM aclexplode(COALESCE(t.relacl, acldefault('r', t.relowner))) AS acl
+        WHERE acl.grantee = 0
+          AND acl.privilege_type = p.priv
+      )
+      ELSE has_table_privilege(r.role_name, t.oid, p.priv)
+    END AS has_effective_privilege,
+    CASE
+      WHEN r.role_name = 'PUBLIC' THEN EXISTS (
+        SELECT 1
+        FROM aclexplode(COALESCE(t.relacl, acldefault('r', t.relowner))) AS acl
+        WHERE acl.grantee = 0
+          AND acl.privilege_type = p.priv
+          AND acl.is_grantable = TRUE
+      )
+      ELSE has_table_privilege(r.role_name, t.oid, p.priv || ' WITH GRANT OPTION')
+    END AS has_grant_option
+  FROM target_tables t
+  CROSS JOIN target_roles r
+  CROSS JOIN priv_list p
 )
 SELECT
   '09_effective_table_privileges' AS check_id,
-  'Effective table privileges for PUBLIC, anon, authenticated, and service_role' AS check_name,
-  t.table_name,
-  r.role_name,
-  p.priv AS privilege_type,
+  'Effective table privileges for PUBLIC (ACL OID 0), anon, authenticated, and service_role' AS check_name,
+  e.table_name,
+  e.role_name,
+  e.privilege_type,
+  e.has_effective_privilege,
+  e.has_grant_option,
   CASE
-    WHEN r.role_name = 'PUBLIC' THEN has_table_privilege('public', t.oid, p.priv)
-    ELSE has_table_privilege(r.role_name, t.oid, p.priv)
-  END AS has_effective_privilege,
-  CASE
-    WHEN r.role_name = 'PUBLIC' THEN has_table_privilege('public', t.oid, p.priv || ' WITH GRANT OPTION')
-    ELSE has_table_privilege(r.role_name, t.oid, p.priv || ' WITH GRANT OPTION')
-  END AS has_grant_option,
-  CASE
-    WHEN r.role_name IN ('PUBLIC', 'anon', 'authenticated') THEN 'REVIEW'
-    WHEN r.role_name = 'service_role' AND p.priv IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
-         AND NOT has_table_privilege(r.role_name, t.oid, p.priv || ' WITH GRANT OPTION') THEN 'PASS'
+    WHEN e.role_name IN ('PUBLIC', 'anon', 'authenticated') THEN 'REVIEW'
+    WHEN e.role_name = 'service_role'
+         AND e.privilege_type IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')
+         AND NOT e.has_grant_option THEN 'PASS'
     ELSE 'REVIEW'
   END AS status
-FROM target_tables t
-CROSS JOIN target_roles r
-CROSS JOIN priv_list p
-WHERE (
-  CASE
-    WHEN r.role_name = 'PUBLIC' THEN has_table_privilege('public', t.oid, p.priv)
-    ELSE has_table_privilege(r.role_name, t.oid, p.priv)
-  END
-) = TRUE
-ORDER BY t.table_name, r.role_name, p.priv;
+FROM evaluated e
+WHERE e.has_effective_privilege = TRUE
+ORDER BY e.table_name, e.role_name, e.privilege_type;
 
 -- -----------------------------------------------------------------------------
 -- CHECK 10: Explicit Column-Level Privileges on Core Tables
@@ -493,19 +514,35 @@ ORDER BY schema_name, defacl_owner, d.defaclobjtype;
 -- -----------------------------------------------------------------------------
 -- CHECK 13: Existing Registration RPC Inspection (register_graduate_atomic)
 --   Informational for the main migration; decisive for optional RPC restoration.
+--   DB5-009: Inspects PUBLIC function EXECUTE via aclexplode(COALESCE(proacl,
+--   acldefault('f', proowner))) (catches default function ACL granting EXECUTE
+--   to PUBLIC when proacl IS NULL) plus has_function_privilege() for actual roles.
 -- -----------------------------------------------------------------------------
 WITH rpc_rows AS (
   SELECT
     n.nspname AS schema_name,
     p.proname AS function_name,
+    pg_get_userbyid(p.proowner) AS function_owner,
     pg_get_function_identity_arguments(p.oid) AS identity_args,
     pg_get_function_result(p.oid) AS return_type,
     p.prosecdef AS is_security_definer,
     p.proconfig AS function_config,
-    has_function_privilege('public', p.oid, 'EXECUTE') AS public_can_execute,
+    COALESCE(p.proacl, acldefault('f', p.proowner))::TEXT AS effective_function_acl,
+    (p.proacl IS NULL) AS uses_default_function_acl,
+    EXISTS (
+      SELECT 1
+      FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+      WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE'
+    ) AS public_can_execute,
+    EXISTS (
+      SELECT 1
+      FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+      WHERE acl.grantee = 0 AND acl.privilege_type = 'EXECUTE' AND acl.is_grantable = TRUE
+    ) AS public_has_grant_option,
     has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_can_execute,
     has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_can_execute,
-    has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_can_execute
+    has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_can_execute,
+    has_function_privilege('service_role', p.oid, 'EXECUTE WITH GRANT OPTION') AS service_role_has_grant_option
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public'
@@ -513,25 +550,31 @@ WITH rpc_rows AS (
 )
 SELECT
   '13_registration_rpc_status' AS check_id,
-  'Presence, signature, security mode, and effective EXECUTE privileges of public.register_graduate_atomic' AS check_name,
+  'Presence, signature, security mode, complete ACL, and effective EXECUTE privileges of public.register_graduate_atomic' AS check_name,
   COALESCE(r.schema_name, 'public') AS schema_name,
   COALESCE(r.function_name, 'register_graduate_atomic') AS function_name,
   (r.function_name IS NOT NULL) AS rpc_exists,
+  r.function_owner,
   r.identity_args,
   r.return_type,
   r.is_security_definer,
   r.function_config,
+  r.uses_default_function_acl,
+  r.effective_function_acl,
   r.public_can_execute,
+  r.public_has_grant_option,
   r.anon_can_execute,
   r.authenticated_can_execute,
   r.service_role_can_execute,
+  r.service_role_has_grant_option,
   CASE
     WHEN r.function_name IS NULL THEN 'REVIEW'
     WHEN r.identity_args <> 'p_user jsonb, p_profile jsonb'
          OR r.return_type <> 'jsonb'
          OR r.is_security_definer IS TRUE THEN 'WARNING'
-    WHEN r.public_can_execute OR r.anon_can_execute OR r.authenticated_can_execute
-         OR NOT r.service_role_can_execute THEN 'WARNING'
+    WHEN r.public_can_execute OR r.public_has_grant_option
+         OR r.anon_can_execute OR r.authenticated_can_execute
+         OR NOT r.service_role_can_execute OR r.service_role_has_grant_option THEN 'WARNING'
     ELSE 'PASS'
   END AS status
 FROM (SELECT 1) AS anchor
@@ -612,10 +655,13 @@ SELECT
 FROM unnest(ARRAY[
   'graduate_private_profiles',
   'institutions',
+  'account_requests',
   'registration_requests',
+  'admin_audit_logs',
   'audit_logs',
   'super_admins',
-  'account_approvals'
+  'account_approvals',
+  'institution_company_partnerships'
 ]) AS target_name
 ORDER BY target_name;
 
@@ -661,7 +707,9 @@ LEFT JOIN pg_class t ON t.oid = con.conrelid
 ORDER BY pc.constraint_name;
 
 -- -----------------------------------------------------------------------------
--- CHECK 17: Proposed Index Naming Conflict Check (DB5-005)
+-- CHECK 17: Proposed Index Naming Conflict Check Across ALL Relation Types (DB5-005)
+--   Checks ALL pg_class relkinds (tables, indexes, views, sequences, types, etc.)
+--   because PostgreSQL shares one relname namespace across all relation kinds.
 -- -----------------------------------------------------------------------------
 WITH proposed_indexes(index_name) AS (
   VALUES
@@ -673,30 +721,31 @@ WITH proposed_indexes(index_name) AS (
 )
 SELECT
   '17_proposed_index_conflicts' AS check_id,
-  'Proposed Step 5B.2 index naming conflicts (must all be absent before one-time migration)' AS check_name,
+  'Proposed Step 5B.2 index naming conflicts across all pg_class relation types (must all be absent)' AS check_name,
   pi.index_name,
-  (idx.oid IS NOT NULL) AS already_exists,
+  (obj.oid IS NOT NULL) AS already_exists,
+  obj.relkind::TEXT AS existing_relkind,
   tbl.relname AS existing_table_name,
-  pg_get_indexdef(idx.oid) AS existing_definition,
-  CASE WHEN idx.oid IS NULL THEN 'PASS' ELSE 'FAIL' END AS status
+  CASE WHEN obj.relkind IN ('i', 'I') THEN pg_get_indexdef(obj.oid) ELSE NULL END AS existing_index_definition,
+  CASE WHEN obj.oid IS NULL THEN 'PASS' ELSE 'FAIL' END AS status
 FROM proposed_indexes pi
-LEFT JOIN pg_class idx
-  ON idx.relname = pi.index_name
- AND idx.relnamespace = 'public'::regnamespace
- AND idx.relkind IN ('i', 'I')
-LEFT JOIN pg_index i ON i.indexrelid = idx.oid
+LEFT JOIN pg_class obj
+  ON obj.relname = pi.index_name
+ AND obj.relnamespace = 'public'::regnamespace
+LEFT JOIN pg_index i ON i.indexrelid = obj.oid
 LEFT JOIN pg_class tbl ON tbl.oid = i.indrelid
 ORDER BY pi.index_name;
 
 -- -----------------------------------------------------------------------------
 -- CHECK 18: Existing Ownership & Referential Integrity Check
+--   Uses literal position() checks (never LIKE '%\%' where '\' is LIKE's escape).
 -- -----------------------------------------------------------------------------
 WITH integrity AS (
   SELECT
     (SELECT COUNT(*) FROM public.graduate_profiles gp LEFT JOIN public.users u ON u.id = gp.user_id WHERE u.id IS NULL) AS orphaned_graduate_profiles,
     (SELECT COUNT(*) FROM public.graduate_profiles WHERE user_id IS NULL OR id IS NULL) AS null_key_graduate_profiles,
     (SELECT COUNT(*) - COUNT(DISTINCT user_id) FROM public.graduate_profiles) AS duplicate_graduate_user_ids,
-    (SELECT COUNT(*) FROM public.graduate_profiles WHERE id LIKE '%/%' OR id LIKE '%\%' OR id LIKE '%..%' OR btrim(id) = '') AS invalid_photo_segment_graduate_ids,
+    (SELECT COUNT(*) FROM public.graduate_profiles WHERE position('/' IN id) > 0 OR position('\' IN id) > 0 OR position('..' IN id) > 0 OR btrim(id) = '') AS invalid_photo_segment_graduate_ids,
     (SELECT COUNT(*) FROM public.referrals r LEFT JOIN public.graduate_profiles gp ON gp.id = r.graduate_id WHERE gp.id IS NULL) AS orphaned_referrals_graduate,
     (SELECT COUNT(*) FROM public.referrals r LEFT JOIN public.companies c ON c.id = r.company_id WHERE c.id IS NULL) AS orphaned_referrals_company,
     (SELECT COUNT(*) FROM public.users WHERE role NOT IN ('graduate', 'cedec_admin', 'employer')) AS unexpected_role_row_count

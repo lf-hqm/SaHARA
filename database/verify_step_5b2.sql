@@ -1,5 +1,5 @@
 -- =============================================================================
--- SaHARA — Step 5B.2c: Read-Only Post-Migration Verification SQL (Revised)
+-- SaHARA — Step 5B.3b.1: Read-Only Post-Migration Verification SQL (PG 17.12 Reconciled)
 -- =============================================================================
 -- Purpose:
 --   Independently verify the final PostgreSQL database state after executing
@@ -289,7 +289,7 @@ SELECT
     WHEN idx_opclasses.opclasses IS DISTINCT FROM e.expected_opclasses THEN 'FAIL'
     WHEN e.expected_pred IS NULL AND i.indpred IS NOT NULL THEN 'FAIL'
     WHEN e.expected_pred IS NOT NULL
-         AND regexp_replace(btrim(COALESCE(pg_get_expr(i.indpred, i.indrelid), ''), '() '), '\s+', ' ', 'g')
+         AND regexp_replace(btrim(COALESCE(pg_get_expr(i.indpred, i.indrelid), ''), '() '), '[[:space:]]+', ' ', 'g')
              IS DISTINCT FROM e.expected_pred THEN 'FAIL'
     ELSE 'PASS'
   END AS status
@@ -353,9 +353,21 @@ ORDER BY c.relname;
 
 -- -----------------------------------------------------------------------------
 -- VERIFY 06 (CRITICAL): Complete Effective & Grant-Option Privilege Matrix on
---   public.graduate_private_profiles (PUBLIC, anon, authenticated, service_role) (DB5-006)
+--   public.graduate_private_profiles (PUBLIC via ACL OID 0, anon, authenticated,
+--   service_role via has_table_privilege) (DB5-006 / DB5-009)
 -- -----------------------------------------------------------------------------
-WITH target_roles(role_name) AS (
+WITH target_table AS (
+  SELECT
+    c.oid AS table_oid,
+    c.relacl,
+    c.relowner
+  FROM pg_class c
+  JOIN pg_namespace n ON n.oid = c.relnamespace
+  WHERE n.nspname = 'public'
+    AND c.relname = 'graduate_private_profiles'
+    AND c.relkind = 'r'
+),
+target_roles(role_name) AS (
   VALUES ('PUBLIC'), ('anon'), ('authenticated'), ('service_role')
 ),
 priv_list AS (
@@ -371,15 +383,29 @@ evaluated AS (
     p.priv AS privilege_type,
     (r.role_name = 'service_role' AND p.priv IN ('SELECT', 'INSERT', 'UPDATE', 'DELETE')) AS expected_has_privilege,
     CASE
-      WHEN r.role_name = 'PUBLIC' THEN has_table_privilege('public', 'public.graduate_private_profiles'::regclass, p.priv)
-      ELSE has_table_privilege(r.role_name, 'public.graduate_private_profiles'::regclass, p.priv)
+      WHEN t.table_oid IS NULL THEN NULL
+      WHEN r.role_name = 'PUBLIC' THEN EXISTS (
+        SELECT 1
+        FROM aclexplode(COALESCE(t.relacl, acldefault('r', t.relowner))) AS acl
+        WHERE acl.grantee = 0
+          AND acl.privilege_type = p.priv
+      )
+      ELSE has_table_privilege(r.role_name, t.table_oid, p.priv)
     END AS actual_has_privilege,
     CASE
-      WHEN r.role_name = 'PUBLIC' THEN has_table_privilege('public', 'public.graduate_private_profiles'::regclass, p.priv || ' WITH GRANT OPTION')
-      ELSE has_table_privilege(r.role_name, 'public.graduate_private_profiles'::regclass, p.priv || ' WITH GRANT OPTION')
+      WHEN t.table_oid IS NULL THEN NULL
+      WHEN r.role_name = 'PUBLIC' THEN EXISTS (
+        SELECT 1
+        FROM aclexplode(COALESCE(t.relacl, acldefault('r', t.relowner))) AS acl
+        WHERE acl.grantee = 0
+          AND acl.privilege_type = p.priv
+          AND acl.is_grantable = TRUE
+      )
+      ELSE has_table_privilege(r.role_name, t.table_oid, p.priv || ' WITH GRANT OPTION')
     END AS actual_has_grant_option
   FROM target_roles r
   CROSS JOIN priv_list p
+  LEFT JOIN target_table t ON TRUE
 )
 SELECT
   '06_verify_private_table_privileges' AS check_id,
@@ -390,7 +416,8 @@ SELECT
   e.actual_has_privilege,
   e.actual_has_grant_option,
   CASE
-    WHEN e.actual_has_privilege = e.expected_has_privilege
+    WHEN e.actual_has_privilege IS NOT NULL
+     AND e.actual_has_privilege = e.expected_has_privilege
      AND e.actual_has_grant_option = FALSE
       THEN 'PASS'
     ELSE 'FAIL'
@@ -424,14 +451,17 @@ SELECT
   CASE WHEN (SELECT COUNT(*) FROM col_grants) = 0 THEN 'PASS' ELSE 'FAIL' END AS status;
 
 -- -----------------------------------------------------------------------------
--- VERIFY 08 (CRITICAL): Exact public.users.role Constraint & Stored Roles Unchanged (DB5-001)
+-- VERIFY 08 (CRITICAL): Exact public.users.role Constraint & Stored Roles Unchanged
+--   (DB5-001 / DB5-010: PostgreSQL ARE non-identifier lookahead for ::text casts)
 -- -----------------------------------------------------------------------------
 WITH role_col AS (
   SELECT
     c.oid AS table_oid,
     a.attnum AS role_attnum,
     format_type(a.atttypid, a.atttypmod) AS formatted_type,
-    a.attnotnull AS is_not_null
+    a.attnotnull AS is_not_null,
+    a.attgenerated AS generated_kind,
+    a.attidentity AS identity_kind
   FROM pg_class c
   JOIN pg_namespace n ON n.oid = c.relnamespace
   JOIN pg_attribute a ON a.attrelid = c.oid
@@ -447,10 +477,10 @@ role_checks AS (
     btrim(
       regexp_replace(
         regexp_replace(
-          regexp_replace(pg_get_constraintdef(con.oid), '^CHECK\s*', '', 'i'),
-          '::text\b', '', 'gi'
+          regexp_replace(pg_get_constraintdef(con.oid), '^CHECK[[:space:]]+', '', 'i'),
+          '::text(?![A-Za-z0-9_])', '', 'gi'
         ),
-        '\s+', ' ', 'g'
+        '[[:space:]]+', ' ', 'g'
       )
     ) AS norm_def
   FROM pg_constraint con
@@ -466,6 +496,10 @@ parsed AS (
       OR rck.norm_def ~ '^\({0,2}\(?role = ''[a-z0-9_]+''\)?( OR \(?role = ''[a-z0-9_]+''\)?)*\){0,2}$'
     ) AS matches_canonical_form,
     (
+      SELECT ARRAY_AGG(m[1] ORDER BY m[1])
+      FROM regexp_matches(rck.norm_def, '''([a-z0-9_]+)''', 'g') AS m
+    ) AS sorted_literals,
+    (
       SELECT ARRAY_AGG(DISTINCT m[1] ORDER BY m[1])
       FROM regexp_matches(rck.norm_def, '''([a-z0-9_]+)''', 'g') AS m
     ) AS distinct_roles
@@ -476,18 +510,25 @@ SELECT
   'CRITICAL' AS severity,
   rc.formatted_type,
   rc.is_not_null,
+  rc.generated_kind,
+  rc.identity_kind,
   (SELECT COUNT(*) FROM parsed) AS role_constraint_count,
   p.conname AS constraint_name,
   p.convalidated AS is_validated,
+  p.raw_def AS constraint_definition,
+  p.norm_def AS normalized_definition,
   p.distinct_roles AS permitted_roles,
   (SELECT COUNT(*) FROM public.users WHERE role NOT IN ('graduate', 'cedec_admin', 'employer')) AS invalid_role_rows,
   CASE
     WHEN rc.formatted_type = 'text'
      AND rc.is_not_null = TRUE
+     AND rc.generated_kind = ''
+     AND rc.identity_kind = ''
      AND (SELECT COUNT(*) FROM parsed) = 1
      AND p.convalidated = TRUE
      AND array_length(p.conkey, 1) = 1
      AND p.matches_canonical_form = TRUE
+     AND p.sorted_literals = ARRAY['cedec_admin', 'employer', 'graduate']
      AND p.distinct_roles = ARRAY['cedec_admin', 'employer', 'graduate']
      AND (SELECT COUNT(*) FROM public.users WHERE role NOT IN ('graduate', 'cedec_admin', 'employer')) = 0
       THEN 'PASS'
@@ -526,7 +567,7 @@ SELECT
 FROM counts c;
 
 -- -----------------------------------------------------------------------------
--- VERIFY 10 (CRITICAL): Absence of Unintended Step 4 Objects & Schema Drift
+-- VERIFY 10 (CRITICAL): Absence of All 8 Unintended Step 4 Objects & Schema Drift
 -- -----------------------------------------------------------------------------
 WITH step4_check AS (
   SELECT
@@ -537,10 +578,13 @@ WITH step4_check AS (
     ) AS exists_in_public
   FROM unnest(ARRAY[
     'institutions',
+    'account_requests',
     'registration_requests',
+    'admin_audit_logs',
     'audit_logs',
     'super_admins',
-    'account_approvals'
+    'account_approvals',
+    'institution_company_partnerships'
   ]) AS s4_table
 )
 SELECT
@@ -553,7 +597,9 @@ FROM step4_check
 ORDER BY s4_table;
 
 -- -----------------------------------------------------------------------------
--- VERIFY 11 (INFO — Non-Blocking): Optional Registration RPC Presence & Privileges
+-- VERIFY 11 (INFO — Non-Blocking): Optional Registration RPC Presence & Complete
+--   Function ACL Inspection (PUBLIC via aclexplode/acldefault OID 0, actual roles
+--   via has_function_privilege) (DB5-009)
 --   Absence of `register_graduate_atomic` is NOT a failure of the Step 5B.2
 --   profile foundation migration; it is reported separately for owner decision on
 --   `database/remediation_step_5b2_register_rpc.sql`.
@@ -561,14 +607,30 @@ ORDER BY s4_table;
 WITH rpc_rows AS (
   SELECT
     p.proname AS function_name,
+    pg_get_userbyid(p.proowner) AS function_owner,
     pg_get_function_identity_arguments(p.oid) AS identity_args,
     pg_get_function_result(p.oid) AS return_type,
     p.prosecdef AS is_security_definer,
     p.proconfig AS function_config,
-    has_function_privilege('public', p.oid, 'EXECUTE') AS public_can_execute,
+    (p.proacl IS NULL) AS uses_default_function_acl,
+    COALESCE(p.proacl, acldefault('f', p.proowner))::TEXT AS effective_function_acl,
+    EXISTS (
+      SELECT 1
+      FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+      WHERE acl.grantee = 0
+        AND acl.privilege_type = 'EXECUTE'
+    ) AS public_can_execute,
+    EXISTS (
+      SELECT 1
+      FROM aclexplode(COALESCE(p.proacl, acldefault('f', p.proowner))) AS acl
+      WHERE acl.grantee = 0
+        AND acl.privilege_type = 'EXECUTE'
+        AND acl.is_grantable = TRUE
+    ) AS public_has_grant_option,
     has_function_privilege('anon', p.oid, 'EXECUTE') AS anon_can_execute,
     has_function_privilege('authenticated', p.oid, 'EXECUTE') AS authenticated_can_execute,
-    has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_can_execute
+    has_function_privilege('service_role', p.oid, 'EXECUTE') AS service_role_can_execute,
+    has_function_privilege('service_role', p.oid, 'EXECUTE WITH GRANT OPTION') AS service_role_has_grant_option
   FROM pg_proc p
   JOIN pg_namespace n ON n.oid = p.pronamespace
   WHERE n.nspname = 'public' AND p.proname = 'register_graduate_atomic'
@@ -577,23 +639,32 @@ SELECT
   '11_info_registration_rpc_status' AS check_id,
   'INFO' AS severity,
   (r.function_name IS NOT NULL) AS rpc_exists,
+  r.function_owner,
   r.identity_args,
   r.return_type,
   r.is_security_definer,
   r.function_config,
+  r.uses_default_function_acl,
+  r.effective_function_acl,
   r.public_can_execute,
+  r.public_has_grant_option,
   r.anon_can_execute,
   r.authenticated_can_execute,
   r.service_role_can_execute,
+  r.service_role_has_grant_option,
   CASE
     WHEN r.function_name IS NULL THEN 'INFO'
     WHEN r.identity_args = 'p_user jsonb, p_profile jsonb'
      AND r.return_type = 'jsonb'
      AND r.is_security_definer = FALSE
+     AND r.function_config IS NOT NULL
+     AND 'search_path=public' = ANY(r.function_config)
      AND r.public_can_execute = FALSE
+     AND r.public_has_grant_option = FALSE
      AND r.anon_can_execute = FALSE
      AND r.authenticated_can_execute = FALSE
      AND r.service_role_can_execute = TRUE
+     AND r.service_role_has_grant_option = FALSE
       THEN 'PASS'
     ELSE 'REVIEW'
   END AS status
