@@ -7,17 +7,15 @@ import {
   canReceiveReferral,
   computeAnalytics,
   containsSensitiveIdData,
-  maskGraduateForEmployerPreview,
+  type EmployerMaskedGraduatePreview,
   validateCompanyVerificationInput,
   validateGraduateProfilePayload,
 } from '../shared/logic.ts';
 import type {
   Company,
   DemandStatus,
-  EmployerDemand,
   EmploymentStatus,
   GraduateProfile,
-  PublicUser,
   QualificationLevel,
   Referral,
   ReferralStatus,
@@ -38,6 +36,24 @@ import {
   runOutsideDemoWorkspace,
   runWithDemoWorkspace,
 } from './db.ts';
+import {
+  serializeCedecAnalytics,
+  serializeCedecGraduateProfile,
+  serializeCedecReferralSummary,
+  serializeCompanyForRole,
+  serializeDemand,
+  serializeEmployerAnalyticsSummary,
+  serializeEmployerMaskedPreview,
+  serializeEmployerReferralSummary,
+  serializeEmployerReferredGraduate,
+  serializeGraduateForCsvExport,
+  serializeGraduateOwnProfile,
+  serializeGraduateReferralSummary,
+  serializePublicUser,
+  validateGraduateUpdateBodyKeys,
+  validateRegistrationBodyKeys,
+} from './privacySerializers.ts';
+import type { StoredUser } from './seedData.ts';
 import {
   checkRateLimit,
   clearRateLimit,
@@ -88,28 +104,6 @@ function toStringArray(value: unknown): string[] {
     );
   }
   return [];
-}
-
-function toPublicUser(u: {
-  id: string;
-  email: string;
-  full_name: string;
-  role: UserRole;
-  company_id?: string | null;
-  pdpa_consent?: boolean;
-  pdpa_consent_at?: string | null;
-  is_demo?: boolean;
-}): PublicUser {
-  return {
-    id: u.id,
-    email: u.email,
-    full_name: u.full_name,
-    role: u.role,
-    company_id: u.company_id || null,
-    pdpa_consent: Boolean(u.pdpa_consent),
-    pdpa_consent_at: u.pdpa_consent_at || null,
-    is_demo: Boolean(u.is_demo),
-  };
 }
 
 const DEMO_EMAIL_BY_ROLE: Record<UserRole, string> = {
@@ -166,9 +160,34 @@ function requireAuth(allowedRoles?: UserRole[]) {
   };
 }
 
-async function enrichReferrals(
+/**
+ * Resolves the authoritative user record from the active store (Supabase or isolated demo
+ * workspace) instead of trusting client-supplied or potentially stale JWT claims such as
+ * `company_id` or role.
+ */
+async function resolveAuthoritativeUser(
+  req: AuthedRequest,
+  res: Response
+): Promise<Omit<StoredUser, 'password_hash'> | null> {
+  const session = req.session;
+  if (!session) {
+    res.status(401).json({ error: 'Please sign in to continue.' });
+    return null;
+  }
+  const user = await db.findUserById(session.sub);
+  if (!user || user.role !== session.role) {
+    res.status(401).json({
+      error: 'Your session is no longer valid. Please sign in again.',
+    });
+    return null;
+  }
+  return user;
+}
+
+async function enrichReferralsForRole(
   referrals: Referral[],
-  includeGraduateContact: boolean
+  role: UserRole,
+  employerCompanyEligible = false
 ): Promise<Referral[]> {
   const [graduates, companies] = await Promise.all([db.listGraduates(), db.listCompanies()]);
   const gradMap = new Map(graduates.map((g) => [g.id, g]));
@@ -177,23 +196,13 @@ async function enrichReferrals(
   return referrals.map((r) => {
     const grad = gradMap.get(r.graduate_id);
     const comp = compMap.get(r.company_id);
-    return {
-      ...r,
-      graduate_name: grad?.full_name || 'Graduate Record',
-      graduate_programme: grad?.programme || '',
-      graduate_qualification: grad?.qualification_level || '',
-      graduate_graduation_year: grad?.graduation_year ?? null,
-      graduate_skills: grad?.technical_skills || [],
-      graduate_email: includeGraduateContact ? grad?.email || '' : undefined,
-      graduate_phone: includeGraduateContact ? grad?.phone || '' : undefined,
-      graduate_fyp_title: grad?.fyp_title || '',
-      graduate_internship_org: grad?.internship_org || '',
-      company_name: comp?.name || 'Partner Company',
-      company_sector: comp?.industry_sector || '',
-      company_location: comp?.location || '',
-      company_verification_status: comp?.verification_status || 'pending',
-      company_loi_reference: comp?.loi_reference || '',
-    };
+    if (role === 'graduate') {
+      return serializeGraduateReferralSummary(r, grad, comp);
+    }
+    if (role === 'employer') {
+      return serializeEmployerReferralSummary(r, grad, comp, employerCompanyEligible);
+    }
+    return serializeCedecReferralSummary(r, grad, comp);
   });
 }
 
@@ -292,6 +301,16 @@ export function createApiRouter(): express.Router {
         res.status(403).json({
           error:
             'Only graduates can create accounts directly. Career centre and employer accounts are provisioned by your institution.',
+        });
+        return;
+      }
+
+      // Reject protected fields, inactive Step 5B.2 extended fields, private fields, and unknown keys
+      const registrationKeyCheck = validateRegistrationBodyKeys(body);
+      if (!registrationKeyCheck.valid) {
+        res.status(400).json({
+          error: registrationKeyCheck.error,
+          field: registrationKeyCheck.field,
         });
         return;
       }
@@ -434,8 +453,8 @@ export function createApiRouter(): express.Router {
 
       res.status(201).json({
         token,
-        user: toPublicUser(newUser),
-        profile: savedProfile,
+        user: serializePublicUser(newUser, demoMode),
+        profile: serializeGraduateOwnProfile(savedProfile),
       });
     } catch (err) {
       handleRouteError(res, err);
@@ -521,9 +540,9 @@ export function createApiRouter(): express.Router {
 
       res.json({
         token,
-        user: toPublicUser({ ...user, is_demo: isDemoMode() }),
-        profile,
-        company,
+        user: serializePublicUser(user, isDemoMode()),
+        profile: profile ? serializeGraduateOwnProfile(profile) : null,
+        company: company ? serializeCompanyForRole(company, user.role) : null,
       });
     } catch (err) {
       handleRouteError(res, err);
@@ -603,9 +622,9 @@ export function createApiRouter(): express.Router {
 
       res.json({
         token,
-        user: toPublicUser({ ...loaded.user, is_demo: true }),
-        profile: loaded.profile,
-        company: loaded.company,
+        user: serializePublicUser(loaded.user, true),
+        profile: loaded.profile ? serializeGraduateOwnProfile(loaded.profile) : null,
+        company: loaded.company ? serializeCompanyForRole(loaded.company, loaded.user.role) : null,
       });
     } catch (err) {
       handleRouteError(res, err);
@@ -653,9 +672,9 @@ export function createApiRouter(): express.Router {
 
       res.json({
         ok: true,
-        user: toPublicUser({ ...loaded.user, is_demo: true }),
-        profile: loaded.profile,
-        company: loaded.company,
+        user: serializePublicUser(loaded.user, true),
+        profile: loaded.profile ? serializeGraduateOwnProfile(loaded.profile) : null,
+        company: loaded.company ? serializeCompanyForRole(loaded.company, loaded.user.role) : null,
       });
     } catch (err) {
       handleRouteError(res, err);
@@ -679,7 +698,7 @@ export function createApiRouter(): express.Router {
         return;
       }
       const user = await db.findUserById(req.session.sub);
-      if (!user) {
+      if (!user || user.role !== req.session.role) {
         res.json({ user: null, profile: null, company: null });
         return;
       }
@@ -691,47 +710,51 @@ export function createApiRouter(): express.Router {
           : null;
 
       res.json({
-        user: toPublicUser({ ...user, is_demo: Boolean(req.session.is_demo) }),
-        profile,
-        company,
+        user: serializePublicUser(user, Boolean(req.session.is_demo)),
+        profile: profile ? serializeGraduateOwnProfile(profile) : null,
+        company: company ? serializeCompanyForRole(company, user.role) : null,
       });
     } catch (err) {
       handleRouteError(res, err);
     }
   });
 
-  // ---- GRADUATES: LIST (STRICT RBAC + EMPLOYER MASKING) ----
+  // ---- GRADUATES: LIST (STRICT RBAC + EXPLICIT ROLE SERIALIZERS + EMPLOYER MASKING) ----
   router.get(
     '/graduates',
     requireAuth(['graduate', 'cedec_admin', 'employer']),
     async (req: AuthedRequest, res) => {
       try {
-        const session = req.session!;
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
 
-        if (session.role === 'graduate') {
-          const own = await db.findGraduateByUserId(session.sub);
-          res.json({ graduates: own ? [own] : [] });
+        if (authUser.role === 'graduate') {
+          const own = await db.findGraduateByUserId(authUser.id);
+          res.json({ graduates: own ? [serializeGraduateOwnProfile(own)] : [] });
           return;
         }
 
-        let graduates = await db.listGraduates();
+        const rawGraduates = await db.listGraduates();
+        let projected: Array<GraduateProfile | EmployerMaskedGraduatePreview>;
 
-        if (session.role === 'employer') {
-          // Only verified partner companies may browse opted-in masked Phase 2 previews
-          const employerCompany = session.company_id
-            ? await db.findCompanyById(session.company_id)
+        if (authUser.role === 'employer') {
+          // Only verified partner companies with valid LOI & background check may browse opted-in masked Phase 2 previews
+          const employerCompany = authUser.company_id
+            ? await db.findCompanyById(authUser.company_id)
             : null;
           if (!employerCompany || !canReceiveReferral(employerCompany)) {
             res.json({ graduates: [] });
             return;
           }
-          // Phase 2 Preview only: strictly consented profiles with contact info masked
-          graduates = graduates
-            .map((g) => maskGraduateForEmployerPreview(g))
-            .filter((g): g is GraduateProfile => g !== null);
+          // Phase 2 Preview only: explicit allowlist DTO with contact masking & free-text scrubbing
+          projected = rawGraduates
+            .map((g) => serializeEmployerMaskedPreview(g))
+            .filter((g): g is EmployerMaskedGraduatePreview => g !== null);
+        } else {
+          projected = rawGraduates.map((g) => serializeCedecGraduateProfile(g));
         }
 
-        // Apply optional query filters
+        // Apply optional query filters strictly against the projected DTO fields
         const q = String(req.query.q || '').trim().toLowerCase();
         const institution = String(req.query.institution || '').trim().toLowerCase();
         const programme = String(req.query.programme || '').trim().toLowerCase();
@@ -744,7 +767,7 @@ export function createApiRouter(): express.Router {
         const maxSalary = req.query.max_salary ? Number(req.query.max_salary) : null;
         const language = String(req.query.language || '').trim().toLowerCase();
 
-        const filtered = graduates.filter((g) => {
+        const filtered = projected.filter((g) => {
           if (q) {
             const haystack = [
               g.full_name,
@@ -804,13 +827,104 @@ export function createApiRouter(): express.Router {
     }
   );
 
+  // ---- GRADUATES: SINGLE PROFILE DETAIL (DIRECT-ID BYPASS PROTECTION) ----
+  router.get(
+    '/graduates/:id',
+    requireAuth(['graduate', 'cedec_admin', 'employer']),
+    async (req: AuthedRequest, res) => {
+      try {
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
+        const target = await db.findGraduateById(req.params.id);
+
+        if (authUser.role === 'graduate') {
+          if (!target) {
+            res.status(404).json({ error: 'Graduate profile could not be found.' });
+            return;
+          }
+          if (target.user_id !== authUser.id) {
+            res.status(403).json({
+              error: 'You do not have permission to view another user’s profile.',
+            });
+            return;
+          }
+          res.json({ profile: serializeGraduateOwnProfile(target) });
+          return;
+        }
+
+        if (authUser.role === 'cedec_admin') {
+          if (!target) {
+            res.status(404).json({ error: 'Graduate profile could not be found.' });
+            return;
+          }
+          res.json({ profile: serializeCedecGraduateProfile(target) });
+          return;
+        }
+
+        // Employer role: verify authoritative DB company ownership, active verification,
+        // matching referral + graduate account_consent (or opted-in masked preview only)
+        const employerCompany = authUser.company_id
+          ? await db.findCompanyById(authUser.company_id)
+          : null;
+        if (!employerCompany || !canReceiveReferral(employerCompany)) {
+          res.status(403).json({
+            error:
+              'Your company must complete institutional background review and LOI verification before viewing graduate profiles.',
+          });
+          return;
+        }
+
+        if (!target) {
+          res.status(404).json({ error: 'Graduate profile could not be found.' });
+          return;
+        }
+
+        const referrals = await db.listReferrals();
+        const hasAuthorisedReferral = referrals.some(
+          (r) => r.graduate_id === target.id && r.company_id === employerCompany.id
+        );
+
+        if (hasAuthorisedReferral) {
+          if (target.account_consent !== true) {
+            res.status(403).json({
+              error:
+                'Referred candidate details are unavailable because the graduate has withdrawn sharing consent.',
+            });
+            return;
+          }
+          res.json({ profile: serializeEmployerReferredGraduate(target) });
+          return;
+        }
+
+        if (target.employer_preview_consent === true) {
+          const masked = serializeEmployerMaskedPreview(target);
+          if (masked) {
+            res.json({ profile: masked });
+            return;
+          }
+        }
+
+        res.status(403).json({
+          error: 'You do not have permission to view this graduate profile.',
+        });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
   // ---- GRADUATES: UPDATE FULL PROFILE (PUT) OR STATUS / CONSENT (PATCH) ----
-  // Owner-only access control (FIX-09): only the graduate/student who owns this profile may edit it.
+  // Owner-only access control: only the authenticated graduate/student owner may edit their own profile.
   async function handleGraduateUpdate(req: AuthedRequest, res: Response): Promise<void> {
     try {
-      const session = req.session!;
-      if (session.role !== 'graduate') {
-        res.status(403).json({ error: 'Only the profile owner can edit personal graduate/student profiles.' });
+      const authUser = await resolveAuthoritativeUser(req, res);
+      if (!authUser) return;
+
+      if (authUser.role !== 'graduate') {
+        res
+          .status(403)
+          .json({ error: 'Only the profile owner can edit personal graduate/student profiles.' });
         return;
       }
 
@@ -822,7 +936,7 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      if (existing.user_id !== session.sub) {
+      if (existing.user_id !== authUser.id) {
         res.status(403).json({ error: 'You do not have permission to edit another user’s profile.' });
         return;
       }
@@ -831,6 +945,18 @@ export function createApiRouter(): express.Router {
       const pdpaCheck = containsSensitiveIdData(body);
       if (pdpaCheck.blocked) {
         res.status(400).json({ error: pdpaCheck.reason });
+        return;
+      }
+
+      // Reject protected fields, inactive Step 5B.2 extended fields, private fields, and unknown keys
+      // BEFORE any persistence so rejected requests cause zero database mutation.
+      const keyCheck = validateGraduateUpdateBodyKeys(
+        body,
+        existing,
+        req.method === 'PUT' ? 'PUT' : 'PATCH'
+      );
+      if (!keyCheck.valid) {
+        res.status(400).json({ error: keyCheck.error, field: keyCheck.field });
         return;
       }
 
@@ -867,125 +993,198 @@ export function createApiRouter(): express.Router {
         return;
       }
 
-      // Server-controlled identity & metadata fields (id, user_id, email, completion_score,
-      // updated_at, employment_status_updated_at) cannot be overridden by client input.
-      const updated: GraduateProfile = {
-        ...existing,
+      const nextFullName =
+        body.full_name !== undefined
+          ? String(body.full_name).trim() || existing.full_name
+          : existing.full_name;
+      const nextPhone = body.phone !== undefined ? String(body.phone).trim() : existing.phone;
+      const nextInstitution =
+        body.institution !== undefined ? String(body.institution).trim() : existing.institution;
+      const nextFaculty =
+        body.faculty !== undefined ? String(body.faculty).trim() : existing.faculty;
+      const nextQualification =
+        body.qualification_level !== undefined
+          ? (String(body.qualification_level).trim() as QualificationLevel)
+          : existing.qualification_level;
+      const nextProgramme =
+        body.programme !== undefined ? String(body.programme).trim() : existing.programme;
+      const nextGradYear =
+        gradYearVal !== null && !Number.isNaN(gradYearVal) ? gradYearVal : null;
+      const nextTranscriptStatus =
+        body.transcript_status !== undefined
+          ? (String(body.transcript_status).trim() as TranscriptStatus)
+          : existing.transcript_status;
+      const nextTechnicalSkills =
+        body.technical_skills !== undefined
+          ? payloadCheck.normalizedArrays.technical_skills ?? existing.technical_skills
+          : existing.technical_skills;
+      const nextPracticalSkills =
+        body.practical_skills !== undefined
+          ? payloadCheck.normalizedArrays.practical_skills ?? existing.practical_skills
+          : existing.practical_skills;
+      const nextSoftSkills =
+        body.soft_skills !== undefined
+          ? payloadCheck.normalizedArrays.soft_skills ?? existing.soft_skills
+          : existing.soft_skills;
+      const nextFypTitle =
+        body.fyp_title !== undefined ? String(body.fyp_title).trim() : existing.fyp_title;
+      const nextFypSummary =
+        body.fyp_summary !== undefined ? String(body.fyp_summary).trim() : existing.fyp_summary;
+      const nextFypNotApplicable =
+        body.fyp_not_applicable !== undefined
+          ? Boolean(body.fyp_not_applicable)
+          : existing.fyp_not_applicable;
+      const nextInternshipOrg =
+        body.internship_org !== undefined
+          ? String(body.internship_org).trim()
+          : existing.internship_org;
+      const nextInternshipRole =
+        body.internship_role !== undefined
+          ? String(body.internship_role).trim()
+          : existing.internship_role;
+      const nextInternshipSummary =
+        body.internship_summary !== undefined
+          ? String(body.internship_summary).trim()
+          : existing.internship_summary;
+      const nextInternshipNotApplicable =
+        body.internship_not_applicable !== undefined
+          ? Boolean(body.internship_not_applicable)
+          : existing.internship_not_applicable;
+      const nextCertifications =
+        body.certifications !== undefined
+          ? payloadCheck.normalizedArrays.certifications ?? existing.certifications
+          : existing.certifications;
+      const nextEmploymentStatus =
+        body.employment_status !== undefined
+          ? (String(body.employment_status).trim() as EmploymentStatus)
+          : existing.employment_status;
+      const nextEmploymentStatusUpdatedAt = statusChanged
+        ? now
+        : existing.employment_status_updated_at;
+      const nextPreferredField =
+        body.preferred_field !== undefined
+          ? String(body.preferred_field).trim()
+          : existing.preferred_field;
+      const nextPreferredLocation =
+        body.preferred_location !== undefined
+          ? String(body.preferred_location).trim()
+          : existing.preferred_location;
+      const nextAvailability =
+        body.availability !== undefined
+          ? String(body.availability).trim()
+          : existing.availability;
+      const nextExperienceYears =
+        body.experience_years !== undefined
+          ? String(body.experience_years).trim()
+          : existing.experience_years;
+      const nextExpectedSalary =
+        salaryVal !== null && !Number.isNaN(salaryVal) && salaryVal >= 0 ? salaryVal : null;
+      const nextLanguages =
+        body.languages !== undefined
+          ? payloadCheck.normalizedArrays.languages ?? existing.languages
+          : existing.languages;
+      const nextPortfolioUrl =
+        body.portfolio_url !== undefined
+          ? payloadCheck.normalizedPortfolioUrl ?? ''
+          : existing.portfolio_url;
+      const nextCareerSummary =
+        body.career_summary !== undefined
+          ? String(body.career_summary).trim()
+          : existing.career_summary;
+      const nextAccountConsent =
+        body.account_consent !== undefined
+          ? Boolean(body.account_consent === true)
+          : existing.account_consent;
+      const nextEmployerPreviewConsent =
+        body.employer_preview_consent !== undefined
+          ? Boolean(body.employer_preview_consent === true)
+          : existing.employer_preview_consent;
+
+      const completionCandidate: GraduateProfile = {
         id: existing.id,
         user_id: existing.user_id,
         email: existing.email,
-        full_name:
-          body.full_name !== undefined
-            ? String(body.full_name).trim() || existing.full_name
-            : existing.full_name,
-        phone: body.phone !== undefined ? String(body.phone).trim() : existing.phone,
-        institution:
-          body.institution !== undefined ? String(body.institution).trim() : existing.institution,
-        faculty: body.faculty !== undefined ? String(body.faculty).trim() : existing.faculty,
-        qualification_level:
-          body.qualification_level !== undefined
-            ? (String(body.qualification_level).trim() as QualificationLevel)
-            : existing.qualification_level,
-        programme:
-          body.programme !== undefined ? String(body.programme).trim() : existing.programme,
-        graduation_year:
-          gradYearVal !== null && !Number.isNaN(gradYearVal) ? gradYearVal : null,
-        transcript_status:
-          body.transcript_status !== undefined
-            ? (String(body.transcript_status).trim() as TranscriptStatus)
-            : existing.transcript_status,
-        technical_skills:
-          body.technical_skills !== undefined
-            ? payloadCheck.normalizedArrays.technical_skills ?? existing.technical_skills
-            : existing.technical_skills,
-        practical_skills:
-          body.practical_skills !== undefined
-            ? payloadCheck.normalizedArrays.practical_skills ?? existing.practical_skills
-            : existing.practical_skills,
-        soft_skills:
-          body.soft_skills !== undefined
-            ? payloadCheck.normalizedArrays.soft_skills ?? existing.soft_skills
-            : existing.soft_skills,
-        fyp_title:
-          body.fyp_title !== undefined ? String(body.fyp_title).trim() : existing.fyp_title,
-        fyp_summary:
-          body.fyp_summary !== undefined ? String(body.fyp_summary).trim() : existing.fyp_summary,
-        fyp_not_applicable:
-          body.fyp_not_applicable !== undefined
-            ? Boolean(body.fyp_not_applicable)
-            : existing.fyp_not_applicable,
-        internship_org:
-          body.internship_org !== undefined
-            ? String(body.internship_org).trim()
-            : existing.internship_org,
-        internship_role:
-          body.internship_role !== undefined
-            ? String(body.internship_role).trim()
-            : existing.internship_role,
-        internship_summary:
-          body.internship_summary !== undefined
-            ? String(body.internship_summary).trim()
-            : existing.internship_summary,
-        internship_not_applicable:
-          body.internship_not_applicable !== undefined
-            ? Boolean(body.internship_not_applicable)
-            : existing.internship_not_applicable,
-        certifications:
-          body.certifications !== undefined
-            ? payloadCheck.normalizedArrays.certifications ?? existing.certifications
-            : existing.certifications,
-        employment_status:
-          body.employment_status !== undefined
-            ? (String(body.employment_status).trim() as EmploymentStatus)
-            : existing.employment_status,
-        employment_status_updated_at: statusChanged
-          ? now
-          : existing.employment_status_updated_at,
-        preferred_field:
-          body.preferred_field !== undefined
-            ? String(body.preferred_field).trim()
-            : existing.preferred_field,
-        preferred_location:
-          body.preferred_location !== undefined
-            ? String(body.preferred_location).trim()
-            : existing.preferred_location,
-        availability:
-          body.availability !== undefined
-            ? String(body.availability).trim()
-            : existing.availability,
-        experience_years:
-          body.experience_years !== undefined
-            ? String(body.experience_years).trim()
-            : existing.experience_years,
-        expected_salary_rm:
-          salaryVal !== null && !Number.isNaN(salaryVal) && salaryVal >= 0 ? salaryVal : null,
-        languages:
-          body.languages !== undefined
-            ? payloadCheck.normalizedArrays.languages ?? existing.languages
-            : existing.languages,
-        portfolio_url:
-          body.portfolio_url !== undefined
-            ? payloadCheck.normalizedPortfolioUrl ?? ''
-            : existing.portfolio_url,
-        career_summary:
-          body.career_summary !== undefined
-            ? String(body.career_summary).trim()
-            : existing.career_summary,
-        // PDPA explicit consent: only the profile owner may grant or withdraw sharing consents
-        account_consent:
-          body.account_consent !== undefined
-            ? Boolean(body.account_consent === true)
-            : existing.account_consent,
-        employer_preview_consent:
-          body.employer_preview_consent !== undefined
-            ? Boolean(body.employer_preview_consent === true)
-            : existing.employer_preview_consent,
+        full_name: nextFullName,
+        phone: nextPhone,
+        institution: nextInstitution,
+        faculty: nextFaculty,
+        qualification_level: nextQualification,
+        programme: nextProgramme,
+        graduation_year: nextGradYear,
+        transcript_status: nextTranscriptStatus,
+        technical_skills: nextTechnicalSkills,
+        practical_skills: nextPracticalSkills,
+        soft_skills: nextSoftSkills,
+        fyp_title: nextFypTitle,
+        fyp_summary: nextFypSummary,
+        fyp_not_applicable: nextFypNotApplicable,
+        internship_org: nextInternshipOrg,
+        internship_role: nextInternshipRole,
+        internship_summary: nextInternshipSummary,
+        internship_not_applicable: nextInternshipNotApplicable,
+        certifications: nextCertifications,
+        employment_status: nextEmploymentStatus,
+        employment_status_updated_at: nextEmploymentStatusUpdatedAt,
+        preferred_field: nextPreferredField,
+        preferred_location: nextPreferredLocation,
+        availability: nextAvailability,
+        experience_years: nextExperienceYears,
+        expected_salary_rm: nextExpectedSalary,
+        languages: nextLanguages,
+        portfolio_url: nextPortfolioUrl,
+        career_summary: nextCareerSummary,
+        account_consent: nextAccountConsent,
+        employer_preview_consent: nextEmployerPreviewConsent,
+        completion_score: 0,
         updated_at: now,
       };
-      updated.completion_score = calculateProfileCompletion(updated);
+      const nextCompletionScore = calculateProfileCompletion(completionCandidate);
 
-      const saved = await db.upsertGraduate(updated);
-      res.json({ profile: saved });
+      // Persist ONLY explicit editable legacy fields via owner-scoped PATCH so untouched
+      // extended columns in PostgreSQL are never overwritten or cleared.
+      const legacyPatch: Omit<GraduateProfile, 'id' | 'user_id' | 'email' | 'is_masked_preview'> = {
+        full_name: nextFullName,
+        phone: nextPhone,
+        institution: nextInstitution,
+        faculty: nextFaculty,
+        qualification_level: nextQualification,
+        programme: nextProgramme,
+        graduation_year: nextGradYear,
+        transcript_status: nextTranscriptStatus,
+        technical_skills: nextTechnicalSkills,
+        practical_skills: nextPracticalSkills,
+        soft_skills: nextSoftSkills,
+        fyp_title: nextFypTitle,
+        fyp_summary: nextFypSummary,
+        fyp_not_applicable: nextFypNotApplicable,
+        internship_org: nextInternshipOrg,
+        internship_role: nextInternshipRole,
+        internship_summary: nextInternshipSummary,
+        internship_not_applicable: nextInternshipNotApplicable,
+        certifications: nextCertifications,
+        employment_status: nextEmploymentStatus,
+        employment_status_updated_at: nextEmploymentStatusUpdatedAt,
+        preferred_field: nextPreferredField,
+        preferred_location: nextPreferredLocation,
+        availability: nextAvailability,
+        experience_years: nextExperienceYears,
+        expected_salary_rm: nextExpectedSalary,
+        languages: nextLanguages,
+        portfolio_url: nextPortfolioUrl,
+        career_summary: nextCareerSummary,
+        account_consent: nextAccountConsent,
+        employer_preview_consent: nextEmployerPreviewConsent,
+        completion_score: nextCompletionScore,
+        updated_at: now,
+      };
+
+      const saved = await db.updateGraduateProfile(existing.id, authUser.id, legacyPatch);
+      if (!saved) {
+        res.status(404).json({ error: 'Graduate profile could not be updated.' });
+        return;
+      }
+
+      res.json({ profile: serializeGraduateOwnProfile(saved) });
     } catch (err) {
       handleRouteError(res, err);
     }
@@ -1000,30 +1199,29 @@ export function createApiRouter(): express.Router {
     requireAuth(['cedec_admin', 'employer', 'graduate']),
     async (req: AuthedRequest, res) => {
       try {
-        const session = req.session!;
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
         const companies = await db.listCompanies();
 
-        if (session.role === 'employer') {
-          const own = companies.filter((c) => c.id === session.company_id);
+        if (authUser.role === 'employer') {
+          const own = companies
+            .filter((c) => c.id === authUser.company_id)
+            .map((c) => serializeCompanyForRole(c, 'employer'));
           res.json({ companies: own });
           return;
         }
-        if (session.role === 'graduate') {
-          // Return verified partner summary only (omit private HR contact details & internal officer notes)
+        if (authUser.role === 'graduate') {
+          // Return verified partner summary only (explicit allowlist omitting private HR contact details & officer notes)
           const verified = companies
             .filter((c) => c.verification_status === 'verified')
-            .map((c) => ({
-              ...c,
-              contact_person: '',
-              contact_email: '',
-              contact_phone: '',
-              safety_scope_notes: '',
-              revocation_reason: '',
-            }));
+            .map((c) => serializeCompanyForRole(c, 'graduate'));
           res.json({ companies: verified });
           return;
         }
-        res.json({ companies });
+        res.json({
+          companies: companies.map((c) => serializeCompanyForRole(c, 'cedec_admin')),
+        });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -1035,6 +1233,9 @@ export function createApiRouter(): express.Router {
     requireAuth(['cedec_admin']),
     async (req: AuthedRequest, res) => {
       try {
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
         const body = req.body || {};
         const pdpaCheck = containsSensitiveIdData(body);
         if (pdpaCheck.blocked) {
@@ -1089,7 +1290,7 @@ export function createApiRouter(): express.Router {
         };
 
         const saved = await db.createCompany(newCompany);
-        res.status(201).json({ company: saved });
+        res.status(201).json({ company: serializeCompanyForRole(saved, 'cedec_admin') });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -1101,7 +1302,9 @@ export function createApiRouter(): express.Router {
     requireAuth(['cedec_admin']),
     async (req: AuthedRequest, res) => {
       try {
-        const session = req.session!;
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
         const companyId = req.params.id;
         const existing = await db.findCompanyById(companyId);
         if (!existing) {
@@ -1122,7 +1325,7 @@ export function createApiRouter(): express.Router {
           const check = validateCompanyVerificationInput({
             background_checked: Boolean(req.body?.background_checked),
             loi_reference: String(req.body?.loi_reference || ''),
-            reviewed_by: String(req.body?.reviewed_by || session.full_name || ''),
+            reviewed_by: String(req.body?.reviewed_by || authUser.full_name || ''),
             safety_scope_notes: String(req.body?.safety_scope_notes || ''),
           });
           if (!check.valid) {
@@ -1135,11 +1338,13 @@ export function createApiRouter(): express.Router {
             background_checked: true,
             loi_reference: String(req.body.loi_reference).trim(),
             safety_scope_notes: String(req.body.safety_scope_notes).trim(),
-            reviewed_by: String(req.body.reviewed_by || session.full_name).trim(),
+            reviewed_by: String(req.body.reviewed_by || authUser.full_name).trim(),
             reviewed_at: now,
             revocation_reason: '',
           });
-          res.json({ company: updated });
+          res.json({
+            company: updated ? serializeCompanyForRole(updated, 'cedec_admin') : null,
+          });
           return;
         }
 
@@ -1154,11 +1359,13 @@ export function createApiRouter(): express.Router {
 
           const updated = await db.updateCompany(companyId, {
             verification_status: 'revoked',
-            reviewed_by: String(req.body?.reviewed_by || session.full_name).trim(),
+            reviewed_by: String(req.body?.reviewed_by || authUser.full_name).trim(),
             reviewed_at: now,
             revocation_reason: reason,
           });
-          res.json({ company: updated });
+          res.json({
+            company: updated ? serializeCompanyForRole(updated, 'cedec_admin') : null,
+          });
           return;
         }
 
@@ -1168,7 +1375,9 @@ export function createApiRouter(): express.Router {
             background_checked: false,
             revocation_reason: '',
           });
-          res.json({ company: updated });
+          res.json({
+            company: updated ? serializeCompanyForRole(updated, 'cedec_admin') : null,
+          });
           return;
         }
 
@@ -1185,36 +1394,38 @@ export function createApiRouter(): express.Router {
     requireAuth(['graduate', 'cedec_admin', 'employer']),
     async (req: AuthedRequest, res) => {
       try {
-        const session = req.session!;
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
         let all = await db.listReferrals();
 
-        if (session.role === 'graduate') {
-          const ownProfile = await db.findGraduateByUserId(session.sub);
+        if (authUser.role === 'graduate') {
+          const ownProfile = await db.findGraduateByUserId(authUser.id);
           if (!ownProfile) {
             res.json({ referrals: [] });
             return;
           }
           all = all.filter((r) => r.graduate_id === ownProfile.id);
-          const enriched = await enrichReferrals(all, false);
+          const enriched = await enrichReferralsForRole(all, 'graduate', false);
           res.json({ referrals: enriched });
           return;
         }
 
-        if (session.role === 'employer') {
-          if (!session.company_id) {
+        if (authUser.role === 'employer') {
+          if (!authUser.company_id) {
             res.json({ referrals: [] });
             return;
           }
-          const employerCompany = await db.findCompanyById(session.company_id);
+          const employerCompany = await db.findCompanyById(authUser.company_id);
           const isCurrentlyVerified = Boolean(employerCompany && canReceiveReferral(employerCompany));
-          all = all.filter((r) => r.company_id === session.company_id);
-          // Only currently verified companies receive graduate contact details
-          const enriched = await enrichReferrals(all, isCurrentlyVerified);
+          all = all.filter((r) => r.company_id === authUser.company_id);
+          // Only currently verified companies AND consented graduates receive graduate contact details
+          const enriched = await enrichReferralsForRole(all, 'employer', isCurrentlyVerified);
           res.json({ referrals: enriched });
           return;
         }
 
-        const enriched = await enrichReferrals(all, true);
+        const enriched = await enrichReferralsForRole(all, 'cedec_admin', true);
         res.json({ referrals: enriched });
       } catch (err) {
         handleRouteError(res, err);
@@ -1227,13 +1438,15 @@ export function createApiRouter(): express.Router {
     requireAuth(['cedec_admin']),
     async (req: AuthedRequest, res) => {
       try {
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
         const pdpaCheck = containsSensitiveIdData(req.body || {});
         if (pdpaCheck.blocked) {
           res.status(400).json({ error: pdpaCheck.reason });
           return;
         }
 
-        const session = req.session!;
         const graduateId = String(req.body?.graduate_id || '').trim();
         const companyId = String(req.body?.company_id || '').trim();
         const position = String(req.body?.recommended_position || '').trim();
@@ -1278,12 +1491,12 @@ export function createApiRouter(): express.Router {
           status: 'Referred',
           cedec_notes: cedecNotes,
           employer_notes: '',
-          referred_by: session.full_name,
+          referred_by: authUser.full_name,
           referred_at: now,
           updated_at: now,
         });
 
-        const [enriched] = await enrichReferrals([created], true);
+        const [enriched] = await enrichReferralsForRole([created], 'cedec_admin', true);
         res.status(201).json({ referral: enriched });
       } catch (err) {
         handleRouteError(res, err);
@@ -1296,7 +1509,9 @@ export function createApiRouter(): express.Router {
     requireAuth(['cedec_admin', 'employer']),
     async (req: AuthedRequest, res) => {
       try {
-        const session = req.session!;
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
         const refId = req.params.id;
         const existing = await db.findReferralById(refId);
 
@@ -1311,17 +1526,15 @@ export function createApiRouter(): express.Router {
           return;
         }
 
-        // Enforce employer company ownership and active verification
-        if (session.role === 'employer') {
-          if (existing.company_id !== session.company_id) {
+        // Enforce authoritative DB employer company ownership and active verification
+        if (authUser.role === 'employer') {
+          if (!authUser.company_id || existing.company_id !== authUser.company_id) {
             res.status(403).json({
               error: 'You do not have permission to update referrals belonging to another company.',
             });
             return;
           }
-          const employerCompany = session.company_id
-            ? await db.findCompanyById(session.company_id)
-            : null;
+          const employerCompany = await db.findCompanyById(authUser.company_id);
           if (!employerCompany || !canReceiveReferral(employerCompany)) {
             res.status(403).json({
               error:
@@ -1342,10 +1555,10 @@ export function createApiRouter(): express.Router {
           updated_at: new Date().toISOString(),
         };
 
-        if (req.body?.employer_notes !== undefined && session.role === 'employer') {
+        if (req.body?.employer_notes !== undefined && authUser.role === 'employer') {
           patch.employer_notes = String(req.body.employer_notes).trim();
         }
-        if (req.body?.cedec_notes !== undefined && session.role === 'cedec_admin') {
+        if (req.body?.cedec_notes !== undefined && authUser.role === 'cedec_admin') {
           patch.cedec_notes = String(req.body.cedec_notes).trim();
         }
 
@@ -1355,7 +1568,7 @@ export function createApiRouter(): express.Router {
           return;
         }
 
-        const [enriched] = await enrichReferrals([updated], true);
+        const [enriched] = await enrichReferralsForRole([updated], authUser.role, true);
         res.json({ referral: enriched });
       } catch (err) {
         handleRouteError(res, err);
@@ -1369,12 +1582,14 @@ export function createApiRouter(): express.Router {
     requireAuth(['cedec_admin', 'employer']),
     async (req: AuthedRequest, res) => {
       try {
-        const session = req.session!;
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
         let demands = await db.listDemands();
-        if (session.role === 'employer') {
-          demands = demands.filter((d) => d.company_id === session.company_id);
+        if (authUser.role === 'employer') {
+          demands = demands.filter((d) => d.company_id === authUser.company_id);
         }
-        res.json({ demands });
+        res.json({ demands: demands.map(serializeDemand) });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -1386,7 +1601,9 @@ export function createApiRouter(): express.Router {
     requireAuth(['employer', 'cedec_admin']),
     async (req: AuthedRequest, res) => {
       try {
-        const session = req.session!;
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
         const body = req.body || {};
 
         const pdpaCheck = containsSensitiveIdData(body);
@@ -1396,8 +1613,8 @@ export function createApiRouter(): express.Router {
         }
 
         const companyId =
-          session.role === 'employer'
-            ? session.company_id || ''
+          authUser.role === 'employer'
+            ? authUser.company_id || ''
             : String(body.company_id || '').trim();
 
         const company = companyId ? await db.findCompanyById(companyId) : null;
@@ -1405,7 +1622,7 @@ export function createApiRouter(): express.Router {
           res.status(400).json({ error: 'Unable to link this request to a registered company.' });
           return;
         }
-        if (session.role === 'employer' && company.verification_status === 'revoked') {
+        if (authUser.role === 'employer' && company.verification_status === 'revoked') {
           res.status(403).json({
             error:
               'Your company account is currently suspended or revoked. Please contact the career centre.',
@@ -1454,7 +1671,7 @@ export function createApiRouter(): express.Router {
           created_at: new Date().toISOString(),
         });
 
-        res.status(201).json({ demand: created });
+        res.status(201).json({ demand: serializeDemand(created) });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -1466,6 +1683,9 @@ export function createApiRouter(): express.Router {
     requireAuth(['cedec_admin']),
     async (req: AuthedRequest, res) => {
       try {
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
         const status = String(req.body?.status || '') as DemandStatus;
         if (!VALID_DEMAND_STATUSES.has(status)) {
           res.status(400).json({ error: 'Please select a valid request status.' });
@@ -1476,7 +1696,7 @@ export function createApiRouter(): express.Router {
           res.status(404).json({ error: 'Hiring request could not be found.' });
           return;
         }
-        res.json({ demand: updated });
+        res.json({ demand: serializeDemand(updated) });
       } catch (err) {
         handleRouteError(res, err);
       }
@@ -1489,20 +1709,20 @@ export function createApiRouter(): express.Router {
     requireAuth(['cedec_admin', 'employer']),
     async (req: AuthedRequest, res) => {
       try {
-        const session = req.session!;
-        const [graduates, companies, referrals, demands] = await Promise.all([
-          db.listGraduates(),
-          db.listCompanies(),
-          db.listReferrals(),
-          db.listDemands(),
-        ]);
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
 
-        if (session.role === 'employer') {
-          const ownRefs = referrals.filter((r) => r.company_id === session.company_id);
-          const ownDemands = demands.filter((d) => d.company_id === session.company_id);
-          const ownCompany = companies.find((c) => c.id === session.company_id) || null;
+        if (authUser.role === 'employer') {
+          const [companies, referrals, demands] = await Promise.all([
+            db.listCompanies(),
+            db.listReferrals(),
+            db.listDemands(),
+          ]);
+          const ownRefs = referrals.filter((r) => r.company_id === authUser.company_id);
+          const ownDemands = demands.filter((d) => d.company_id === authUser.company_id);
+          const ownCompany = companies.find((c) => c.id === authUser.company_id) || null;
           res.json({
-            employer_summary: {
+            employer_summary: serializeEmployerAnalyticsSummary({
               incoming_referrals: ownRefs.length,
               under_review: ownRefs.filter(
                 (r) => r.status === 'Referred' || r.status === 'Shortlisted'
@@ -1512,12 +1732,20 @@ export function createApiRouter(): express.Router {
               active_hiring_requests: ownDemands.filter((d) => d.status !== 'Fulfilled').length,
               verification_status: ownCompany?.verification_status || 'pending',
               loi_reference: ownCompany?.loi_reference || '',
-            },
+            }),
           });
           return;
         }
 
-        const analytics = computeAnalytics(graduates, companies, referrals, demands);
+        const [graduates, companies, referrals, demands] = await Promise.all([
+          db.listGraduates(),
+          db.listCompanies(),
+          db.listReferrals(),
+          db.listDemands(),
+        ]);
+        const analytics = serializeCedecAnalytics(
+          computeAnalytics(graduates, companies, referrals, demands)
+        );
         res.json({ analytics });
       } catch (err) {
         handleRouteError(res, err);
@@ -1526,27 +1754,32 @@ export function createApiRouter(): express.Router {
   );
 
   // ---- DEDUPLICATED FORMULA-SAFE CSV EXPORT (CEDeC ONLY) ----
-  router.get('/export/csv', requireAuth(['cedec_admin']), async (req, res) => {
+  router.get('/export/csv', requireAuth(['cedec_admin']), async (req: AuthedRequest, res) => {
     try {
+      const authUser = await resolveAuthoritativeUser(req, res);
+      if (!authUser) return;
+
       const graduates = await db.listGraduates();
       const year = String(req.query.year || '').trim();
       const programme = String(req.query.programme || '').trim().toLowerCase();
       const qualification = String(req.query.qualification || '').trim().toLowerCase();
       const status = String(req.query.status || '').trim();
 
-      const filtered = graduates.filter((g) => {
-        if (year && String(g.graduation_year || '') !== year) return false;
-        if (programme && !g.programme.toLowerCase().includes(programme)) return false;
-        if (qualification && g.qualification_level.toLowerCase() !== qualification) return false;
-        if (status) {
-          if (status === 'Not Confirmed Yet') {
-            if (g.employment_status) return false;
-          } else if (g.employment_status !== status) {
-            return false;
+      const filtered = graduates
+        .filter((g) => {
+          if (year && String(g.graduation_year || '') !== year) return false;
+          if (programme && !g.programme.toLowerCase().includes(programme)) return false;
+          if (qualification && g.qualification_level.toLowerCase() !== qualification) return false;
+          if (status) {
+            if (status === 'Not Confirmed Yet') {
+              if (g.employment_status) return false;
+            } else if (g.employment_status !== status) {
+              return false;
+            }
           }
-        }
-        return true;
-      });
+          return true;
+        })
+        .map(serializeGraduateForCsvExport);
 
       const csv = buildDeduplicatedGraduatesCsv(filtered);
       const dateStamp = new Date().toISOString().slice(0, 10);

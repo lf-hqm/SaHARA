@@ -956,3 +956,119 @@ test('Step 5B.2c (Section 18): Employer masked previews exclude CGPA/additional_
   });
   assert.equal(String(directRedacted.headline).includes('https://'), false);
 });
+
+test('Step 5C.1: Zero-spread nested serializers strip unknown future properties across all roles and private records', () => {
+  const dirtyExtended = {
+    ...createLegacySampleProfile({
+      employer_preview_consent: true,
+      career_summary: 'Contact hidden@example.com or 012-9998888',
+      fyp_title: 'Grid Analytics https://my-secret-site.example.com',
+    }),
+    other_links: [
+      { id: 'l1', label: 'Blog', url: 'https://blog.example.com', nested_secret: 'LEAK_LINK' },
+    ],
+    additional_education: [
+      {
+        id: 'ed1',
+        institution: 'UMS',
+        qualification: 'Diploma',
+        programme: 'IT',
+        start_month: '2020-01',
+        end_month: '2022-06',
+        is_current: false,
+        nested_secret: 'LEAK_EDU',
+      },
+    ],
+    work_experiences: [
+      {
+        id: 'w1',
+        organisation: 'Sabah Tech',
+        position: 'Intern',
+        experience_type: 'internship',
+        start_month: '2025-01',
+        end_month: '2025-06',
+        is_current: false,
+        nested_secret: 'LEAK_WORK',
+      },
+    ],
+    projects: [
+      {
+        id: 'p1',
+        title: 'Microgrid',
+        category: 'fyp',
+        description: 'Built telemetry',
+        technologies: ['TypeScript'],
+        url: 'https://github.com/secret',
+        highlights: ['Won award'],
+        nested_secret: 'LEAK_PROJ',
+      },
+    ],
+    activities_awards: [
+      {
+        id: 'a1',
+        title: 'Robotics',
+        category: 'club',
+        nested_secret: 'LEAK_ACT',
+      },
+    ],
+    detailed_certifications: [
+      {
+        id: 'c1',
+        name: 'AWS CP',
+        issuer: 'AWS',
+        nested_secret: 'LEAK_CERT',
+      },
+    ],
+    future_top_level_sentinel: 'LEAK_TOP_LEVEL',
+  } as any;
+
+  for (const role of ['owner', 'cedec_admin', 'employer_referral', 'employer_masked'] as const) {
+    const projected = projectProfileForRole(dirtyExtended, role);
+    assert.ok(projected);
+    const json = JSON.stringify(projected);
+    assert.equal(json.includes('nested_secret'), false, `nested_secret leaked for role ${role}`);
+    assert.equal(json.includes('LEAK_'), false, `sentinel leaked for role ${role}`);
+    assert.equal(json.includes('future_top_level_sentinel'), false);
+    if (role === 'employer_masked') {
+      assert.equal(json.includes('hidden@example.com'), false);
+      assert.equal(json.includes('012-9998888'), false);
+      assert.equal(json.includes('https://my-secret-site.example.com'), false);
+    }
+  }
+
+  const normalizedResume = normalizeProfileForResume(dirtyExtended);
+  assert.equal(JSON.stringify(normalizedResume).includes('nested_secret'), false);
+  assert.equal(JSON.stringify(normalizedResume).includes('LEAK_'), false);
+
+  const dirtyPrivate = {
+    graduate_id: 'grad-aisyah',
+    user_id: 'user-aisyah',
+    professional_references: [
+      {
+        id: 'ref-1',
+        name: 'Dr. Mentor',
+        title: 'Lecturer',
+        organisation: 'UMS',
+        relationship: 'Supervisor',
+        email: 'mentor@ums.edu.my',
+        phone: '088-320000',
+        consent_attested: true,
+        consent_attested_at: '2026-12-19T00:00:00.000Z',
+        nested_ref_secret: 'LEAK_REF',
+      },
+    ],
+    profile_photo_path: 'graduates/grad-aisyah/avatar.webp',
+    resume_preferences: { template: 'classic', injected_pref: 'LEAK_PREF' },
+    updated_at: '2026-12-19T00:00:00.000Z',
+    future_private_col: 'LEAK_PRIVATE_TOP',
+  } as any;
+
+  const ownerPriv = projectPrivateProfileForOwner(dirtyPrivate, 'user-aisyah', 'graduate');
+  assert.ok(ownerPriv);
+  const privJson = JSON.stringify(ownerPriv);
+  assert.equal(privJson.includes('nested_ref_secret'), false);
+  assert.equal(privJson.includes('LEAK_'), false);
+  assert.equal(privJson.includes('injected_pref'), false);
+  assert.equal(privJson.includes('future_private_col'), false);
+});
+

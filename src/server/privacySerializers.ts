@@ -1,0 +1,756 @@
+/**
+ * SaHARA — Step 5C.1 Explicit Role-Specific Response Contracts, Payload Guards,
+ * and Server-Side Private Profile Safeguards.
+ *
+ * Security design principles:
+ * - Every externally returned object is constructed field-by-field from an explicit
+ *   allowlist. Zero `{ ...databaseRow }` spreading is permitted in API responses.
+ * - Unknown top-level or nested database columns are automatically omitted.
+ * - Inactive Step 5B.2 extended profile columns and `graduate_private_profiles`
+ *   fields cannot be written through existing endpoints until Step 5C.2+ is approved.
+ * - Raw `profile_photo_path` storage paths are NEVER returned to browser clients,
+ *   including the authenticated graduate owner.
+ */
+
+import {
+  maskGraduateForEmployerPreview,
+  normalizeDisplayStringList,
+  type EmployerMaskedGraduatePreview,
+} from '../shared/logic.ts';
+import type {
+  GraduatePrivateProfile,
+  ProfessionalReferenceEntry,
+  ResumePreferences,
+} from '../shared/profileContracts.ts';
+import {
+  normalizeResumePreferences,
+  serializeProfessionalReferenceItem,
+} from '../shared/profileFoundation.ts';
+import type {
+  AnalyticsSummary,
+  Company,
+  CompanyVerificationStatus,
+  DemandStatus,
+  EmployerDemand,
+  EmploymentStatus,
+  GraduateProfile,
+  PublicUser,
+  QualificationLevel,
+  Referral,
+  ReferralStatus,
+  TranscriptStatus,
+  UserRole,
+} from '../shared/types.ts';
+
+// ---------------------------------------------------------------------------
+// 1. Strict Request-Body Key Allowlists (Mass-Assignment & Inactive-Field Guards)
+// ---------------------------------------------------------------------------
+
+/**
+ * Legacy graduate profile fields editable by the authenticated graduate owner
+ * in Step 5C.1. Extended Step 5B.2 fields remain intentionally disabled until Step 5C.2.
+ */
+export const GRADUATE_EDITABLE_LEGACY_FIELDS = [
+  'full_name',
+  'phone',
+  'institution',
+  'faculty',
+  'qualification_level',
+  'programme',
+  'graduation_year',
+  'transcript_status',
+  'technical_skills',
+  'practical_skills',
+  'soft_skills',
+  'fyp_title',
+  'fyp_summary',
+  'fyp_not_applicable',
+  'internship_org',
+  'internship_role',
+  'internship_summary',
+  'internship_not_applicable',
+  'certifications',
+  'employment_status',
+  'preferred_field',
+  'preferred_location',
+  'availability',
+  'experience_years',
+  'expected_salary_rm',
+  'languages',
+  'portfolio_url',
+  'career_summary',
+  'account_consent',
+  'employer_preview_consent',
+] as const;
+
+const GRADUATE_EDITABLE_LEGACY_SET = new Set<string>(GRADUATE_EDITABLE_LEGACY_FIELDS);
+
+/**
+ * Registration accepts the editable legacy profile fields plus account credentials
+ * and legacy `pdpa_consent` alias (`role: 'graduate'` is checked separately so non-graduate
+ * role escalation returns 403).
+ */
+const REGISTRATION_ALLOWED_KEY_SET = new Set<string>([
+  ...GRADUATE_EDITABLE_LEGACY_FIELDS,
+  'email',
+  'password',
+  'pdpa_consent',
+  'role',
+]);
+
+/**
+ * Protected read-only metadata echoed on full-object PUT requests by legacy clients.
+ * On PUT, exact unchanged echoes matching the authoritative record are permitted;
+ * any attempted modification is strictly rejected. On PATCH, any presence is rejected.
+ */
+const PROTECTED_READONLY_PROFILE_ECHO_KEYS = new Set<string>([
+  'id',
+  'user_id',
+  'email',
+  'completion_score',
+  'updated_at',
+  'employment_status_updated_at',
+]);
+
+/**
+ * Fields that are ALWAYS forbidden in graduate registration or self-service profile updates.
+ */
+export const PROTECTED_FORBIDDEN_MUTATION_KEYS = new Set<string>([
+  'id',
+  'user_id',
+  'role',
+  'company_id',
+  'password_hash',
+  'completion_score',
+  'updated_at',
+  'created_at',
+  'employment_status_updated_at',
+  'pdpa_consent_at',
+  'is_demo',
+  'is_masked_preview',
+  'profile_photo_path',
+  'professional_references',
+  'resume_preferences',
+]);
+
+/**
+ * The 15 Step 5B.2 extended graduate_profiles columns installed in PostgreSQL but
+ * strictly disabled for writes until Step 5C.2 is approved and activated.
+ */
+export const INACTIVE_EXTENDED_PROFILE_FIELDS = new Set<string>([
+  'academic_stage',
+  'opportunity_preference',
+  'expected_graduation_month',
+  'cgpa',
+  'cgpa_scale',
+  'headline',
+  'current_location',
+  'linkedin_url',
+  'github_url',
+  'other_links',
+  'additional_education',
+  'work_experiences',
+  'projects',
+  'activities_awards',
+  'detailed_certifications',
+]);
+
+export interface PayloadKeyValidationResult {
+  valid: boolean;
+  error?: string;
+  field?: string;
+}
+
+export function validateRegistrationBodyKeys(
+  body: Record<string, unknown>
+): PayloadKeyValidationResult {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { valid: false, error: 'Registration payload must be a valid JSON object.' };
+  }
+
+  for (const key of Object.keys(body)) {
+    if (body[key] === undefined) continue;
+    if (key === 'role') continue; // Checked explicitly by the route (non-graduate -> 403)
+    if (REGISTRATION_ALLOWED_KEY_SET.has(key)) continue;
+
+    if (INACTIVE_EXTENDED_PROFILE_FIELDS.has(key)) {
+      return {
+        valid: false,
+        field: key,
+        error: `Extended profile field "${key}" is not enabled for editing yet.`,
+      };
+    }
+
+    if (PROTECTED_FORBIDDEN_MUTATION_KEYS.has(key)) {
+      return {
+        valid: false,
+        field: key,
+        error: `Protected field "${key}" cannot be supplied during registration.`,
+      };
+    }
+
+    return {
+      valid: false,
+      field: key,
+      error: `Unexpected registration field "${key}" is not permitted.`,
+    };
+  }
+
+  return { valid: true };
+}
+
+export function validateGraduateUpdateBodyKeys(
+  body: Record<string, unknown>,
+  existing: GraduateProfile,
+  method: 'PUT' | 'PATCH'
+): PayloadKeyValidationResult {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { valid: false, error: 'Profile update payload must be a valid JSON object.' };
+  }
+
+  for (const key of Object.keys(body)) {
+    const incomingVal = body[key];
+    if (incomingVal === undefined) continue;
+
+    if (GRADUATE_EDITABLE_LEGACY_SET.has(key)) {
+      continue;
+    }
+
+    if (INACTIVE_EXTENDED_PROFILE_FIELDS.has(key)) {
+      return {
+        valid: false,
+        field: key,
+        error: `Extended profile field "${key}" is not enabled for editing yet.`,
+      };
+    }
+
+    if (PROTECTED_READONLY_PROFILE_ECHO_KEYS.has(key)) {
+      const existingVal = existing[key as keyof GraduateProfile];
+      // On PUT, permit exact unchanged echoes for backward compatibility with full-object PUT payloads,
+      // while rejecting any attempted change to protected identity, score, or server-managed timestamps.
+      if (method === 'PUT' && incomingVal === existingVal) {
+        continue;
+      }
+      return {
+        valid: false,
+        field: key,
+        error: `Protected field "${key}" cannot be modified.`,
+      };
+    }
+
+    if (PROTECTED_FORBIDDEN_MUTATION_KEYS.has(key)) {
+      return {
+        valid: false,
+        field: key,
+        error: `Protected field "${key}" cannot be modified.`,
+      };
+    }
+
+    return {
+      valid: false,
+      field: key,
+      error: `Unexpected profile field "${key}" is not permitted.`,
+    };
+  }
+
+  return { valid: true };
+}
+
+// ---------------------------------------------------------------------------
+// 2. Contract #1 & #2: Graduate Own Profile & CEDeC Authorised Profile DTOs
+// ---------------------------------------------------------------------------
+
+function buildExplicitLegacyGraduateProfileDto(row: GraduateProfile): GraduateProfile {
+  return {
+    id: String(row.id || ''),
+    user_id: String(row.user_id || ''),
+    full_name: String(row.full_name || ''),
+    email: String(row.email || ''),
+    phone: String(row.phone || ''),
+    institution: String(row.institution || ''),
+    faculty: String(row.faculty || ''),
+    qualification_level: (row.qualification_level || '') as QualificationLevel,
+    programme: String(row.programme || ''),
+    graduation_year: typeof row.graduation_year === 'number' ? row.graduation_year : null,
+    transcript_status: (row.transcript_status || '') as TranscriptStatus,
+    technical_skills: normalizeDisplayStringList(row.technical_skills),
+    practical_skills: normalizeDisplayStringList(row.practical_skills),
+    soft_skills: normalizeDisplayStringList(row.soft_skills),
+    fyp_title: String(row.fyp_title || ''),
+    fyp_summary: String(row.fyp_summary || ''),
+    fyp_not_applicable: Boolean(row.fyp_not_applicable),
+    internship_org: String(row.internship_org || ''),
+    internship_role: String(row.internship_role || ''),
+    internship_summary: String(row.internship_summary || ''),
+    internship_not_applicable: Boolean(row.internship_not_applicable),
+    certifications: normalizeDisplayStringList(row.certifications),
+    employment_status: (row.employment_status || '') as EmploymentStatus,
+    employment_status_updated_at: row.employment_status_updated_at ?? null,
+    preferred_field: String(row.preferred_field || ''),
+    preferred_location: String(row.preferred_location || ''),
+    availability: String(row.availability || ''),
+    experience_years: String(row.experience_years || ''),
+    expected_salary_rm: typeof row.expected_salary_rm === 'number' ? row.expected_salary_rm : null,
+    languages: normalizeDisplayStringList(row.languages),
+    portfolio_url: String(row.portfolio_url || ''),
+    career_summary: String(row.career_summary || ''),
+    account_consent: Boolean(row.account_consent),
+    employer_preview_consent: Boolean(row.employer_preview_consent),
+    completion_score: typeof row.completion_score === 'number' ? row.completion_score : 0,
+    updated_at: String(row.updated_at || ''),
+  };
+}
+
+/** Contract #1: Graduate/student own profile response DTO (explicit allowlist). */
+export function serializeGraduateOwnProfile(row: GraduateProfile): GraduateProfile {
+  return buildExplicitLegacyGraduateProfileDto(row);
+}
+
+/** Contract #2: CEDeC officer authorised graduate profile DTO (explicit allowlist, zero private fields). */
+export function serializeCedecGraduateProfile(row: GraduateProfile): GraduateProfile {
+  return buildExplicitLegacyGraduateProfileDto(row);
+}
+
+// ---------------------------------------------------------------------------
+// 3. Contract #3: Employer Masked Graduate Preview DTO
+// ---------------------------------------------------------------------------
+
+/**
+ * Contract #3: Employer masked graduate preview DTO.
+ * Delegates to explicit allowlist `maskGraduateForEmployerPreview` which returns null
+ * if `employer_preview_consent !== true`, omits sensitive/private/nested/unknown columns,
+ * masks email/phone, blanks portfolio_url, and scrubs free-text contact details.
+ */
+export function serializeEmployerMaskedPreview(
+  row: GraduateProfile & {
+    academic_stage?: string | null;
+    opportunity_preference?: string | null;
+    headline?: string;
+  }
+): EmployerMaskedGraduatePreview | null {
+  return maskGraduateForEmployerPreview(row);
+}
+
+// ---------------------------------------------------------------------------
+// 4. Contract #4: Employer Authorised Referred Graduate Details DTO
+// ---------------------------------------------------------------------------
+
+export interface EmployerReferredGraduateDto {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  institution: string;
+  faculty: string;
+  qualification_level: QualificationLevel;
+  programme: string;
+  graduation_year: number | null;
+  transcript_status: TranscriptStatus;
+  technical_skills: string[];
+  practical_skills: string[];
+  soft_skills: string[];
+  fyp_title: string;
+  fyp_summary: string;
+  fyp_not_applicable: boolean;
+  internship_org: string;
+  internship_role: string;
+  internship_summary: string;
+  internship_not_applicable: boolean;
+  certifications: string[];
+  employment_status: EmploymentStatus;
+  preferred_field: string;
+  preferred_location: string;
+  availability: string;
+  experience_years: string;
+  expected_salary_rm: number | null;
+  languages: string[];
+  portfolio_url: string;
+  career_summary: string;
+  is_masked_preview: false;
+}
+
+/**
+ * Contract #4: Employer authorised referred graduate detail DTO.
+ * Caller MUST verify authenticated employer, authoritative DB company ownership,
+ * active company verification + background check + valid LOI, matching referral,
+ * and graduate `account_consent === true` before invoking this serializer.
+ *
+ * Intentionally excludes internal ownership (`user_id`), consent metadata, newly added
+ * sensitive extended columns (not auto-expanded in Step 5C.1), ALL `graduate_private_profiles`
+ * fields, and any unknown DB columns.
+ */
+export function serializeEmployerReferredGraduate(
+  row: GraduateProfile
+): EmployerReferredGraduateDto {
+  return {
+    id: String(row.id || ''),
+    full_name: String(row.full_name || ''),
+    email: String(row.email || ''),
+    phone: String(row.phone || ''),
+    institution: String(row.institution || ''),
+    faculty: String(row.faculty || ''),
+    qualification_level: (row.qualification_level || '') as QualificationLevel,
+    programme: String(row.programme || ''),
+    graduation_year: typeof row.graduation_year === 'number' ? row.graduation_year : null,
+    transcript_status: (row.transcript_status || '') as TranscriptStatus,
+    technical_skills: normalizeDisplayStringList(row.technical_skills),
+    practical_skills: normalizeDisplayStringList(row.practical_skills),
+    soft_skills: normalizeDisplayStringList(row.soft_skills),
+    fyp_title: String(row.fyp_title || ''),
+    fyp_summary: String(row.fyp_summary || ''),
+    fyp_not_applicable: Boolean(row.fyp_not_applicable),
+    internship_org: String(row.internship_org || ''),
+    internship_role: String(row.internship_role || ''),
+    internship_summary: String(row.internship_summary || ''),
+    internship_not_applicable: Boolean(row.internship_not_applicable),
+    certifications: normalizeDisplayStringList(row.certifications),
+    employment_status: (row.employment_status || '') as EmploymentStatus,
+    preferred_field: String(row.preferred_field || ''),
+    preferred_location: String(row.preferred_location || ''),
+    availability: String(row.availability || ''),
+    experience_years: String(row.experience_years || ''),
+    expected_salary_rm: typeof row.expected_salary_rm === 'number' ? row.expected_salary_rm : null,
+    languages: normalizeDisplayStringList(row.languages),
+    portfolio_url: String(row.portfolio_url || ''),
+    career_summary: String(row.career_summary || ''),
+    is_masked_preview: false,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 5. Contracts #5, #6, #7: Role-Specific Referral Summary DTOs
+// ---------------------------------------------------------------------------
+
+function buildBaseReferralSummary(
+  r: Referral,
+  grad: GraduateProfile | undefined,
+  comp: Company | undefined,
+  includeGraduateContact: boolean
+): Referral {
+  const dto: Referral = {
+    id: String(r.id || ''),
+    graduate_id: String(r.graduate_id || ''),
+    company_id: String(r.company_id || ''),
+    recommended_position: String(r.recommended_position || ''),
+    status: r.status as ReferralStatus,
+    cedec_notes: String(r.cedec_notes || ''),
+    employer_notes: String(r.employer_notes || ''),
+    referred_by: String(r.referred_by || ''),
+    referred_at: String(r.referred_at || ''),
+    updated_at: String(r.updated_at || ''),
+    graduate_name: grad?.full_name || 'Graduate Record',
+    graduate_programme: grad?.programme || '',
+    graduate_qualification: grad?.qualification_level || '',
+    graduate_graduation_year:
+      typeof grad?.graduation_year === 'number' ? grad.graduation_year : null,
+    graduate_skills: normalizeDisplayStringList(grad?.technical_skills),
+    graduate_fyp_title: grad?.fyp_title || '',
+    graduate_internship_org: grad?.internship_org || '',
+    company_name: comp?.name || 'Partner Company',
+    company_sector: comp?.industry_sector || '',
+    company_location: comp?.location || '',
+    company_verification_status: (comp?.verification_status ||
+      'pending') as CompanyVerificationStatus,
+    company_loi_reference: comp?.loi_reference || '',
+  };
+
+  if (includeGraduateContact) {
+    dto.graduate_email = grad?.email || '';
+    dto.graduate_phone = grad?.phone || '';
+  }
+
+  return dto;
+}
+
+/** Contract #5: Graduate referral summary DTO (explicit allowlist, zero row spread). */
+export function serializeGraduateReferralSummary(
+  r: Referral,
+  grad: GraduateProfile | undefined,
+  comp: Company | undefined
+): Referral {
+  return buildBaseReferralSummary(r, grad, comp, false);
+}
+
+/**
+ * Contract #6: Employer referral summary DTO (explicit allowlist, zero row spread).
+ * Graduate email/phone are disclosed ONLY when `employerCompanyEligible` is true
+ * (currently verified + background_checked + valid LOI) AND `grad.account_consent === true`.
+ */
+export function serializeEmployerReferralSummary(
+  r: Referral,
+  grad: GraduateProfile | undefined,
+  comp: Company | undefined,
+  employerCompanyEligible: boolean
+): Referral {
+  const canDiscloseContact = Boolean(
+    employerCompanyEligible && grad && grad.account_consent === true
+  );
+  return buildBaseReferralSummary(r, grad, comp, canDiscloseContact);
+}
+
+/** Contract #7: CEDeC referral summary DTO (explicit allowlist, zero row spread). */
+export function serializeCedecReferralSummary(
+  r: Referral,
+  grad: GraduateProfile | undefined,
+  comp: Company | undefined
+): Referral {
+  return buildBaseReferralSummary(r, grad, comp, true);
+}
+
+// ---------------------------------------------------------------------------
+// 6. Contract #8: Auth, Public User, Company, and Employer Demand DTOs
+// ---------------------------------------------------------------------------
+
+/** Contract #8a: Public user DTO (never exposes password_hash or internal DB columns). */
+export function serializePublicUser(
+  u: {
+    id: string;
+    email: string;
+    full_name: string;
+    role: UserRole;
+    company_id?: string | null;
+    pdpa_consent?: boolean;
+    pdpa_consent_at?: string | null;
+    is_demo?: boolean;
+  },
+  isDemoOverride?: boolean
+): PublicUser {
+  return {
+    id: String(u.id || ''),
+    email: String(u.email || ''),
+    full_name: String(u.full_name || ''),
+    role: u.role,
+    company_id: u.company_id || null,
+    pdpa_consent: Boolean(u.pdpa_consent),
+    pdpa_consent_at: u.pdpa_consent_at || null,
+    is_demo: isDemoOverride !== undefined ? Boolean(isDemoOverride) : Boolean(u.is_demo),
+  };
+}
+
+/** Contract #8b: Role-specific company DTO (explicit allowlist; no `{ ...company }` spread). */
+export function serializeCompanyForRole(company: Company, role: UserRole): Company {
+  if (role === 'graduate') {
+    return {
+      id: String(company.id || ''),
+      name: String(company.name || ''),
+      industry_sector: String(company.industry_sector || ''),
+      location: String(company.location || ''),
+      contact_person: '',
+      contact_email: '',
+      contact_phone: '',
+      verification_status: company.verification_status as CompanyVerificationStatus,
+      loi_reference: String(company.loi_reference || ''),
+      background_checked: Boolean(company.background_checked),
+      safety_scope_notes: '',
+      reviewed_by: String(company.reviewed_by || ''),
+      reviewed_at: company.reviewed_at ?? null,
+      revocation_reason: '',
+      created_at: String(company.created_at || ''),
+    };
+  }
+
+  return {
+    id: String(company.id || ''),
+    name: String(company.name || ''),
+    industry_sector: String(company.industry_sector || ''),
+    location: String(company.location || ''),
+    contact_person: String(company.contact_person || ''),
+    contact_email: String(company.contact_email || ''),
+    contact_phone: String(company.contact_phone || ''),
+    verification_status: company.verification_status as CompanyVerificationStatus,
+    loi_reference: String(company.loi_reference || ''),
+    background_checked: Boolean(company.background_checked),
+    safety_scope_notes: String(company.safety_scope_notes || ''),
+    reviewed_by: String(company.reviewed_by || ''),
+    reviewed_at: company.reviewed_at ?? null,
+    revocation_reason: String(company.revocation_reason || ''),
+    created_at: String(company.created_at || ''),
+  };
+}
+
+/** Explicit allowlist serializer for EmployerDemand records. */
+export function serializeDemand(demand: EmployerDemand): EmployerDemand {
+  return {
+    id: String(demand.id || ''),
+    company_id: String(demand.company_id || ''),
+    company_name: String(demand.company_name || ''),
+    job_title: String(demand.job_title || ''),
+    headcount: Number(demand.headcount || 1),
+    required_qualification: String(demand.required_qualification || ''),
+    technical_skills: normalizeDisplayStringList(demand.technical_skills),
+    expected_intake_date: String(demand.expected_intake_date || ''),
+    salary_range: String(demand.salary_range || ''),
+    language_requirements: String(demand.language_requirements || ''),
+    additional_notes: String(demand.additional_notes || ''),
+    status: demand.status as DemandStatus,
+    created_at: String(demand.created_at || ''),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7. Contract #9: Explicit CSV Export Record Allowlist
+// ---------------------------------------------------------------------------
+
+/**
+ * Contract #9: Projects a graduate record strictly to the approved CEDeC CSV export fields.
+ * Guarantees that neither the 15 extended profile columns nor `graduate_private_profiles`
+ * fields nor unknown future columns can ever leak into CSV exports.
+ */
+export function serializeGraduateForCsvExport(row: GraduateProfile): GraduateProfile {
+  return buildExplicitLegacyGraduateProfileDto(row);
+}
+
+// ---------------------------------------------------------------------------
+// 8. Contract #10: Explicit Analytics & Aggregate Response DTOs
+// ---------------------------------------------------------------------------
+
+export interface EmployerAnalyticsSummaryDto {
+  incoming_referrals: number;
+  under_review: number;
+  scheduled_interviews: number;
+  active_hiring_requests: number;
+  verification_status: CompanyVerificationStatus;
+  loi_reference: string;
+}
+
+/** Contract #10a: Employer aggregate summary DTO (zero raw profile or referral rows). */
+export function serializeEmployerAnalyticsSummary(
+  summary: EmployerAnalyticsSummaryDto
+): EmployerAnalyticsSummaryDto {
+  return {
+    incoming_referrals: Number(summary.incoming_referrals || 0),
+    under_review: Number(summary.under_review || 0),
+    scheduled_interviews: Number(summary.scheduled_interviews || 0),
+    active_hiring_requests: Number(summary.active_hiring_requests || 0),
+    verification_status: summary.verification_status as CompanyVerificationStatus,
+    loi_reference: String(summary.loi_reference || ''),
+  };
+}
+
+/** Contract #10b: CEDeC institutional aggregate analytics DTO (zero raw profile objects). */
+export function serializeCedecAnalytics(summary: AnalyticsSummary): AnalyticsSummary {
+  return {
+    total_graduates: Number(summary.total_graduates || 0),
+    seeking_employment: Number(summary.seeking_employment || 0),
+    employed_in_field: Number(summary.employed_in_field || 0),
+    employed_outside_field: Number(summary.employed_outside_field || 0),
+    self_employed_gig: Number(summary.self_employed_gig || 0),
+    continuing_studies: Number(summary.continuing_studies || 0),
+    status_unconfirmed: Number(summary.status_unconfirmed || 0),
+    profiles_requiring_updates: Number(summary.profiles_requiring_updates || 0),
+    active_referrals: Number(summary.active_referrals || 0),
+    placed_referrals: Number(summary.placed_referrals || 0),
+    verified_companies: Number(summary.verified_companies || 0),
+    pending_companies: Number(summary.pending_companies || 0),
+    revoked_companies: Number(summary.revoked_companies || 0),
+    open_employer_requests: Number(summary.open_employer_requests || 0),
+    cohort_breakdown: (summary.cohort_breakdown || []).map((c) => ({
+      year: String(c.year),
+      total: Number(c.total || 0),
+      employed_or_gig: Number(c.employed_or_gig || 0),
+      seeking: Number(c.seeking || 0),
+    })),
+    qualification_breakdown: (summary.qualification_breakdown || []).map((q) => ({
+      level: String(q.level),
+      count: Number(q.count || 0),
+    })),
+    status_breakdown: (summary.status_breakdown || []).map((s) => ({
+      status: String(s.status),
+      count: Number(s.count || 0),
+    })),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 9. Reusable Server-Side Private Profile Ownership & Client-Safe Serializer
+//    (Section 9: Prepared & tested now; public HTTP endpoints remain INACTIVE)
+// ---------------------------------------------------------------------------
+
+export interface PrivateProfileOwnerClientDto {
+  graduate_id: string;
+  professional_references: ProfessionalReferenceEntry[];
+  has_profile_photo: boolean;
+  resume_preferences: ResumePreferences;
+  updated_at: string;
+}
+
+export interface PrivateProfileOwnershipContext {
+  authenticatedUserId: string;
+  authenticatedRole: UserRole | string;
+  targetGraduateId: string;
+  profileOwnerUserId: string;
+}
+
+/**
+ * Enforces strict server-side ownership for `public.graduate_private_profiles`.
+ * Because the backend connects with privileged service-role credentials, database RLS
+ * alone is not sufficient; every future private profile operation MUST pass this check.
+ */
+export function verifyPrivateProfileOwnership(
+  context: PrivateProfileOwnershipContext,
+  privateRecord?: Pick<GraduatePrivateProfile, 'graduate_id' | 'user_id'> | null
+): { allowed: boolean; reason?: string } {
+  if (context.authenticatedRole !== 'graduate') {
+    return {
+      allowed: false,
+      reason: 'Only the authenticated graduate/student account owner may access private resume data.',
+    };
+  }
+  if (!context.authenticatedUserId || !context.targetGraduateId || !context.profileOwnerUserId) {
+    return {
+      allowed: false,
+      reason: 'Incomplete ownership context for private profile access.',
+    };
+  }
+  if (context.profileOwnerUserId !== context.authenticatedUserId) {
+    return {
+      allowed: false,
+      reason: 'Authenticated user does not own the requested graduate profile.',
+    };
+  }
+  if (privateRecord) {
+    if (
+      privateRecord.user_id !== context.authenticatedUserId ||
+      privateRecord.graduate_id !== context.targetGraduateId
+    ) {
+      return {
+        allowed: false,
+        reason: 'Private profile record ownership does not match the authenticated graduate.',
+      };
+    }
+  }
+  return { allowed: true };
+}
+
+/**
+ * Browser-safe serializer for `graduate_private_profiles` strictly for the verified owner.
+ * - Returns `null` for any non-owner or non-graduate caller.
+ * - NEVER exposes raw `profile_photo_path` storage paths to browser clients (even the owner).
+ * - Uses explicit field allowlists for `professional_references` and `resume_preferences`.
+ */
+export function serializePrivateProfileForOwnerClient(
+  privateRecord: GraduatePrivateProfile | null | undefined,
+  context: PrivateProfileOwnershipContext
+): PrivateProfileOwnerClientDto | null {
+  if (!privateRecord) {
+    return null;
+  }
+  const ownership = verifyPrivateProfileOwnership(context, privateRecord);
+  if (!ownership.allowed) {
+    return null;
+  }
+
+  return {
+    graduate_id: String(privateRecord.graduate_id || ''),
+    professional_references: Array.isArray(privateRecord.professional_references)
+      ? privateRecord.professional_references
+          .filter((item) => item && typeof item === 'object')
+          .map(serializeProfessionalReferenceItem)
+      : [],
+    has_profile_photo:
+      typeof privateRecord.profile_photo_path === 'string' &&
+      privateRecord.profile_photo_path.trim().length > 0,
+    resume_preferences: normalizeResumePreferences(privateRecord.resume_preferences),
+    updated_at: String(privateRecord.updated_at || ''),
+  };
+}

@@ -584,12 +584,15 @@ export function validateCompanyVerificationInput(input: {
   return { valid: errors.length === 0, errors };
 }
 
+const PLACEHOLDER_LOI_REGEX = /^(auto|tbd|n\/a|none|test|fake|placeholder)$/i;
+
 export function canReceiveReferral(company: Pick<Company, 'verification_status' | 'background_checked' | 'loi_reference'>): boolean {
+  const loi = typeof company.loi_reference === 'string' ? company.loi_reference.trim() : '';
   return (
     company.verification_status === 'verified' &&
     Boolean(company.background_checked) &&
-    typeof company.loi_reference === 'string' &&
-    company.loi_reference.trim().length >= 4
+    loi.length >= 4 &&
+    !PLACEHOLDER_LOI_REGEX.test(loi)
   );
 }
 
@@ -606,15 +609,114 @@ export function maskPhone(phone: string): string {
   return `${clean.slice(0, 4)}-***-****`;
 }
 
-export function maskGraduateForEmployerPreview(profile: GraduateProfile): GraduateProfile | null {
+const MASKED_TEXT_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
+const MASKED_TEXT_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()]+/gi;
+const MASKED_TEXT_PHONE_RE =
+  /(?:\+?6?0[\s-]?)?0?1[0-9][\s-]?\d{3,4}[\s-]?\d{4}\b|\b\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b/g;
+
+export function scrubContactInfoFromText(raw: string | null | undefined): string {
+  if (!raw || typeof raw !== 'string') return '';
+  return raw
+    .replace(MASKED_TEXT_EMAIL_RE, '[redacted-email]')
+    .replace(MASKED_TEXT_URL_RE, '[redacted-link]')
+    .replace(MASKED_TEXT_PHONE_RE, '[redacted-phone]');
+}
+
+export interface EmployerMaskedGraduatePreview {
+  id: string;
+  full_name: string;
+  email: string;
+  phone: string;
+  portfolio_url: '';
+  institution: string;
+  faculty: string;
+  qualification_level: QualificationLevel;
+  programme: string;
+  graduation_year: number | null;
+  transcript_status: TranscriptStatus;
+  technical_skills: string[];
+  practical_skills: string[];
+  soft_skills: string[];
+  fyp_title: string;
+  certifications: string[];
+  employment_status: EmploymentStatus;
+  preferred_field: string;
+  preferred_location: string;
+  availability: string;
+  experience_years: string;
+  expected_salary_rm: number | null;
+  languages: string[];
+  employer_preview_consent: true;
+  is_masked_preview: true;
+  academic_stage?: string | null;
+  opportunity_preference?: string | null;
+  headline?: string;
+}
+
+/**
+ * Constructs an employer masked discovery preview using an explicit allowlist ONLY.
+ * Never spreads database rows, omits direct/private/unnecessary free-text and nested
+ * fields, masks email/phone, blanks portfolio_url, and scrubs embedded contact info.
+ */
+export function maskGraduateForEmployerPreview(
+  profile: GraduateProfile & {
+    academic_stage?: string | null;
+    opportunity_preference?: string | null;
+    headline?: string;
+  }
+): EmployerMaskedGraduatePreview | null {
   if (!profile.employer_preview_consent) return null;
-  return {
-    ...profile,
+
+  const preview: EmployerMaskedGraduatePreview = {
+    id: String(profile.id || ''),
+    full_name: String(profile.full_name || ''),
     email: maskEmail(profile.email),
     phone: maskPhone(profile.phone),
     portfolio_url: '',
+    institution: String(profile.institution || ''),
+    faculty: String(profile.faculty || ''),
+    qualification_level: (profile.qualification_level || '') as QualificationLevel,
+    programme: String(profile.programme || ''),
+    graduation_year:
+      typeof profile.graduation_year === 'number' ? profile.graduation_year : null,
+    transcript_status: (profile.transcript_status || '') as TranscriptStatus,
+    technical_skills: normalizeDisplayStringList(profile.technical_skills).map(
+      scrubContactInfoFromText
+    ),
+    practical_skills: normalizeDisplayStringList(profile.practical_skills).map(
+      scrubContactInfoFromText
+    ),
+    soft_skills: normalizeDisplayStringList(profile.soft_skills).map(scrubContactInfoFromText),
+    fyp_title: scrubContactInfoFromText(profile.fyp_title),
+    certifications: normalizeDisplayStringList(profile.certifications).map(
+      scrubContactInfoFromText
+    ),
+    employment_status: (profile.employment_status || '') as EmploymentStatus,
+    preferred_field: scrubContactInfoFromText(profile.preferred_field),
+    preferred_location: String(profile.preferred_location || ''),
+    availability: String(profile.availability || ''),
+    experience_years: String(profile.experience_years || ''),
+    expected_salary_rm:
+      typeof profile.expected_salary_rm === 'number' ? profile.expected_salary_rm : null,
+    languages: normalizeDisplayStringList(profile.languages),
+    employer_preview_consent: true,
     is_masked_preview: true,
   };
+
+  if (typeof profile.academic_stage === 'string' && profile.academic_stage.trim()) {
+    preview.academic_stage = profile.academic_stage.trim();
+  }
+  if (
+    typeof profile.opportunity_preference === 'string' &&
+    profile.opportunity_preference.trim()
+  ) {
+    preview.opportunity_preference = profile.opportunity_preference.trim();
+  }
+  if (typeof profile.headline === 'string' && profile.headline.trim()) {
+    preview.headline = scrubContactInfoFromText(profile.headline.trim());
+  }
+
+  return preview;
 }
 
 export function isProfileRequiringUpdate(profile: GraduateProfile, nowMs = Date.now()): boolean {
@@ -733,12 +835,17 @@ export function computeAnalytics(
 
 /**
  * Prevents spreadsheet formula injection (CSV/Excel DDE) by neutralizing cells starting
- * with =, +, -, @, tab, or carriage return.
+ * with =, +, -, @, tab, carriage return, or leading whitespace preceding formula characters.
+ * Preserves RFC 4180 CSV escaping for commas, quotes, and line breaks without mutating DB values.
  */
 export function sanitizeCsvCell(raw: unknown): string {
   const str = raw === null || raw === undefined ? '' : String(raw);
-  const cleaned = str.replace(/\r?\n/g, ' ').trim();
-  const neutralized = /^[=+\-@\t\r]/.test(cleaned) ? `'${cleaned}` : cleaned;
+  const hasLeadingFormulaOrControl = /^[\t\r]|^\s*[=+\-@]/.test(str);
+  const cleaned = str.replace(/\r\n|\r|\n/g, ' ').trim();
+  const neutralized =
+    hasLeadingFormulaOrControl || /^[=+\-@\t\r]/.test(cleaned)
+      ? `'${cleaned}`
+      : cleaned;
   if (/[",]/.test(neutralized)) {
     return `"${neutralized.replace(/"/g, '""')}"`;
   }

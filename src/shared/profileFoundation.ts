@@ -2165,7 +2165,7 @@ export function normalizeProfileForResume(
 
   // 2. Work experiences + legacy internship deduplication
   const structuredExperiences: WorkExperienceEntry[] = Array.isArray(profile.work_experiences)
-    ? profile.work_experiences.map((exp) => ({ ...exp, highlights: [...(exp.highlights || [])] }))
+    ? profile.work_experiences.map((exp) => serializeWorkExperienceItem(exp))
     : [];
 
   const legacyOrg = (profile.internship_org || '').trim();
@@ -2198,11 +2198,7 @@ export function normalizeProfileForResume(
 
   // 3. Projects + legacy FYP deduplication
   const structuredProjects: ProjectEntry[] = Array.isArray(profile.projects)
-    ? profile.projects.map((p) => ({
-        ...p,
-        technologies: [...(p.technologies || [])],
-        highlights: [...(p.highlights || [])],
-      }))
+    ? profile.projects.map((p) => serializeProjectItem(p))
     : [];
 
   const legacyFypTitle = (profile.fyp_title || '').trim();
@@ -2289,20 +2285,24 @@ export function normalizeProfileForResume(
     portfolio_url: (profile.portfolio_url || '').trim(),
     linkedin_url: (profile.linkedin_url || '').trim(),
     github_url: (profile.github_url || '').trim(),
-    other_links: Array.isArray(profile.other_links) ? [...profile.other_links] : [],
+    other_links: Array.isArray(profile.other_links)
+      ? profile.other_links.map((link) => serializeOtherLinkItem(link))
+      : [],
     career_summary: (profile.career_summary || '').trim(),
     academic_stage: profile.academic_stage ?? null,
     opportunity_preference: profile.opportunity_preference ?? null,
     education,
     work_experiences: structuredExperiences,
     projects: structuredProjects,
-    activities_awards: Array.isArray(profile.activities_awards) ? [...profile.activities_awards] : [],
+    activities_awards: Array.isArray(profile.activities_awards)
+      ? profile.activities_awards.map((act) => serializeActivityAwardItem(act))
+      : [],
     certifications,
     technical_skills: normalizeDisplayStringList(profile.technical_skills),
     practical_skills: normalizeDisplayStringList(profile.practical_skills),
     soft_skills: normalizeDisplayStringList(profile.soft_skills),
     languages: normalizeDisplayStringList(profile.languages),
-    references,
+    references: references.map((ref) => serializeProfessionalReferenceItem(ref)),
     profile_photo_path:
       resumePreferences.show_photo && typeof privateProfile?.profile_photo_path === 'string'
         ? privateProfile.profile_photo_path
@@ -2312,8 +2312,145 @@ export function normalizeProfileForResume(
 }
 
 // ---------------------------------------------------------------------------
-// 7. Explicit Allowlist-Based Role Projection & Private Redaction (Section 14)
+// 7. Explicit Allowlist-Based Role Projection & Nested Redaction (Step 5C.1)
 // ---------------------------------------------------------------------------
+
+export function serializeOtherLinkItem(raw: OtherProfessionalLink): OtherProfessionalLink {
+  return {
+    id: String(raw?.id || ''),
+    label: String(raw?.label || ''),
+    url: String(raw?.url || ''),
+  };
+}
+
+export function serializeAdditionalEducationItem(
+  raw: AdditionalEducationEntry
+): AdditionalEducationEntry {
+  return {
+    id: String(raw?.id || ''),
+    institution: String(raw?.institution || ''),
+    qualification: String(raw?.qualification || ''),
+    programme: String(raw?.programme || ''),
+    start_month: raw?.start_month ?? null,
+    end_month: raw?.end_month ?? null,
+    is_current: Boolean(raw?.is_current),
+    cgpa: typeof raw?.cgpa === 'number' ? raw.cgpa : null,
+    cgpa_scale: typeof raw?.cgpa_scale === 'number' ? raw.cgpa_scale : null,
+    relevant_coursework: normalizeDisplayStringList(raw?.relevant_coursework),
+    academic_honours: String(raw?.academic_honours || ''),
+  };
+}
+
+export function serializeWorkExperienceItem(raw: WorkExperienceEntry): WorkExperienceEntry {
+  return {
+    id: String(raw?.id || ''),
+    organisation: String(raw?.organisation || ''),
+    position: String(raw?.position || ''),
+    experience_type: (raw?.experience_type || 'full_time') as WorkExperienceType,
+    location: String(raw?.location || ''),
+    start_month: String(raw?.start_month || ''),
+    end_month: raw?.end_month ?? null,
+    is_current: Boolean(raw?.is_current),
+    description: String(raw?.description || ''),
+    highlights: normalizeDisplayStringList(raw?.highlights),
+  };
+}
+
+export function serializeProjectItem(raw: ProjectEntry): ProjectEntry {
+  return {
+    id: String(raw?.id || ''),
+    title: String(raw?.title || ''),
+    role: String(raw?.role || ''),
+    category: (raw?.category || 'academic') as ProjectCategory,
+    start_month: raw?.start_month ?? null,
+    end_month: raw?.end_month ?? null,
+    is_ongoing: Boolean(raw?.is_ongoing),
+    description: String(raw?.description || ''),
+    technologies: normalizeDisplayStringList(raw?.technologies),
+    url: String(raw?.url || ''),
+    highlights: normalizeDisplayStringList(raw?.highlights),
+  };
+}
+
+export function serializeActivityAwardItem(raw: ActivityAwardEntry): ActivityAwardEntry {
+  return {
+    id: String(raw?.id || ''),
+    title: String(raw?.title || ''),
+    category: (raw?.category || 'extracurricular') as ActivityAwardCategory,
+    organisation: String(raw?.organisation || ''),
+    role: String(raw?.role || ''),
+    start_month: raw?.start_month ?? null,
+    end_month: raw?.end_month ?? null,
+    is_ongoing: Boolean(raw?.is_ongoing),
+    description: String(raw?.description || ''),
+    achievement: String(raw?.achievement || ''),
+  };
+}
+
+export function serializeDetailedCertificationItem(
+  raw: DetailedCertificationEntry
+): DetailedCertificationEntry {
+  return {
+    id: String(raw?.id || ''),
+    name: String(raw?.name || ''),
+    issuer: String(raw?.issuer || ''),
+    issue_month: raw?.issue_month ?? null,
+    expiry_month: raw?.expiry_month ?? null,
+    credential_id: String(raw?.credential_id || ''),
+    credential_url: String(raw?.credential_url || ''),
+  };
+}
+
+export function serializeProfessionalReferenceItem(
+  raw: ProfessionalReferenceEntry
+): ProfessionalReferenceEntry {
+  return {
+    id: String(raw?.id || ''),
+    name: String(raw?.name || ''),
+    position: String(raw?.position || ''),
+    organisation: String(raw?.organisation || ''),
+    relationship: String(raw?.relationship || ''),
+    email: String(raw?.email || ''),
+    phone: String(raw?.phone || ''),
+    consent_attested: Boolean(raw?.consent_attested),
+    consent_attested_at: raw?.consent_attested_at ?? null,
+  };
+}
+
+function serializeNestedArrayFields(projected: Record<string, unknown>): void {
+  if (Array.isArray(projected.other_links)) {
+    projected.other_links = (projected.other_links as OtherProfessionalLink[])
+      .filter((item) => item && typeof item === 'object')
+      .map(serializeOtherLinkItem);
+  }
+  if (Array.isArray(projected.additional_education)) {
+    projected.additional_education = (projected.additional_education as AdditionalEducationEntry[])
+      .filter((item) => item && typeof item === 'object')
+      .map(serializeAdditionalEducationItem);
+  }
+  if (Array.isArray(projected.work_experiences)) {
+    projected.work_experiences = (projected.work_experiences as WorkExperienceEntry[])
+      .filter((item) => item && typeof item === 'object')
+      .map(serializeWorkExperienceItem);
+  }
+  if (Array.isArray(projected.projects)) {
+    projected.projects = (projected.projects as ProjectEntry[])
+      .filter((item) => item && typeof item === 'object')
+      .map(serializeProjectItem);
+  }
+  if (Array.isArray(projected.activities_awards)) {
+    projected.activities_awards = (projected.activities_awards as ActivityAwardEntry[])
+      .filter((item) => item && typeof item === 'object')
+      .map(serializeActivityAwardItem);
+  }
+  if (Array.isArray(projected.detailed_certifications)) {
+    projected.detailed_certifications = (
+      projected.detailed_certifications as DetailedCertificationEntry[]
+    )
+      .filter((item) => item && typeof item === 'object')
+      .map(serializeDetailedCertificationItem);
+  }
+}
 
 function pickAllowedKeys<T extends Record<string, unknown>>(
   source: T,
@@ -2330,11 +2467,12 @@ function pickAllowedKeys<T extends Record<string, unknown>>(
 
 const EMBEDDED_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
 const EMBEDDED_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()]+/gi;
-const EMBEDDED_PHONE_RE = /(?:\+?6?0[\s-]?)?0?1[0-9][\s-]?\d{3,4}[\s-]?\d{4}\b|\b\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b/g;
+const EMBEDDED_PHONE_RE =
+  /(?:\+?6?0[\s-]?)?0?1[0-9][\s-]?\d{3,4}[\s-]?\d{4}\b|\b\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b/g;
 
 /**
  * Strips accidental embedded contact details (emails, phone numbers) and external
- * URLs from nested free-text fields before returning a masked employer preview.
+ * URLs from free-text fields before returning a masked employer preview.
  */
 export function redactNestedTextForEmployerMasked(raw: string): string {
   if (!raw) return '';
@@ -2345,61 +2483,95 @@ export function redactNestedTextForEmployerMasked(raw: string): string {
 }
 
 /**
- * Explicitly redacts sensitive nested properties inside structured JSONB arrays
- * (`projects`, `activities_awards`, `detailed_certifications`) for masked employer
- * previews (Section 18). Top-level allowlists alone are NOT sufficient because
- * nested JSONB objects may carry direct URLs, credential IDs, or contact strings.
+ * Explicitly constructs redacted nested JSONB arrays (`projects`, `activities_awards`,
+ * `detailed_certifications`) and scrubs permitted free-text fields for masked employer
+ * previews using strict field allowlists (ZERO object spreading so unexpected future
+ * nested properties are always dropped).
  */
 export function redactStructuredFieldsForEmployerMasked(
   maskedRecord: Record<string, unknown>
 ): Record<string, unknown> {
-  const out: Record<string, unknown> = { ...maskedRecord };
+  const out = pickAllowedKeys(maskedRecord, EMPLOYER_MASKED_PROFILE_ALLOWLIST);
 
   if (Array.isArray(out.projects)) {
-    out.projects = (out.projects as ProjectEntry[]).map((project) => ({
-      ...project,
-      description: redactNestedTextForEmployerMasked(project.description || ''),
-      highlights: Array.isArray(project.highlights)
-        ? project.highlights.map((h) => redactNestedTextForEmployerMasked(String(h)))
-        : [],
-      // Direct project/repository URLs can identify the candidate and are stripped in masked previews
-      url: '',
-    }));
+    out.projects = (out.projects as ProjectEntry[])
+      .filter((project) => project && typeof project === 'object')
+      .map((project) => ({
+        id: String(project.id || ''),
+        title: redactNestedTextForEmployerMasked(String(project.title || '')),
+        role: redactNestedTextForEmployerMasked(String(project.role || '')),
+        category: (project.category || 'academic') as ProjectCategory,
+        start_month: project.start_month ?? null,
+        end_month: project.end_month ?? null,
+        is_ongoing: Boolean(project.is_ongoing),
+        description: redactNestedTextForEmployerMasked(String(project.description || '')),
+        technologies: normalizeDisplayStringList(project.technologies).map(
+          redactNestedTextForEmployerMasked
+        ),
+        // Direct project/repository URLs can identify the candidate and are stripped in masked previews
+        url: '',
+        highlights: Array.isArray(project.highlights)
+          ? project.highlights.map((h) => redactNestedTextForEmployerMasked(String(h)))
+          : [],
+      }));
   }
 
   if (Array.isArray(out.activities_awards)) {
-    out.activities_awards = (out.activities_awards as ActivityAwardEntry[]).map((act) => ({
-      ...act,
-      description: redactNestedTextForEmployerMasked(act.description || ''),
-      achievement: redactNestedTextForEmployerMasked(act.achievement || ''),
-    }));
+    out.activities_awards = (out.activities_awards as ActivityAwardEntry[])
+      .filter((act) => act && typeof act === 'object')
+      .map((act) => ({
+        id: String(act.id || ''),
+        title: redactNestedTextForEmployerMasked(String(act.title || '')),
+        category: (act.category || 'extracurricular') as ActivityAwardCategory,
+        organisation: redactNestedTextForEmployerMasked(String(act.organisation || '')),
+        role: redactNestedTextForEmployerMasked(String(act.role || '')),
+        start_month: act.start_month ?? null,
+        end_month: act.end_month ?? null,
+        is_ongoing: Boolean(act.is_ongoing),
+        description: redactNestedTextForEmployerMasked(String(act.description || '')),
+        achievement: redactNestedTextForEmployerMasked(String(act.achievement || '')),
+      }));
   }
 
   if (Array.isArray(out.detailed_certifications)) {
-    out.detailed_certifications = (out.detailed_certifications as DetailedCertificationEntry[]).map(
-      (cert) => ({
-        ...cert,
+    out.detailed_certifications = (out.detailed_certifications as DetailedCertificationEntry[])
+      .filter((cert) => cert && typeof cert === 'object')
+      .map((cert) => ({
+        id: String(cert.id || ''),
+        name: redactNestedTextForEmployerMasked(String(cert.name || '')),
+        issuer: redactNestedTextForEmployerMasked(String(cert.issuer || '')),
+        issue_month: cert.issue_month ?? null,
+        expiry_month: cert.expiry_month ?? null,
         // Credential IDs and verification URLs can expose candidate identity/accounts
         credential_id: '',
         credential_url: '',
-      })
-    );
+      }));
   }
 
-  if (typeof out.headline === 'string') {
-    out.headline = redactNestedTextForEmployerMasked(out.headline);
+  for (const textKey of [
+    'headline',
+    'career_summary',
+    'fyp_title',
+    'fyp_summary',
+    'internship_summary',
+    'preferred_field',
+  ] as const) {
+    if (typeof out[textKey] === 'string') {
+      out[textKey] = redactNestedTextForEmployerMasked(out[textKey] as string);
+    }
   }
 
   return out;
 }
 
 /**
- * Projects a graduate profile using strict role-specific field allowlists.
+ * Projects a graduate profile using strict role-specific field allowlists at both
+ * top-level and nested-object levels.
  * - Unauthenticated ('public') callers receive `null`.
  * - 'employer_masked' requires `employer_preview_consent === true`, excludes direct
  *   contact/social links/current_location, excludes CGPA/additional_education/
  *   work_experiences (which require additional consent or an authorised referral),
- *   applies nested JSONB redaction, and masks email & phone.
+ *   applies explicit nested JSONB allowlisting & redaction, and masks email & phone.
  * - Non-owner callers NEVER receive `professional_references`, `profile_photo_path`,
  *   or `resume_preferences`, even if accidentally attached to an input object.
  */
@@ -2414,15 +2586,21 @@ export function projectProfileForRole(
   const record = profile as unknown as Record<string, unknown>;
 
   if (viewerRole === 'owner') {
-    return pickAllowedKeys(record, OWNER_PROFILE_ALLOWLIST);
+    const projected = pickAllowedKeys(record, OWNER_PROFILE_ALLOWLIST);
+    serializeNestedArrayFields(projected);
+    return projected;
   }
 
   if (viewerRole === 'cedec_admin') {
-    return pickAllowedKeys(record, CEDEC_PROFILE_ALLOWLIST);
+    const projected = pickAllowedKeys(record, CEDEC_PROFILE_ALLOWLIST);
+    serializeNestedArrayFields(projected);
+    return projected;
   }
 
   if (viewerRole === 'employer_referral') {
-    return pickAllowedKeys(record, EMPLOYER_REFERRAL_PROFILE_ALLOWLIST);
+    const projected = pickAllowedKeys(record, EMPLOYER_REFERRAL_PROFILE_ALLOWLIST);
+    serializeNestedArrayFields(projected);
+    return projected;
   }
 
   // employer_masked
@@ -2440,8 +2618,10 @@ export function projectProfileForRole(
 }
 
 /**
- * Redacts private profile data for any non-owner role; returns safe normalised
- * private record strictly for the authenticated profile owner.
+ * Internal server-side private profile projection strictly for the authenticated
+ * graduate owner (explicit field allowlists, zero object spreading).
+ * Note: Browser API responses MUST use `serializePrivateProfileForOwnerClient` so
+ * raw `profile_photo_path` storage paths are NEVER returned to browser clients.
  */
 export function projectPrivateProfileForOwner(
   privateProfile: GraduatePrivateProfile | null | undefined,
@@ -2455,13 +2635,15 @@ export function projectPrivateProfileForOwner(
     return null;
   }
   return {
-    graduate_id: privateProfile.graduate_id,
-    user_id: privateProfile.user_id,
+    graduate_id: String(privateProfile.graduate_id || ''),
+    user_id: String(privateProfile.user_id || ''),
     professional_references: Array.isArray(privateProfile.professional_references)
-      ? privateProfile.professional_references.map((r) => ({ ...r }))
+      ? privateProfile.professional_references
+          .filter((r) => r && typeof r === 'object')
+          .map(serializeProfessionalReferenceItem)
       : [],
     profile_photo_path: privateProfile.profile_photo_path ?? null,
     resume_preferences: normalizeResumePreferences(privateProfile.resume_preferences),
-    updated_at: privateProfile.updated_at,
+    updated_at: String(privateProfile.updated_at || ''),
   };
 }

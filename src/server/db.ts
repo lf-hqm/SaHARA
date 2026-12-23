@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
+import type { GraduatePrivateProfile } from '../shared/profileContracts.ts';
 import type {
   Company,
   DatabaseHealthStatus,
@@ -894,6 +895,65 @@ export async function checkDatabaseHealth(
   };
 }
 
+// Explicit PostgREST column selections (Step 5C.1): replaces unrestricted `select=*`
+// so newly added or private columns are never pulled into unrelated operational queries.
+export const USER_AUTH_COLUMNS =
+  'id,email,password_hash,full_name,role,company_id,pdpa_consent,pdpa_consent_at,created_at';
+
+export const USER_PUBLIC_COLUMNS =
+  'id,email,full_name,role,company_id,pdpa_consent,pdpa_consent_at,created_at';
+
+export const GRADUATE_LEGACY_COLUMNS = [
+  'id',
+  'user_id',
+  'full_name',
+  'email',
+  'phone',
+  'institution',
+  'faculty',
+  'qualification_level',
+  'programme',
+  'graduation_year',
+  'transcript_status',
+  'technical_skills',
+  'practical_skills',
+  'soft_skills',
+  'fyp_title',
+  'fyp_summary',
+  'fyp_not_applicable',
+  'internship_org',
+  'internship_role',
+  'internship_summary',
+  'internship_not_applicable',
+  'certifications',
+  'employment_status',
+  'employment_status_updated_at',
+  'preferred_field',
+  'preferred_location',
+  'availability',
+  'experience_years',
+  'expected_salary_rm',
+  'languages',
+  'portfolio_url',
+  'career_summary',
+  'account_consent',
+  'employer_preview_consent',
+  'completion_score',
+  'updated_at',
+].join(',');
+
+export const COMPANY_COLUMNS =
+  'id,name,industry_sector,location,contact_person,contact_email,contact_phone,verification_status,loi_reference,background_checked,safety_scope_notes,reviewed_by,reviewed_at,revocation_reason,created_at';
+
+export const REFERRAL_COLUMNS =
+  'id,graduate_id,company_id,recommended_position,status,cedec_notes,employer_notes,referred_by,referred_at,updated_at';
+
+export const EMPLOYER_DEMAND_COLUMNS =
+  'id,company_id,company_name,job_title,headcount,required_qualification,technical_skills,expected_intake_date,salary_range,language_requirements,additional_notes,status,created_at';
+
+export const GRADUATE_PRIVATE_PROFILE_COLUMNS =
+  'graduate_id,user_id,professional_references,profile_photo_path,resume_preferences,updated_at';
+
 export const db = {
   // ---- USERS ----
   async findUserByEmail(email: string): Promise<StoredUser | null> {
@@ -901,22 +961,34 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<StoredUser[]>('users', {
-        query: `email=eq.${encodeURIComponent(normalized)}&select=*&limit=1`,
+        query: `email=eq.${encodeURIComponent(normalized)}&select=${USER_AUTH_COLUMNS}&limit=1`,
       });
       return rows[0] || null;
     }
     return active.store.users.find((u) => u.email.toLowerCase() === normalized) || null;
   },
 
-  async findUserById(id: string): Promise<StoredUser | null> {
+  async findUserById(id: string): Promise<Omit<StoredUser, 'password_hash'> | null> {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
-      const rows = await supabaseFetch<StoredUser[]>('users', {
-        query: `id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
+      const rows = await supabaseFetch<Array<Omit<StoredUser, 'password_hash'>>>('users', {
+        query: `id=eq.${encodeURIComponent(id)}&select=${USER_PUBLIC_COLUMNS}&limit=1`,
       });
       return rows[0] || null;
     }
-    return active.store.users.find((u) => u.id === id) || null;
+    const found = active.store.users.find((u) => u.id === id);
+    if (!found) return null;
+    return {
+      id: found.id,
+      email: found.email,
+      full_name: found.full_name,
+      role: found.role,
+      company_id: found.company_id,
+      pdpa_consent: found.pdpa_consent,
+      pdpa_consent_at: found.pdpa_consent_at,
+      created_at: found.created_at,
+      is_demo: found.is_demo,
+    };
   },
 
   async countUsersByRole(role: UserRole): Promise<number> {
@@ -936,10 +1008,11 @@ export const db = {
       const { is_demo: _ignored, ...dbUser } = user;
       const rows = await supabaseFetch<StoredUser[]>('users', {
         method: 'POST',
+        query: `select=${USER_PUBLIC_COLUMNS}`,
         body: dbUser,
         prefer: 'return=representation',
       });
-      return rows[0] || user;
+      return rows[0] ? { ...user, ...rows[0] } : user;
     }
     if (active.store.users.some((u) => u.email.toLowerCase() === user.email.toLowerCase())) {
       throw new DuplicateRecordError('An account with this email already exists.');
@@ -965,6 +1038,7 @@ export const db = {
    * Uses the PostgreSQL `register_graduate_atomic` transactional RPC when installed;
    * otherwise executes user + profile writes with guaranteed compensating rollback
    * so failed profile creation can never leave an orphaned user account.
+   * Never auto-creates `graduate_private_profiles` rows.
    */
   async registerGraduateAtomically(
     user: StoredUser,
@@ -1041,7 +1115,10 @@ export const db = {
       try {
         await db.deleteUserById(createdUser.id);
       } catch (rollbackErr) {
-        console.error('[SaHARA Registration Rollback Failed]', rollbackErr);
+        console.error(
+          '[SaHARA Registration Rollback Failed]',
+          rollbackErr instanceof Error ? rollbackErr.message : 'Rollback error'
+        );
       }
       throw profileErr;
     }
@@ -1052,7 +1129,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       return await supabaseFetch<GraduateProfile[]>('graduate_profiles', {
-        query: 'select=*&order=updated_at.desc',
+        query: `select=${GRADUATE_LEGACY_COLUMNS}&order=updated_at.desc`,
       });
     }
     return [...active.store.graduates].sort((a, b) =>
@@ -1064,7 +1141,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<GraduateProfile[]>('graduate_profiles', {
-        query: `id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
+        query: `id=eq.${encodeURIComponent(id)}&select=${GRADUATE_LEGACY_COLUMNS}&limit=1`,
       });
       return rows[0] || null;
     }
@@ -1075,7 +1152,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<GraduateProfile[]>('graduate_profiles', {
-        query: `user_id=eq.${encodeURIComponent(userId)}&select=*&limit=1`,
+        query: `user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_LEGACY_COLUMNS}&limit=1`,
       });
       return rows[0] || null;
     }
@@ -1088,7 +1165,7 @@ export const db = {
       const { is_masked_preview: _ignored, ...dbProfile } = profile;
       const rows = await supabaseFetch<GraduateProfile[]>('graduate_profiles', {
         method: 'POST',
-        query: 'on_conflict=user_id',
+        query: `on_conflict=user_id&select=${GRADUATE_LEGACY_COLUMNS}`,
         body: dbProfile,
         prefer: 'resolution=merge-duplicates,return=representation',
       });
@@ -1098,11 +1175,66 @@ export const db = {
       (g) => g.id === profile.id || g.user_id === profile.user_id
     );
     if (idx >= 0) {
-      active.store.graduates[idx] = profile;
+      active.store.graduates[idx] = { ...active.store.graduates[idx], ...profile };
     } else {
       active.store.graduates.push(profile);
     }
-    return profile;
+    return active.store.graduates[idx >= 0 ? idx : active.store.graduates.length - 1];
+  },
+
+  /**
+   * Targeted owner-scoped PATCH for existing graduate legacy profile fields.
+   * Uses PostgREST PATCH scoped by BOTH `id` and `user_id` so existing values in
+   * the 15 Step 5B.2 extended columns are NEVER overwritten with defaults during
+   * unrelated legacy profile updates.
+   */
+  async updateGraduateProfile(
+    id: string,
+    userId: string,
+    patch: Omit<GraduateProfile, 'id' | 'user_id' | 'email' | 'is_masked_preview'>
+  ): Promise<GraduateProfile | null> {
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
+      const rows = await supabaseFetch<GraduateProfile[]>('graduate_profiles', {
+        method: 'PATCH',
+        query: `id=eq.${encodeURIComponent(id)}&user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_LEGACY_COLUMNS}`,
+        body: patch,
+        prefer: 'return=representation',
+      });
+      return rows[0] || null;
+    }
+    const idx = active.store.graduates.findIndex(
+      (g) => g.id === id && g.user_id === userId
+    );
+    if (idx < 0) return null;
+    active.store.graduates[idx] = {
+      ...active.store.graduates[idx],
+      ...patch,
+      id: active.store.graduates[idx].id,
+      user_id: active.store.graduates[idx].user_id,
+      email: active.store.graduates[idx].email,
+    };
+    return active.store.graduates[idx];
+  },
+
+  /**
+   * Internal server-side owner-scoped reader for `public.graduate_private_profiles`.
+   * Prepared and tested in Step 5C.1; MUST NOT be exposed via public HTTP routes
+   * until the approved private-profile implementation stages.
+   */
+  async findPrivateProfileByOwner(
+    graduateId: string,
+    userId: string
+  ): Promise<GraduatePrivateProfile | null> {
+    if (!graduateId || !userId) return null;
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
+      const rows = await supabaseFetch<GraduatePrivateProfile[]>('graduate_private_profiles', {
+        query: `graduate_id=eq.${encodeURIComponent(graduateId)}&user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_PRIVATE_PROFILE_COLUMNS}&limit=1`,
+      });
+      return rows[0] || null;
+    }
+    return null;
   },
 
   // ---- COMPANIES ----
@@ -1110,7 +1242,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       return await supabaseFetch<Company[]>('companies', {
-        query: 'select=*&order=created_at.desc',
+        query: `select=${COMPANY_COLUMNS}&order=created_at.desc`,
       });
     }
     return [...active.store.companies].sort((a, b) =>
@@ -1122,7 +1254,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Company[]>('companies', {
-        query: `id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
+        query: `id=eq.${encodeURIComponent(id)}&select=${COMPANY_COLUMNS}&limit=1`,
       });
       return rows[0] || null;
     }
@@ -1134,6 +1266,7 @@ export const db = {
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Company[]>('companies', {
         method: 'POST',
+        query: `select=${COMPANY_COLUMNS}`,
         body: company,
         prefer: 'return=representation',
       });
@@ -1148,7 +1281,7 @@ export const db = {
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Company[]>('companies', {
         method: 'PATCH',
-        query: `id=eq.${encodeURIComponent(id)}`,
+        query: `id=eq.${encodeURIComponent(id)}&select=${COMPANY_COLUMNS}`,
         body: patch,
         prefer: 'return=representation',
       });
@@ -1177,7 +1310,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       return await supabaseFetch<Referral[]>('referrals', {
-        query: 'select=*&order=referred_at.desc',
+        query: `select=${REFERRAL_COLUMNS}&order=referred_at.desc`,
       });
     }
     return [...active.store.referrals].sort((a, b) =>
@@ -1189,7 +1322,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Referral[]>('referrals', {
-        query: `id=eq.${encodeURIComponent(id)}&select=*&limit=1`,
+        query: `id=eq.${encodeURIComponent(id)}&select=${REFERRAL_COLUMNS}&limit=1`,
       });
       return rows[0] || null;
     }
@@ -1213,6 +1346,7 @@ export const db = {
       };
       const rows = await supabaseFetch<Referral[]>('referrals', {
         method: 'POST',
+        query: `select=${REFERRAL_COLUMNS}`,
         body: dbRef,
         prefer: 'return=representation',
       });
@@ -1227,7 +1361,7 @@ export const db = {
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Referral[]>('referrals', {
         method: 'PATCH',
-        query: `id=eq.${encodeURIComponent(id)}`,
+        query: `id=eq.${encodeURIComponent(id)}&select=${REFERRAL_COLUMNS}`,
         body: patch,
         prefer: 'return=representation',
       });
@@ -1244,7 +1378,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       return await supabaseFetch<EmployerDemand[]>('employer_demands', {
-        query: 'select=*&order=created_at.desc',
+        query: `select=${EMPLOYER_DEMAND_COLUMNS}&order=created_at.desc`,
       });
     }
     return [...active.store.demands].sort((a, b) =>
@@ -1257,6 +1391,7 @@ export const db = {
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<EmployerDemand[]>('employer_demands', {
         method: 'POST',
+        query: `select=${EMPLOYER_DEMAND_COLUMNS}`,
         body: demand,
         prefer: 'return=representation',
       });
@@ -1271,7 +1406,7 @@ export const db = {
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<EmployerDemand[]>('employer_demands', {
         method: 'PATCH',
-        query: `id=eq.${encodeURIComponent(id)}`,
+        query: `id=eq.${encodeURIComponent(id)}&select=${EMPLOYER_DEMAND_COLUMNS}`,
         body: patch,
         prefer: 'return=representation',
       });

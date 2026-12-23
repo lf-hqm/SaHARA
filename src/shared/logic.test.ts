@@ -906,5 +906,122 @@ test('FIX-08: Graduate profile payload validation enforces string lengths, array
   );
 });
 
+test('Step 5C.1: canReceiveReferral rejects placeholder LOI values even when marked verified', () => {
+  for (const placeholder of ['', '   ', 'AUTO', 'TBD', 'N/A', 'none', 'test', 'FAKE', 'placeholder', '123']) {
+    assert.equal(
+      canReceiveReferral({
+        verification_status: 'verified',
+        background_checked: true,
+        loi_reference: placeholder,
+      }),
+      false,
+      `Expected placeholder LOI "${placeholder}" to be rejected`
+    );
+  }
+  assert.equal(
+    canReceiveReferral({
+      verification_status: 'verified',
+      background_checked: false,
+      loi_reference: 'UMS-CEDeC-LOI-2026-099',
+    }),
+    false
+  );
+  assert.equal(
+    canReceiveReferral({
+      verification_status: 'verified',
+      background_checked: true,
+      loi_reference: 'UMS-CEDeC-LOI-2026-099',
+    }),
+    true
+  );
+});
+
+test('Step 5C.1: maskGraduateForEmployerPreview enforces explicit allowlist, scrubs free-text contacts, and drops sentinel/extended/private fields', () => {
+  const dirtyRecord = {
+    ...makeSampleGraduate({
+      employer_preview_consent: true,
+      fyp_title: 'Solar Monitoring — email me at secret@gmail.com or +6012-3456789 via https://evil.example.com',
+      preferred_field: 'Power Systems (contact: www.mycv.my / hidden@ums.edu.my)',
+      technical_skills: ['Python', 'Reach 013-8824190'],
+      certifications: ['AWS https://aws.example.com/cert'],
+    }),
+    cgpa: 3.94,
+    cgpa_scale: 4.0,
+    linkedin_url: 'https://linkedin.com/in/sentinel',
+    github_url: 'https://github.com/sentinel',
+    current_location: 'Penampang, Sabah',
+    headline: 'Engineer — call 019-1112222 or mail me@domain.my',
+    professional_references: [{ id: 'ref-1', name: 'Dr. Secret' }],
+    profile_photo_path: 'graduates/grad-1/photo.webp',
+    resume_preferences: { template: 'classic' },
+    future_unknown_column: 'SENTINEL_FUTURE_VALUE',
+  } as GraduateProfile & Record<string, unknown>;
+
+  const masked = maskGraduateForEmployerPreview(dirtyRecord);
+  assert.ok(masked);
+  assert.equal(masked.is_masked_preview, true);
+  assert.equal(masked.portfolio_url, '');
+  assert.equal(masked.email.includes('***@'), true);
+  assert.equal(masked.phone.includes('***'), true);
+
+  // Embedded contact info must be scrubbed from permitted free-text fields
+  const serialized = JSON.stringify(masked);
+  assert.equal(serialized.includes('secret@gmail.com'), false);
+  assert.equal(serialized.includes('6012-3456789'), false);
+  assert.equal(serialized.includes('https://evil.example.com'), false);
+  assert.equal(serialized.includes('www.mycv.my'), false);
+  assert.equal(serialized.includes('hidden@ums.edu.my'), false);
+  assert.equal(serialized.includes('013-8824190'), false);
+  assert.equal(serialized.includes('019-1112222'), false);
+  assert.equal(serialized.includes('me@domain.my'), false);
+
+  // Omitted fields must NOT exist on the masked preview DTO
+  for (const forbiddenKey of [
+    'user_id',
+    'account_consent',
+    'career_summary',
+    'fyp_summary',
+    'internship_org',
+    'internship_role',
+    'internship_summary',
+    'cgpa',
+    'cgpa_scale',
+    'linkedin_url',
+    'github_url',
+    'current_location',
+    'professional_references',
+    'profile_photo_path',
+    'resume_preferences',
+    'future_unknown_column',
+  ]) {
+    assert.equal(forbiddenKey in masked, false, `Unexpected key "${forbiddenKey}" leaked into masked preview`);
+  }
+});
+
+test('Step 5C.1: sanitizeCsvCell neutralizes leading =, +, -, @, tab, CR, and whitespace-prefixed formulas while preserving CSV quoting', () => {
+  assert.equal(sanitizeCsvCell('=1+1'), `'=1+1`);
+  assert.equal(sanitizeCsvCell('+2+3'), `'+2+3`);
+  assert.equal(sanitizeCsvCell('-cmd'), `'-cmd`);
+  assert.equal(sanitizeCsvCell('@SUM(A1:A5)'), `'@SUM(A1:A5)`);
+  assert.equal(sanitizeCsvCell('\t=CMD()'), `'=CMD()`);
+  assert.equal(sanitizeCsvCell('\tHello'), `'Hello`);
+  assert.equal(sanitizeCsvCell('\r=CMD()'), `'=CMD()`);
+  assert.equal(sanitizeCsvCell('   =HYPERLINK("https://evil.test")'), `"'=HYPERLINK(""https://evil.test"")"`);
+  assert.equal(sanitizeCsvCell('  +123'), `'+123`);
+  assert.equal(sanitizeCsvCell('  -123'), `'-123`);
+  assert.equal(sanitizeCsvCell('  @evil'), `'@evil`);
+  // Commas and quotes remain RFC 4180 escaped
+  assert.equal(sanitizeCsvCell('Kota Kinabalu, "Sabah"'), `"Kota Kinabalu, ""Sabah"""`);
+
+  // Original record is never mutated during CSV export
+  const original = makeSampleGraduate({ full_name: '  =IMPORTXML("http://evil")', programme: 'CS, "Honours"' });
+  const beforeName = original.full_name;
+  const csv = buildDeduplicatedGraduatesCsv([original]);
+  assert.equal(original.full_name, beforeName);
+  assert.equal(csv.includes(`"'=IMPORTXML(""http://evil"")"`), true);
+  assert.equal(csv.includes(`"CS, ""Honours"""`), true);
+});
+
+
 
 

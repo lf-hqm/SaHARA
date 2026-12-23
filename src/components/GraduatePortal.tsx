@@ -525,9 +525,37 @@ export function GraduatePortal({
     setProfileFieldErrors({});
     setProfileSaving(true);
     try {
-      const payloadToSave: GraduateProfile = {
-        ...draft,
+      const payloadToSave: Partial<GraduateProfile> = {
+        full_name: draft.full_name,
+        phone: draft.phone,
+        institution: draft.institution,
+        faculty: draft.faculty,
+        qualification_level: draft.qualification_level,
+        programme: draft.programme,
+        graduation_year: draft.graduation_year,
+        transcript_status: draft.transcript_status,
+        technical_skills: draft.technical_skills,
+        practical_skills: draft.practical_skills,
+        soft_skills: draft.soft_skills,
+        fyp_title: draft.fyp_title,
+        fyp_summary: draft.fyp_summary,
+        fyp_not_applicable: draft.fyp_not_applicable,
+        internship_org: draft.internship_org,
+        internship_role: draft.internship_role,
+        internship_summary: draft.internship_summary,
+        internship_not_applicable: draft.internship_not_applicable,
+        certifications: draft.certifications,
+        employment_status: draft.employment_status,
+        preferred_field: draft.preferred_field,
+        preferred_location: draft.preferred_location,
+        availability: draft.availability,
+        experience_years: draft.experience_years,
         expected_salary_rm: salaryInput.trim() === '' ? null : Number(salaryInput.trim()),
+        languages: draft.languages,
+        portfolio_url: draft.portfolio_url,
+        career_summary: draft.career_summary,
+        account_consent: draft.account_consent,
+        employer_preview_consent: draft.employer_preview_consent,
       };
       const saved = await api.updateGraduate(draft.id, payloadToSave);
       setProfile(saved);

@@ -1,0 +1,742 @@
+# SaHARA — Step 5C.1: Backend Privacy Safeguards and Secure Profile Data Handling
+
+Implement Step 5C.1 of the approved SaHARA development roadmap.
+
+This is a focused backend security, privacy, data contract and compatibility implementation. Do not proceed to Step 5C.2 or implement the comprehensive profile editor yet.
+
+## 1. Current project status
+
+SaHARA (Sabah Hiring & Alignment for Ready Academics) is an existing functional web application developed by KiNaTECH.
+
+The following stages have already been completed:
+
+- Step 0: Source code audit.
+- Step 1: Confirm password validation.
+- Step 1.1: Application-wide inline form validation.
+- Step 1.2: Improved login error placement.
+- Step 2: Official social media integration.
+- Step 3: Interactive role-specific onboarding.
+- Step 5A: Graduate profile and resume audit.
+- Step 5B.1: Existing profile improvements.
+- Step 5B.2: Database foundation preparation.
+- Step 5B.3: Database migration, backup, recovery and verification.
+
+Step 4 was intentionally skipped. Do not reintroduce its features.
+
+The live Supabase database has successfully completed the approved security remediation, atomic registration restoration and profile foundation migration.
+
+Database verification results:
+
+- 104/104 live database verification checks passed.
+- 13/13 local functional safety tests passed.
+- All 60 identified excess table privileges were removed.
+- Six application tables are available.
+- The graduate_profiles table contains 51 columns.
+- The graduate_private_profiles table contains six columns.
+- The register_graduate_atomic function is available.
+- The existing three application roles remain unchanged.
+- The final published application health check passed.
+
+Do not rerun any database migration or remediation scripts.
+
+## 2. Mandatory preservation requirements
+
+Preserve all existing functional features, including:
+
+- Landing page design and branding.
+- Existing photographs, illustrations and animations.
+- Responsive layouts.
+- English and Bahasa Melayu language support.
+- Graduate/Student, CEDeC Officer and Employer dashboards.
+- Existing navigation and dashboard structure.
+- Registration and authentication workflows.
+- Confirm password validation.
+- Inline field validation.
+- Login error placement.
+- Interactive onboarding.
+- Official social media links.
+- Existing matching and referral workflows.
+- Existing resume preview and browser printing.
+- Existing CSV exports, subject to privacy safeguards.
+- Demo workspace isolation and expiration.
+- Existing Supabase integration.
+- Existing health endpoint behaviour.
+
+Preserve the existing SaHARA visual identity:
+
+- Navy: #0D2942
+- Teal: #008278
+- Gold: #FFBF24
+- White backgrounds and existing complementary colours.
+- Tagline: “Local Talent. Connected Opportunities. Stronger Sabah.”
+
+Preserve the internal role identifiers:
+
+- graduate
+- cedec_admin
+- employer
+
+Preserve the user-facing Graduate/Student and Graduan/Pelajar terminology.
+
+Do not introduce Super Admin, new institutional roles, account approval workflows or other skipped Step 4 features.
+
+Do not redesign the website or perform unrelated refactoring.
+
+## 3. Inspect the current source code before implementation
+
+Review the actual current repository rather than assuming that previous line numbers or filenames remain unchanged.
+
+Inspect relevant files, including where available:
+
+- server.ts
+- src/server/db.ts
+- src/server/provision.ts
+- src/shared/profileContracts.ts
+- src/shared/profileFoundation.ts
+- src/shared/profileFoundation.test.ts
+- Existing authentication middleware.
+- Existing profile validation utilities.
+- Existing API routes.
+- Existing employer and CEDeC data access functions.
+- Existing demo workspace implementation.
+- Existing CSV export functions.
+- Existing frontend API consumers.
+- Existing automated tests.
+
+Identify every route and function that retrieves, transforms, returns, exports or logs graduate/student information.
+
+Specifically identify:
+
+- SELECT * or PostgREST select=* queries.
+- Raw database row serialization.
+- Object spreading of database records.
+- Nested JSON object spreading.
+- Employer preview masking.
+- Employer referral detail responses.
+- Graduate profile detail responses.
+- CEDeC profile list and detail responses.
+- Registration responses.
+- Authentication responses.
+- CSV export generation.
+- Analytics responses.
+- Error responses and application logging.
+- Demo equivalents of real database operations.
+
+Document the identified exposure paths before modifying them.
+
+## 4. Implement explicit role-specific response contracts
+
+Introduce or complete explicit data transfer objects (DTOs) and response serialization functions.
+
+Use existing shared profile contracts and privacy utilities wherever appropriate.
+
+Do not create duplicate, conflicting validation systems.
+
+Define separate response contracts for:
+
+1. Graduate/student own profile.
+2. CEDeC authorised graduate profile.
+3. Employer masked graduate preview.
+4. Employer authorised referred graduate details.
+5. Graduate referral summaries.
+6. Employer referral summaries.
+7. CEDeC referral summaries.
+8. Authentication and registration responses.
+9. CSV export records.
+10. Analytics and aggregate responses.
+
+Every externally returned profile object must be constructed using explicit permitted fields.
+
+Do not return an unrestricted database row.
+
+Do not rely solely on removing known sensitive properties from a copied object.
+
+Do not use patterns equivalent to:
+
+return { ...databaseRow };
+
+or:
+
+return {
+  ...graduateProfile,
+  email: "",
+  phone: ""
+};
+
+for restricted responses.
+
+These patterns are unsafe because future database columns may be exposed automatically.
+
+Explicitly allow permitted fields at both the top-level and nested-object levels.
+
+Unknown fields must never become externally visible simply because they exist in the database.
+
+Where practical, replace unrestricted database selections with explicit column selections appropriate to the operation.
+
+Where internal unrestricted selections are genuinely necessary, document the reason and ensure the results cannot bypass the appropriate response serializer.
+
+Preserve the existing frontend response shape where it is safe to do so. If a restricted field must be removed, make the smallest necessary frontend compatibility adjustment.
+
+Do not rely on frontend hiding, CSS, disabled buttons or conditional rendering as security controls.
+
+## 5. Employer masked preview safeguards
+
+Employers must only receive graduate/student previews permitted by the existing consent and authorisation rules.
+
+Preserve and enforce the current employer_preview_consent requirements.
+
+Do not weaken existing company verification, background check, LOI or referral restrictions.
+
+Use an explicit masked preview allowlist containing only the information genuinely required for existing candidate discovery and matching.
+
+Suitable information may include, subject to existing permissions:
+
+- Candidate identifier required for the workflow.
+- Existing permitted display identity.
+- Institution.
+- Programme.
+- Qualification.
+- Graduation year.
+- Academic stage.
+- Opportunity preference.
+- Technical skills.
+- Practical skills.
+- Soft skills.
+- Languages.
+- General availability.
+- Existing permitted employment information.
+- General professional headline after sanitisation.
+
+Do not automatically include:
+
+- Email addresses.
+- Phone numbers.
+- Personal contact details.
+- LinkedIn URLs.
+- GitHub URLs.
+- Portfolio URLs.
+- Additional external links.
+- CGPA or CGPA scale.
+- Full education history.
+- Full work experience history.
+- Professional references.
+- Reference contact details.
+- Profile photo storage paths.
+- Signed storage URLs.
+- Resume preferences.
+- Internal ownership information.
+- Authentication information.
+- Private account information.
+
+Preserve the existing approved identity masking behaviour. Do not introduce additional identifying information.
+
+Apply appropriate sanitisation to any permitted free-text field that may contain embedded personal contact information.
+
+Where a nested field is unnecessary for candidate discovery, omit it entirely rather than attempting to expose and redact it.
+
+Apply privacy filtering to every relevant employer response, including search results, matching results, candidate detail responses and nested referral objects.
+
+## 6. Employer referred graduate details
+
+Maintain the existing referral-based access model.
+
+Before disclosing any authorised graduate contact information, verify on the server:
+
+- The requester is an authenticated employer.
+- The requester belongs to the relevant company.
+- The company is currently verified.
+- The company has passed the required background checks.
+- The company has the required valid LOI information under the existing rules.
+- A valid referral exists for the graduate and the requesting company.
+- The applicable graduate consent requirements are satisfied.
+
+Do not trust company IDs or role identifiers supplied by the client.
+
+Use the authenticated account and authoritative database records.
+
+A referral belonging to another company must not grant access.
+
+Revoked or unverified companies must not receive restricted contact information.
+
+An employer must not bypass these restrictions by requesting a graduate ID directly.
+
+Re-evaluate applicable consent and company verification conditions when restricted information is requested. Do not assume that a previously authorised response remains authorised indefinitely.
+
+Preserve the existing legitimate referred-candidate workflow.
+
+Do not automatically expand referred-candidate access to newly added sensitive fields.
+
+Professional references, private photo paths and resume preferences must remain private even when a referral exists.
+
+## 7. Graduate/student ownership enforcement
+
+Graduate/student accounts must only retrieve and modify their own private profile information.
+
+Resolve ownership using the authenticated user identity and the corresponding graduate_profiles record.
+
+Do not trust client-supplied user_id or graduate_id values as proof of ownership.
+
+Enforce ownership on the server for all relevant GET, PUT, PATCH and other profile operations.
+
+Preserve the owner-only profile editing rules introduced in Step 5B.1.
+
+Do not allow employers or CEDeC officers to modify a graduate's personal profile through the graduate self-service editing endpoints.
+
+Reject attempts to modify protected fields such as:
+
+- id
+- user_id
+- role
+- company_id
+- password_hash
+- completion_score
+- Server-managed timestamps.
+- Internal storage paths.
+- Server-managed consent evidence.
+- Other protected ownership or authentication properties.
+
+Do not allow mass assignment of arbitrary request-body properties.
+
+Continue using server-side validation and completion-score calculation.
+
+Preserve legitimate existing consent update operations through their authorised and validated workflows.
+
+Do not allow a generic profile update to fabricate consent evidence or override server-managed consent timestamps.
+
+## 8. CEDeC officer access
+
+Preserve legitimate existing CEDeC officer workflows, including:
+
+- Graduate/student management.
+- Candidate review.
+- Matching.
+- Referrals.
+- Existing authorised contact access.
+- Existing permitted CSV exports.
+- Existing aggregate analytics.
+
+Use explicit CEDeC response contracts.
+
+Do not expose private resume preferences, professional reference records, internal photo storage paths or authentication information.
+
+Do not implement institution-based tenancy or new institution tables in this step.
+
+The existing CEDeC institutional scoping limitation must be documented as an outstanding architectural limitation rather than silently introducing Step 4 functionality.
+
+Do not claim that institution-level isolation has been implemented.
+
+## 9. Private profile table protection
+
+The following table has already been installed:
+
+public.graduate_private_profiles
+
+Existing columns:
+
+- graduate_id
+- user_id
+- professional_references
+- profile_photo_path
+- resume_preferences
+- updated_at
+
+The table already has:
+
+- Row Level Security enabled.
+- Ownership constraints.
+- A composite graduate ownership foreign key.
+- Restricted database privileges.
+- Required service-role CRUD permissions.
+
+Do not modify its database structure, policies or grants.
+
+Because the backend uses privileged server-side database access, database RLS alone is not sufficient to enforce application-level user ownership.
+
+Implement reusable server-side ownership and serialization safeguards for future private profile operations.
+
+Do not expose raw private profile rows to employers, CEDeC officers, public routes or unauthorised users.
+
+Do not expose raw profile_photo_path values to browser clients, including the profile owner.
+
+Do not create public storage buckets or generate signed photo URLs in this step.
+
+Do not activate professional reference editing, photo uploads or resume preference editing yet.
+
+Private profile helper functions may be prepared and tested, but new public-facing read/write endpoints for these features must remain inactive until their respective approved implementation stages.
+
+Do not automatically create private profile records during existing registration or profile updates.
+
+## 10. New graduate profile fields
+
+The following 15 columns are already available in the live database:
+
+- academic_stage
+- opportunity_preference
+- expected_graduation_month
+- cgpa
+- cgpa_scale
+- headline
+- current_location
+- linkedin_url
+- github_url
+- other_links
+- additional_education
+- work_experiences
+- projects
+- activities_awards
+- detailed_certifications
+
+Reuse the existing profileContracts.ts and profileFoundation.ts definitions.
+
+Verify compatibility with the installed schema.
+
+Do not invent alternative field names, enum values or data structures.
+
+Do not activate new profile editing fields in this step.
+
+Keep new extended-profile writes disabled until Step 5C.2 is approved and implemented.
+
+Ensure that extended-profile writes cannot be activated by manually submitting the new fields to existing registration or profile update endpoints.
+
+Do not automatically populate or classify existing graduate records.
+
+Do not overwrite existing values with defaults during unrelated profile updates.
+
+Maintain backward compatibility with existing graduate records and existing demo fixtures.
+
+Preserve the existing completion-score calculation. Do not change its weighting or introduce new mandatory completion requirements.
+
+## 11. Nested data privacy
+
+Explicitly inspect nested structures, including:
+
+- Additional education.
+- Work experiences.
+- Projects.
+- Activities and awards.
+- Detailed certifications.
+- Additional links.
+- Professional references.
+- Resume preferences.
+
+Do not pass nested objects through unrestricted object spreading.
+
+Ensure restricted responses cannot expose:
+
+- Embedded email addresses.
+- Embedded telephone numbers.
+- External contact links.
+- Credential identifiers.
+- Private document URLs.
+- Internal storage identifiers.
+- Reference contact details.
+- Unexpected nested properties.
+
+Reuse the existing privacy projection and sanitisation utilities where suitable.
+
+Apply them to actual active API responses rather than leaving them as unused helper functions.
+
+Do not destructively sanitise or modify the original owner-controlled database records.
+
+Privacy filtering must occur when constructing restricted responses.
+
+Recognise that pattern-based redaction cannot guarantee detection of every possible identifying detail in arbitrary free text.
+
+Prefer omitting unnecessary free-text fields from restricted responses. Document any remaining limitations.
+
+## 12. CSV exports and analytics
+
+Audit all existing CSV exports.
+
+Use explicit export field allowlists.
+
+Preserve the existing approved CSV structure and legitimate CEDeC workflows wherever possible.
+
+Do not automatically add the 15 new profile fields or private profile information to existing CSV exports.
+
+Prevent spreadsheet formula injection in user-controlled text fields.
+
+Handle potentially dangerous leading characters, including:
+
+- =
+- +
+- -
+- @
+- Tabs and carriage returns.
+- Leading whitespace preceding formula characters.
+
+Preserve correct CSV escaping for commas, quotation marks and line breaks.
+
+Do not modify the original database values when applying CSV export protection.
+
+Ensure analytics endpoints return only the intended aggregates and authorised information.
+
+Do not include raw profile objects in aggregate analytics responses.
+
+Do not introduce additional analytics tracking or external analytics services.
+
+## 13. Demo mode compatibility
+
+Apply equivalent ownership, consent and response filtering rules to demo workspaces.
+
+Preserve:
+
+- Existing three demo roles.
+- Per-visitor workspace isolation.
+- Signed demo session tokens.
+- Existing session expiration.
+- Existing rate limiting.
+- Existing demo exit behaviour.
+- Existing fictional demo records.
+
+Demo operations must never read or write real graduate records.
+
+Real authenticated sessions must never access another visitor's demo workspace.
+
+Do not use the live Supabase database as a fallback for failed demo operations.
+
+Do not expose private synthetic fields simply because the application is operating in demo mode.
+
+Preserve the current in-memory demo architecture and its existing limitations.
+
+Do not replace it with persistent live database storage.
+
+## 14. Authentication and registration compatibility
+
+Preserve the current custom authentication architecture.
+
+Do not migrate to Supabase Auth.
+
+Do not change password hashing, JWT signing, session storage or authentication providers as part of this step.
+
+Preserve the restored register_graduate_atomic integration.
+
+Ensure registration and authentication responses never expose password hashes, secret keys or unnecessary internal authentication fields.
+
+Verify that existing registration requests cannot assign themselves an employer or CEDeC officer role.
+
+Do not broaden any existing fallback registration behaviour.
+
+Do not create real test accounts in the live database.
+
+Use isolated tests, mocks or existing fictional demo workspaces.
+
+Preserve existing authentication error messages, inline validation and bilingual behaviour.
+
+Ensure that database errors returned to clients do not reveal raw database records, credentials, internal query details or stack traces.
+
+Avoid logging passwords, session tokens, private profile records, references or secret keys.
+
+## 15. Security and cost restrictions
+
+Maintain the existing server-side Supabase secret key architecture.
+
+Never expose the Supabase secret key or service-role key to frontend code, browser bundles, logs or API responses.
+
+Do not add new environment variables unless absolutely necessary.
+
+Do not reveal existing environment variable values.
+
+Do not add new paid services.
+
+Do not install unnecessary dependencies.
+
+Do not execute live SQL statements.
+
+Do not create database tables, columns, policies, functions or storage buckets.
+
+Do not modify the existing migration scripts.
+
+Do not perform live database mutations for testing.
+
+Do not automatically publish or deploy the application.
+
+Do not automatically push changes to GitHub.
+
+Keep the implementation compatible with the existing RM0 operating-cost objective.
+
+## 16. Required automated testing
+
+Extend the existing automated test suite.
+
+Test the actual active API serialization and authorisation paths, not only isolated utility functions.
+
+At minimum, verify the following.
+
+### A. Graduate ownership
+
+- A graduate can retrieve their own existing profile.
+- A graduate cannot retrieve another graduate's private profile.
+- A graduate cannot edit another graduate's profile.
+- Protected ownership and authentication fields cannot be overwritten.
+- Unknown request properties cannot be persisted.
+- Extended-profile fields cannot be written through existing endpoints.
+- Legitimate existing profile and consent updates continue to work.
+
+### B. Employer privacy
+
+- Non-consenting graduates are excluded from employer discovery.
+- Masked previews contain only explicitly permitted fields.
+- Newly added sensitive columns are excluded.
+- Unexpected top-level properties are excluded.
+- Unexpected nested properties are excluded.
+- Embedded contact details are excluded from permitted masked text.
+- Employers cannot retrieve another company's referred candidate details.
+- Unverified or revoked companies cannot obtain restricted contact details.
+- Companies without the required background checks or LOI information cannot obtain restricted contact details.
+- Authorised referred-candidate access continues to work.
+- Private profile fields remain excluded even for authorised referrals.
+- Consent withdrawal prevents subsequent restricted disclosure.
+- Client-supplied company IDs cannot override authenticated company ownership.
+
+### C. CEDeC compatibility
+
+- Existing authorised profile review continues to work.
+- Existing matching and referral workflows remain compatible.
+- CEDeC cannot use graduate self-service editing endpoints.
+- Private profile fields remain excluded.
+- Existing authorised CSV exports remain functional.
+
+### D. Private data safeguards
+
+- Incorrect private profile ownership is rejected.
+- Raw storage paths are not returned to browser clients.
+- Professional reference contact details are not disclosed to unauthorised roles.
+- Resume preferences remain private.
+- Password hashes and secret values are never serialized.
+- New private profile endpoints remain inactive.
+
+### E. Demo isolation
+
+- Demo role permissions match the intended real-role restrictions.
+- One demo workspace cannot access another workspace.
+- Demo operations do not access live Supabase records.
+- Existing demo workflows remain functional.
+- Expired or invalidated demo sessions remain rejected.
+
+### F. Regression testing
+
+- Existing registration validation.
+- Existing login validation.
+- Existing profile updates.
+- Existing completion-score calculation.
+- Existing consent handling.
+- Existing referral workflows.
+- Existing CSV exports.
+- Spreadsheet formula injection protection.
+- Existing resume preview.
+- Existing bilingual interface.
+- Existing onboarding.
+- Existing social media links.
+- Existing health endpoint.
+
+Use synthetic sentinel values in restricted fields and assert that those values are absent from unauthorised API responses.
+
+Include a future-column regression test demonstrating that adding an unexpected database property does not expose it through a restricted response.
+
+Include nested future-property regression tests.
+
+Where possible, test against both the real-data adapter using mocks and the demo-data adapter.
+
+Verify that rejected requests do not cause database mutations.
+
+Do not weaken or delete existing tests merely to obtain a passing result.
+
+If an existing test expectation conflicts with the approved privacy requirements, document the conflict and justify the necessary correction.
+
+## 17. Implementation validation
+
+Run the repository's existing:
+
+- Automated test command.
+- Lint or TypeScript checking command.
+- Production build command.
+
+Perform non-destructive preview checks for all three roles.
+
+Check desktop and mobile compatibility.
+
+Use representative viewport sizes, including:
+
+- Desktop: 1440 × 900.
+- Mobile: 390 × 844.
+
+Check English and Bahasa Melayu compatibility.
+
+Verify that no new profile editor fields have been activated.
+
+Verify that no existing website feature has been unintentionally removed.
+
+Check browser console errors and relevant network responses where the environment permits.
+
+Use demo mode or isolated test fixtures for workflows that would otherwise modify live data.
+
+If a test cannot be executed in the current environment, report it as NOT RUN and explain the limitation.
+
+Do not claim successful browser, database or API testing without actually performing the corresponding test.
+
+Do not treat successful compilation as proof that runtime privacy safeguards work.
+
+## 18. Required implementation report
+
+After completing Step 5C.1, provide a detailed implementation report containing:
+
+1. Executive summary.
+2. Initial source code audit findings.
+3. Exact files created and modified.
+4. Identified data exposure paths.
+5. Before-and-after privacy architecture.
+6. Role-specific field visibility matrix.
+7. API routes and serializers updated.
+8. Graduate ownership enforcement.
+9. Employer consent and referral enforcement.
+10. CEDeC compatibility.
+11. Private profile safeguards.
+12. Nested data privacy safeguards.
+13. CSV and analytics safeguards.
+14. Demo workspace compatibility.
+15. Authentication and registration compatibility.
+16. Automated test results, including exact passed and failed counts.
+17. Lint and production build results.
+18. Browser preview results.
+19. Known limitations and outstanding security issues.
+20. Confirmation that no live SQL, deployment or paid services were introduced.
+21. Confirmation that new extended-profile writes remain disabled.
+22. Recommendation on whether Step 5C.2 is ready to proceed.
+
+For each updated API route, identify:
+
+- HTTP method and route.
+- Permitted roles.
+- Ownership and consent checks.
+- Response serializer used.
+- Sensitive fields excluded.
+- Relevant automated test coverage.
+
+Include a clear table showing each requirement and its status:
+
+- PASS
+- FAIL
+- PARTIAL
+- NOT RUN
+
+Clearly distinguish tests executed against mocked adapters, demo workspaces and real services.
+
+Document outstanding limitations, including where applicable:
+
+- Existing CEDeC institutional scoping limitation.
+- Seven missing legacy performance indexes.
+- Existing users.company_id foreign key limitation.
+- Live end-to-end registration verification.
+- Independent verification of the exact deployed database project identity.
+- Limitations of free-text contact information sanitisation.
+
+Do not attempt to resolve unrelated outstanding issues during this step.
+
+Do not hide unresolved issues.
+
+If any privacy-critical test fails, do not declare Step 5C.1 complete.
+
+Stop after completing Step 5C.1 and wait for further approval.
+
+Do not proceed to Step 5C.2 automatically.
