@@ -109,7 +109,7 @@ function findUnexpectedKeys(obj: Record<string, unknown>, allowedKeys: ReadonlyS
   return Object.keys(obj).filter((k) => !allowedKeys.has(k));
 }
 
-function measureJsonByteLength(payload: unknown): number {
+export function measureJsonByteLength(payload: unknown): number {
   try {
     const serialized = JSON.stringify(payload);
     if (typeof serialized !== 'string') return 0;
@@ -117,6 +117,26 @@ function measureJsonByteLength(payload: unknown): number {
   } catch {
     return Number.POSITIVE_INFINITY;
   }
+}
+
+export function createEmptyExtendedProfileFields(): Required<ExtendedGraduateProfileFields> {
+  return {
+    academic_stage: null,
+    opportunity_preference: null,
+    expected_graduation_month: null,
+    cgpa: null,
+    cgpa_scale: null,
+    headline: '',
+    current_location: '',
+    linkedin_url: '',
+    github_url: '',
+    other_links: [],
+    additional_education: [],
+    work_experiences: [],
+    projects: [],
+    activities_awards: [],
+    detailed_certifications: [],
+  };
 }
 
 function validateStrictString(
@@ -323,6 +343,28 @@ export function validateCgpaPair(
 
   if (!Number.isFinite(cgpa) || !Number.isFinite(scale)) {
     return { valid: false, field: cgpaField, error: 'CGPA and grading scale must be valid numbers.' };
+  }
+  const hasTooManyDecimals = (raw: unknown, num: number): boolean => {
+    if (typeof raw === 'string') {
+      const cleaned = raw.trim();
+      const decPart = cleaned.split('.')[1];
+      if (decPart !== undefined && decPart.length > 2) return true;
+    }
+    return Math.abs(num * 100 - Math.round(num * 100)) > 1e-6;
+  };
+  if (hasTooManyDecimals(rawCgpa, cgpa)) {
+    return {
+      valid: false,
+      field: cgpaField,
+      error: 'CGPA may include up to 2 decimal places (for example, 3.65).',
+    };
+  }
+  if (hasTooManyDecimals(rawScale, scale)) {
+    return {
+      valid: false,
+      field: scaleField,
+      error: 'Grading scale may include up to 2 decimal places (for example, 4.00).',
+    };
   }
   if (scale <= 0 || scale > 100) {
     return {

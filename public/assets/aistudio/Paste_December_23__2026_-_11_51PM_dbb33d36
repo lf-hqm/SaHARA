@@ -1,0 +1,1515 @@
+# SaHARA — Step 5C.2: Comprehensive Graduate/Student Profile Editor
+
+Implement Step 5C.2 of the approved SaHARA development roadmap.
+
+This stage introduces a comprehensive, functional graduate/student profile editor using the existing verified database foundation and approved privacy safeguards.
+
+Implement both frontend and backend functionality. Do not produce a visual-only mock-up or placeholder implementation.
+
+Stop after Step 5C.2. Do not automatically proceed to Step 5C.3 or subsequent stages.
+
+## 1. Current project status
+
+SaHARA (Sabah Hiring & Alignment for Ready Academics) is an existing functional web application developed by KiNaTECH.
+
+The following stages have been completed:
+
+- Step 0: Source code audit.
+- Step 1: Confirm password validation.
+- Step 1.1: Application-wide inline validation.
+- Step 1.2: Login error placement.
+- Step 2: Official social media integration.
+- Step 3: Interactive onboarding.
+- Step 5A: Profile and resume audit.
+- Step 5B.1: Existing profile improvements.
+- Step 5B.2: Profile database foundation preparation.
+- Step 5B.3: Database migration, backup, recovery and verification.
+- Step 5C.1: Backend privacy safeguards.
+- Step 5C.1a: Targeted privacy corrections.
+
+Step 4 was intentionally skipped. Do not reintroduce its features.
+
+The latest reviewed source baseline is SaHARA-main (10).
+
+Previous verification results:
+
+- 104/104 live database verification checks passed.
+- 13/13 local database functional safety tests passed.
+- 79/79 application automated tests reported passing.
+- 58/58 shared unit tests independently reproduced.
+- Zero reported TypeScript errors.
+- Successful reported production build.
+
+The following privacy findings have been corrected:
+
+- SEC-5C-001: Employer preview sanitisation.
+- SEC-5C-002: Indirect contact leakage through referrals.
+- SEC-5C-003: Strict Boolean consent validation.
+- SEC-5C-004: Consent consistency.
+- QA-5C-001: Accurate test reporting.
+
+Preserve these corrections.
+
+## 2. Mandatory preservation requirements
+
+Preserve the current application design and functionality, including:
+
+- Landing page.
+- Existing branding and logos.
+- Existing photographs and illustrations.
+- Existing animations.
+- Responsive desktop and mobile layouts.
+- English and Bahasa Melayu support.
+- Graduate/Student dashboard.
+- CEDeC Officer dashboard.
+- Employer dashboard.
+- Existing navigation structure.
+- Existing registration and login workflows.
+- Confirm password validation.
+- Inline field validation.
+- Login error placement.
+- Interactive role-specific onboarding.
+- Official social media integrations.
+- Existing matching and referral workflows.
+- Existing resume preview and browser printing.
+- Existing CSV exports and analytics.
+- Existing application health endpoint.
+- Isolated demo workspaces.
+- Existing Supabase integration.
+
+Preserve the SaHARA visual identity:
+
+- Navy: #0D2942.
+- Teal: #008278.
+- Gold: #FFBF24.
+- Existing white backgrounds and complementary colours.
+- Tagline: “Local Talent. Connected Opportunities. Stronger Sabah.”
+
+Preserve the internal role identifiers:
+
+- graduate
+- cedec_admin
+- employer
+
+Use the approved user-facing terminology:
+
+- Graduate/Student in English.
+- Graduan/Pelajar in Bahasa Melayu.
+
+Do not redesign unrelated pages or introduce new account roles.
+
+## 3. Inspect the existing implementation
+
+Before modifying source code, inspect the actual repository, including:
+
+- src/components/GraduatePortal.tsx
+- Existing graduate registration wizard.
+- src/shared/types.ts
+- src/shared/logic.ts
+- src/shared/profileContracts.ts
+- src/shared/profileFoundation.ts
+- src/shared/i18n.ts
+- src/server/apiRouter.ts
+- src/server/db.ts
+- src/server/privacySerializers.ts
+- Existing API client.
+- Existing demo workspace implementation.
+- Existing database migration and verification files, for reference only.
+- Existing automated tests.
+
+Identify:
+
+1. Current profile editor layout and section navigation.
+2. Current profile state and save operations.
+3. Existing field validation utilities.
+4. Existing owner-only profile access rules.
+5. Current frontend API response contracts.
+6. Existing extended profile contracts and validators.
+7. Existing private profile ownership helpers.
+8. Legacy FYP, internship and certification data handling.
+9. Existing profile completion calculation.
+10. Any potential conflict between prepared Step 5B.2 helpers and the stricter Step 5C.1a privacy rules.
+
+Reuse the existing validated contracts.
+
+Do not invent incompatible database fields, duplicate data structures or competing validation systems.
+
+## 4. Overall profile editor organisation
+
+Expand the existing Edit Profile experience within the Graduate/Student dashboard.
+
+Organise the editor into the following logical sections:
+
+1. Personal Information.
+2. Academic Background.
+3. Career Preferences.
+4. Work Experience.
+5. Projects.
+6. Activities and Awards.
+7. Skills and Certifications.
+8. Professional Links.
+9. Private Professional References.
+
+The section grouping may be adapted to the existing layout if necessary, provided every required field remains accessible.
+
+Use existing SaHARA components, styles, icons and interaction patterns.
+
+Desktop requirements:
+
+- Clear section navigation.
+- Readable form labels.
+- Consistent spacing.
+- Logical grouping of related fields.
+- Appropriate use of cards and dividers.
+- Visible save and cancel actions.
+
+Mobile requirements:
+
+- Responsive single-column forms.
+- Compact or collapsible section navigation.
+- Accessible touch targets.
+- No horizontal page overflow.
+- No clipped inputs or action buttons.
+- Long forms remain easy to navigate.
+
+Do not display all fields as one excessively long, unstructured form.
+
+Clearly distinguish required existing fields from optional extended fields.
+
+New extended fields must remain optional. Users must not be forced to complete every section to use the platform.
+
+## 5. Personal information section
+
+Preserve the existing:
+
+- Full name.
+- Registered email display.
+- Phone number.
+- Career summary.
+- Existing personal information validation.
+
+Add:
+
+### Professional headline
+
+Database field:
+
+headline
+
+Requirements:
+
+- Optional.
+- Maximum 120 characters.
+- Display a helpful example.
+- Show an appropriate character counter.
+- Validate on both frontend and backend.
+
+Example:
+
+“Final-Year Computer Science Student | Aspiring Software Engineer”
+
+### Current location
+
+Database field:
+
+current_location
+
+Requirements:
+
+- Optional.
+- Maximum 120 characters.
+- Intended for general city, district or state information.
+- Do not request unnecessary residential addresses.
+- Keep distinct from preferred_location.
+
+Current location describes where the user is based.
+
+Preferred location describes where the user would like to work.
+
+Do not automatically copy one value into the other.
+
+Do not introduce profile photo uploading yet. That belongs to Step 5F.
+
+## 6. Academic background section
+
+Preserve existing:
+
+- Institution.
+- Faculty.
+- Qualification level.
+- Programme.
+- Graduation year.
+- Transcript status.
+- Existing academic field validation.
+
+Add academic_stage using the existing enum:
+
+- active_student
+- final_year_student
+- fresh_graduate
+- experienced_alumni
+- continuing_studies
+
+Reuse ACADEMIC_STAGE_LABELS from profileContracts.ts for English and Bahasa Melayu.
+
+Do not automatically infer or backfill academic stage from graduation year or employment status.
+
+Allow existing records with null academic_stage to remain valid.
+
+### Expected graduation month
+
+Database field:
+
+expected_graduation_month
+
+Requirements:
+
+- Optional.
+- Store as YYYY-MM.
+- Use the existing 1980–2035 validation range.
+- Present a user-friendly month and year selector.
+- Support English and Bahasa Melayu.
+- Allow the user to clear the field.
+
+Explain the difference between existing graduation_year and expected_graduation_month.
+
+Do not silently replace or reinterpret previously stored graduation years.
+
+For active and final-year students, provide appropriate expected-graduation guidance without requiring a completed graduation date.
+
+### CGPA
+
+Database fields:
+
+- cgpa
+- cgpa_scale
+
+Requirements:
+
+- Both fields are optional.
+- Both must be provided together or both be null.
+- Support valid grading scales, including the common 4.00 scale.
+- Use existing validateCgpaPair logic.
+- Prevent negative values.
+- Prevent CGPA greater than its scale.
+- Prevent scales greater than the existing maximum of 100.
+- Respect NUMERIC(5,2) database compatibility.
+- Do not silently truncate invalid decimal precision.
+- Allow users to clear both values.
+
+Do not expose CGPA in employer previews, referrals, CSV exports or new CEDeC responses during this stage.
+
+### Additional education history
+
+Database field:
+
+additional_education
+
+Support a maximum of five additional education records.
+
+Reuse AdditionalEducationEntry exactly.
+
+Each record contains:
+
+- id
+- institution
+- qualification
+- programme
+- start_month
+- end_month
+- is_current
+- cgpa
+- cgpa_scale
+- relevant_coursework
+- academic_honours
+
+Requirements:
+
+- Add an education entry.
+- Edit an education entry.
+- Remove an education entry.
+- Support currently studying.
+- Validate date order.
+- Clear or disable the end month when currently studying.
+- Validate optional CGPA pairs.
+- Support multiple coursework items.
+- Use existing character and array limits.
+
+Keep the existing primary academic information separate.
+
+Do not automatically duplicate the primary qualification into additional_education.
+
+## 7. Career preferences section
+
+Add opportunity_preference using the existing enum:
+
+- internship
+- full_time
+- part_time
+- open_to_multiple
+- not_currently_seeking
+
+Reuse OPPORTUNITY_PREFERENCE_LABELS.
+
+Preserve the existing:
+
+- Preferred career field.
+- Preferred work location.
+- Availability.
+- Employment status.
+- Expected salary.
+- Experience years.
+
+Academic stage, employment status and opportunity preference are separate dimensions.
+
+A student can be actively studying while seeking an internship.
+
+A graduate can be employed while seeking a different opportunity.
+
+Do not automatically rewrite employment_status based on academic_stage or opportunity_preference.
+
+Do not change matching algorithms, employer filters or institutional reporting during this step.
+
+## 8. Structured work experience
+
+Database field:
+
+work_experiences
+
+Maximum: 15 entries.
+
+Reuse WorkExperienceEntry exactly:
+
+- id
+- organisation
+- position
+- experience_type
+- location
+- start_month
+- end_month
+- is_current
+- description
+- highlights
+
+Reuse the existing WORK_EXPERIENCE_TYPES:
+
+- full_time
+- part_time
+- internship
+- freelance
+- apprenticeship
+- contract
+- volunteer
+
+Provide bilingual labels.
+
+Allow users to:
+
+- Add multiple experience records.
+- Edit existing records.
+- Remove records.
+- Mark an experience as ongoing.
+- Enter descriptions.
+- Add achievement or responsibility bullet points.
+
+Validation:
+
+- Required record fields must follow the existing validator.
+- Dates must use YYYY-MM.
+- End month cannot precede start month.
+- Ongoing records must follow the existing null end-date rules.
+- Maximum eight highlights per entry.
+- Apply existing field-length limits.
+- Reject malformed records and duplicate entry IDs.
+
+### Legacy internship compatibility
+
+The application already contains:
+
+- internship_org
+- internship_role
+- internship_summary
+- internship_not_applicable
+
+Preserve these fields and their existing behaviour.
+
+Do not automatically overwrite, erase or migrate legacy internship data into work_experiences.
+
+Where a legacy internship may duplicate a structured experience record, provide clear guidance to the user.
+
+Use the existing normalizeProfileForResume logic as the basis for avoiding duplicate resume entries in later resume stages.
+
+## 9. Structured projects
+
+Database field:
+
+projects
+
+Maximum: 15 entries.
+
+Reuse ProjectEntry exactly:
+
+- id
+- title
+- role
+- category
+- start_month
+- end_month
+- is_ongoing
+- description
+- technologies
+- url
+- highlights
+
+Reuse PROJECT_CATEGORIES:
+
+- fyp
+- academic
+- personal
+- industry
+- hackathon
+- research
+- open_source
+- other
+
+Requirements:
+
+- Add, edit and remove projects.
+- Support optional project dates.
+- Support ongoing projects.
+- Support multiple technologies.
+- Support achievement highlights.
+- Allow optional project links.
+- Validate all URL fields.
+- Apply existing character limits.
+- Maximum 15 technologies and eight highlights per project.
+- Preserve stable entry IDs.
+
+### Legacy FYP compatibility
+
+Preserve:
+
+- fyp_title
+- fyp_summary
+- fyp_not_applicable
+
+Do not automatically create structured projects from legacy FYP fields.
+
+Do not delete legacy FYP information when a structured project is saved.
+
+Do not count or display duplicated legacy and structured projects unnecessarily.
+
+## 10. Activities, awards and achievements
+
+Database field:
+
+activities_awards
+
+Maximum: 15 entries.
+
+Reuse ActivityAwardEntry exactly:
+
+- id
+- title
+- category
+- organisation
+- role
+- start_month
+- end_month
+- is_ongoing
+- description
+- achievement
+
+Reuse existing ACTIVITY_AWARD_CATEGORIES:
+
+- leadership
+- volunteering
+- extracurricular
+- award
+- scholarship
+- competition
+- community
+
+Provide bilingual category labels.
+
+Support:
+
+- Leadership positions.
+- Student organisations.
+- Volunteering.
+- Competitions.
+- Awards and recognition.
+- Scholarships.
+- Community involvement.
+- Other supported extracurricular activities.
+
+Allow users to add, edit and remove entries.
+
+Validate optional dates and ongoing status using the existing contracts.
+
+Apply existing field-length and array limits.
+
+## 11. Skills and certifications
+
+Preserve the existing:
+
+- Technical skills.
+- Practical skills.
+- Soft skills.
+- Languages.
+- Legacy certification strings.
+
+Retain existing array limits and validation.
+
+Add detailed_certifications.
+
+Maximum: 15 entries.
+
+Reuse DetailedCertificationEntry exactly:
+
+- id
+- name
+- issuer
+- issue_month
+- expiry_month
+- credential_id
+- credential_url
+
+Requirements:
+
+- Add, edit and remove certification records.
+- Support certifications without an expiry date.
+- Validate issue and expiry month.
+- Prevent expiry month earlier than issue month.
+- Allow optional credential ID and credential URL.
+- Validate URLs and existing field limits.
+- Do not upload certificates or documents in this stage.
+
+Maintain backward compatibility with existing certification strings.
+
+Do not automatically duplicate or delete legacy certification information.
+
+Keep structured credential identifiers and URLs out of all non-owner profile responses during Step 5C.2.
+
+## 12. Professional links
+
+Preserve existing portfolio_url.
+
+Add:
+
+- linkedin_url
+- github_url
+- other_links
+
+LinkedIn and GitHub URLs:
+
+- Optional.
+- Maximum 300 characters each.
+- Validate through existing safe web URL utilities.
+
+Additional professional links:
+
+Maximum: three entries.
+
+Reuse OtherProfessionalLink:
+
+- id
+- label
+- url
+
+Allow users to add, edit and remove links.
+
+Examples include:
+
+- Personal website.
+- Research portfolio.
+- Design portfolio.
+- Professional project showcase.
+
+Requirements:
+
+- Only permit valid HTTP or HTTPS URLs.
+- Reject dangerous URL schemes.
+- Reject malformed URLs.
+- Never execute user-supplied scripts.
+- Do not automatically fetch or embed remote website content.
+- Open permitted external links safely when displayed.
+- Preserve existing portfolio link functionality.
+
+Do not include new professional links in employer previews, referrals, CSV exports or CEDeC responses during this stage.
+
+## 13. Private professional references
+
+Implement the approved owner-only reference feature using:
+
+public.graduate_private_profiles
+
+Use its existing professional_references JSONB column.
+
+Do not store references in graduate_profiles.
+
+Maximum: three professional references.
+
+Reuse ProfessionalReferenceEntry exactly:
+
+- id
+- name
+- position
+- organisation
+- relationship
+- email
+- phone
+- consent_attested
+- consent_attested_at
+
+Allow users to:
+
+- Add a reference.
+- Edit a reference.
+- Remove a reference.
+- Leave the entire reference section empty.
+
+Suggested reference relationships:
+
+- Lecturer.
+- Academic supervisor.
+- Internship supervisor.
+- Previous employer.
+- Professional mentor.
+
+Do not make references mandatory.
+
+### Referee consent
+
+Display a clear English and Bahasa Melayu explanation that the user must obtain the referee's permission before storing their personal information.
+
+Require an unchecked consent confirmation for each new referee.
+
+Only actual Boolean true is accepted for consent_attested.
+
+The server must generate consent_attested_at.
+
+Do not trust client-supplied attestation timestamps.
+
+For unchanged existing records, preserve valid existing server-generated consent evidence.
+
+When material referee identity or contact information changes, require fresh confirmation and generate a new server-side timestamp.
+
+If consent is withdrawn, allow the reference to be removed.
+
+Do not treat user attestation as independent verification that the referee has actually provided permission.
+
+Use the existing private reference validators and payload limits.
+
+### Reference privacy
+
+Clearly label this section as private and visible only to the profile owner.
+
+Professional references must never appear in:
+
+- Employer discovery.
+- Employer referrals.
+- CEDeC directory.
+- CEDeC profile responses.
+- CSV exports.
+- Analytics.
+- Registration responses.
+- General authentication responses.
+- Public profile responses.
+
+Do not automatically display stored references in the existing resume preview.
+
+Keep the default resume reference behaviour as “References available upon request” where applicable.
+
+Explicit inclusion of reference contact details in generated resumes belongs to the later resume customisation stage.
+
+## 14. Secure API architecture
+
+Preserve existing legacy profile and registration endpoints.
+
+Do not remove Step 5C.1a's protected-field and extended-field rejection rules from the legacy endpoints.
+
+Implement dedicated owner-only routes for extended profile information and references.
+
+Recommended route structure:
+
+GET /api/graduates/:id/extended
+
+PATCH /api/graduates/:id/extended
+
+GET /api/graduates/:id/references
+
+PATCH /api/graduates/:id/references
+
+Equivalent route names are acceptable if they follow the existing router conventions and are documented.
+
+### Ownership requirements
+
+Every new endpoint must:
+
+1. Require an authenticated graduate role.
+2. Resolve the authoritative current account.
+3. Load the target graduate profile.
+4. Verify that the target belongs to the authenticated account.
+5. Enforce ownership at the database query level.
+6. Reject employers, CEDeC officers and other graduates.
+7. Use explicit request and response allowlists.
+8. Apply existing CSRF and session safeguards.
+9. Return safe, localisable error responses.
+
+Do not trust client-supplied user_id, graduate_id, role or company_id as ownership evidence.
+
+### Extended profile read contract
+
+Return only the explicitly permitted 15 extended fields required by the owner editor.
+
+Use explicit nested serializers.
+
+Do not return unrestricted database rows.
+
+Do not expose internal credentials, unexpected fields, private reference information, raw storage paths or resume preferences.
+
+### Extended profile update contract
+
+Accept only:
+
+- academic_stage
+- opportunity_preference
+- expected_graduation_month
+- cgpa
+- cgpa_scale
+- headline
+- current_location
+- linkedin_url
+- github_url
+- other_links
+- additional_education
+- work_experiences
+- projects
+- activities_awards
+- detailed_certifications
+
+Reuse validateExtendedProfileFieldsPayload.
+
+Reject protected, private and unknown properties.
+
+Use a separate explicit extended-column selection rather than expanding GRADUATE_LEGACY_COLUMNS for every database query.
+
+Do not activate extended-profile writes through registration.
+
+### Important privacy boundary
+
+Some earlier prepared Step 5B.2 projection helpers contain broader CEDeC and employer field allowlists than the stricter active Step 5C.1a response contracts.
+
+Do not wire those older broad projections into active non-owner endpoints.
+
+In Step 5C.2, all 15 new fields must remain owner-only through the new extended-profile endpoints.
+
+Do not expand existing CEDeC, employer, referral or CSV responses to include extended information.
+
+Preserve all Step 5C.1a consent checks and restricted referral serializers.
+
+Any future expansion of these response contracts requires separate approval.
+
+## 15. Database persistence and safe updates
+
+Use the already installed schema.
+
+No database migration is required.
+
+The existing 15 extended columns are:
+
+- academic_stage
+- opportunity_preference
+- expected_graduation_month
+- cgpa
+- cgpa_scale
+- headline
+- current_location
+- linkedin_url
+- github_url
+- other_links
+- additional_education
+- work_experiences
+- projects
+- activities_awards
+- detailed_certifications
+
+### Extended profile persistence
+
+Use owner-scoped PATCH operations against graduate_profiles.
+
+Scope updates using both:
+
+- Graduate profile ID.
+- Authenticated owner's user ID.
+
+Persist only explicitly validated fields.
+
+Distinguish omitted fields from intentionally cleared fields.
+
+Omitted fields must remain unchanged.
+
+Empty arrays represent intentional removal of all entries in that section.
+
+Use null only where allowed by the existing database schema.
+
+For CGPA updates, validate the complete resulting CGPA and scale pair. Do not accidentally erase the unchanged member of the pair.
+
+Do not reset unrelated legacy profile fields.
+
+Do not reset unrelated extended fields.
+
+Do not change profile completion score weighting.
+
+Continue existing server-controlled timestamp behaviour.
+
+### Private reference persistence
+
+For existing graduate_private_profiles records:
+
+- Update only professional_references and appropriate server-managed updated_at.
+- Scope the update using both graduate_id and user_id.
+- Preserve profile_photo_path.
+- Preserve resume_preferences.
+
+For missing private records:
+
+- Verify graduate ownership first.
+- Create a record only when the user explicitly saves valid references.
+- Derive ownership values on the server.
+- Use existing database defaults for unrelated private fields.
+
+Do not automatically create private records during registration, ordinary profile viewing or unrelated profile saves.
+
+Handle concurrent insertion conflicts safely. Do not overwrite another private record or unrelated private fields.
+
+Avoid unrestricted upserts that could reset future photo and resume settings.
+
+Do not claim atomicity across separate database requests or across both profile tables.
+
+### Error handling
+
+If persistence fails:
+
+- Do not display a false success message.
+- Preserve the user's unsaved form input where safe.
+- Provide a clear retry option.
+- Do not silently fall back from a real database session to demo or in-memory storage.
+- Do not expose raw database errors or sensitive payloads.
+
+## 16. Structured record editing experience
+
+Provide usable record management controls throughout the profile editor.
+
+For each repeatable section:
+
+- Show existing saved records.
+- Provide a clear Add button.
+- Provide Edit and Remove controls.
+- Use stable record IDs.
+- Support empty states.
+- Show the current record count and maximum.
+- Disable adding further records when the limit is reached.
+- Validate duplicate IDs on the server.
+- Preserve other existing entries when one entry is edited.
+
+Use stable IDs rather than array indexes as React keys.
+
+Generate new record IDs using the existing application conventions or a suitable built-in UUID mechanism.
+
+Prevent accidental deletion through confirmation where appropriate.
+
+Do not require drag-and-drop functionality. Resume section ordering will be addressed later.
+
+## 17. Profile saving and state management
+
+Implement reliable editing and persistence.
+
+Use explicit section-level payloads or carefully managed dirty-field updates.
+
+Do not send the entire database row back to the server.
+
+Keep legacy, extended and private reference payloads separated.
+
+Where separate requests are required, show clearly which section has been saved and which section remains unsaved.
+
+Do not present multiple independent requests as one atomic save.
+
+Requirements:
+
+- Loading state.
+- Saving state.
+- Successful save message.
+- Inline validation errors.
+- Safe general error message when needed.
+- Prevention of duplicate save requests.
+- Clear cancel behaviour.
+- Unsaved changes warning when appropriate.
+- Reloaded saved values after successful persistence.
+- Correct state synchronisation after navigation.
+- Protection against stale asynchronous responses overwriting unsaved edits.
+
+Keep existing profile completion behaviour unchanged.
+
+Do not artificially increase completion scores merely because new fields were introduced.
+
+Do not penalise existing users for leaving new optional fields empty.
+
+Do not store professional reference contact information or private profile data in localStorage, sessionStorage, URL parameters or analytics logs.
+
+Clear sensitive editing state when switching accounts, switching demo roles, resetting a demo workspace or signing out.
+
+Sensitive profile endpoints must not use shared or public response caching.
+
+## 18. Registration wizard compatibility
+
+Keep the existing registration wizard relatively lightweight.
+
+Do not add the entire comprehensive profile editor to registration.
+
+Do not introduce new mandatory registration questions.
+
+Preserve:
+
+- Existing registration fields.
+- Confirm password.
+- Existing consent wording.
+- Strict Boolean consent validation.
+- Existing atomic registration RPC integration.
+- Existing registration validation.
+- Existing bilingual support.
+- Existing draft handling safeguards.
+
+After successful registration, users should continue accessing the existing Graduate/Student dashboard.
+
+The comprehensive editor must be accessible after signing in.
+
+Do not create references, resume preferences or photo records during registration.
+
+## 19. Validation requirements
+
+Reuse existing validation contracts from:
+
+- profileContracts.ts
+- profileFoundation.ts
+- logic.ts
+- Existing legacy profile validation utilities.
+
+Do not create inconsistent frontend and backend rules.
+
+Preserve the existing 512 KB global request body limit.
+
+Apply:
+
+- Extended profile payload maximum: 160 KB.
+- Private profile payload maximum: 32 KB.
+
+Enforce the aggregate size of the resulting saved data as well as incoming payload limits.
+
+Use the existing structured array limits:
+
+| Section | Maximum records |
+|---|---:|
+| Additional education | 5 |
+| Work experience | 15 |
+| Projects | 15 |
+| Activities and awards | 15 |
+| Detailed certifications | 15 |
+| Additional professional links | 3 |
+| Professional references | 3 |
+
+Use the exact existing character limits and nested list constraints.
+
+Reject:
+
+- Invalid enums.
+- Invalid dates.
+- Impossible CGPA values.
+- Incorrect JSON types.
+- Duplicate entry IDs.
+- Unexpected nested properties.
+- Unsafe URL schemes.
+- Invalid consent values.
+- Ownership manipulation.
+- Protected field modifications.
+- Client-generated consent timestamps.
+- Prohibited MyKad or sensitive identification information.
+
+Do not expose untrusted property names or sensitive supplied values in error messages.
+
+Use trusted field paths for mapping backend validation errors to the correct form controls.
+
+## 20. Application-wide inline validation
+
+Follow the approved Step 1.1 validation design.
+
+Display field-specific errors:
+
+- Directly below the affected field.
+- In the correct structured record.
+- In the correct profile section.
+
+Do not rely exclusively on a general alert at the top of the page.
+
+When a validation error belongs to a different section, navigate to or identify the affected section clearly.
+
+Use appropriate:
+
+- aria-invalid
+- aria-describedby
+- Label associations
+- Keyboard focus behaviour
+
+Provide meaningful English and Bahasa Melayu error messages.
+
+Retain user-entered values when validation fails.
+
+Do not silently remove invalid entries to obtain a successful save.
+
+## 21. Demo workspace implementation
+
+The comprehensive profile editor must work in demo mode.
+
+Extend the existing isolated in-memory workspace data model to support:
+
+- All 15 extended profile fields.
+- Private reference records.
+
+The current private profile database helper returns no private record in memory mode. Implement its equivalent owner-scoped behaviour within the existing per-visitor workspace architecture.
+
+Requirements:
+
+- Each demo workspace owns its own extended and private profile data.
+- No sharing between different visitors.
+- No global shared private reference store.
+- No live Supabase fallback.
+- No real database writes.
+- Existing role restrictions apply.
+- Existing demo session expiration applies.
+- Existing reset and exit behaviour clears the corresponding workspace data.
+- Real accounts cannot access demo workspace records.
+
+Use clearly fictional sample records where necessary.
+
+Any sample reference contact information must be fictional, using reserved example domains and clearly non-real telephone placeholders.
+
+Do not use actual lecturers, employers or stakeholder contact details in demo fixtures.
+
+## 22. English and Bahasa Melayu support
+
+All newly introduced user-facing text must support both languages.
+
+Include translations for:
+
+- Section headings.
+- Field labels.
+- Input placeholders.
+- Field guidance.
+- Academic stage labels.
+- Opportunity preference labels.
+- Work experience types.
+- Project categories.
+- Activity categories.
+- Add, edit, remove and save actions.
+- Empty states.
+- Validation messages.
+- Character and entry limits.
+- Reference consent notices.
+- Privacy explanations.
+- Success and error messages.
+- Confirmation dialogs.
+
+Use the existing i18n architecture.
+
+Reuse existing bilingual label definitions in profileContracts.ts.
+
+Do not create a conflicting translation system.
+
+Ensure switching languages preserves unsaved form state and does not alter stored user-entered content.
+
+## 23. Accessibility and responsive design
+
+Maintain existing application accessibility.
+
+New forms must include:
+
+- Visible labels.
+- Appropriate input types.
+- Accessible button names.
+- Keyboard navigation.
+- Visible focus indicators.
+- Adequate contrast.
+- Accessible validation feedback.
+- Clear required and optional indicators.
+- Accessible confirmation dialogs.
+- Loading and saving announcements where appropriate.
+
+Test the editor at:
+
+- Desktop: 1440 × 900.
+- Mobile: 390 × 844.
+
+Also inspect narrower mobile widths where possible.
+
+Respect existing reduced-motion behaviour.
+
+Do not add excessive animation that interferes with form editing.
+
+## 24. Resume compatibility
+
+Preserve the existing resume preview and browser print functionality.
+
+Do not implement the eight new resume templates yet.
+
+Do not implement new resume design controls.
+
+Do not implement profile photo upload.
+
+Do not implement direct PDF generation.
+
+Reuse existing normalizeProfileForResume utilities when necessary to maintain compatibility.
+
+Do not mutate original profile data when normalising it for resume use.
+
+Avoid duplicate primary education, FYP, internship and certification entries.
+
+Do not automatically expose professional reference contacts in resumes.
+
+Any substantial expansion of resume rendering belongs to Steps 5D and 5E.
+
+## 25. Privacy regression protection
+
+Retain all Step 5C.1 and Step 5C.1a safeguards.
+
+Specifically preserve:
+
+- Explicit database column selections.
+- Explicit role-specific DTOs.
+- Authoritative current account resolution.
+- Graduate owner-only profile editing.
+- Employer company scoping.
+- Employer verification, background check and LOI restrictions.
+- Consent withdrawal enforcement.
+- Employer preview sanitisation.
+- Restricted referral projections.
+- Strict Boolean consent validation.
+- CSV formula injection protection.
+- Safe error handling.
+- Demo workspace isolation.
+
+Use fictional sentinel values in every new sensitive field.
+
+Verify that these values never appear in:
+
+- Employer masked preview responses.
+- Employer referred candidate responses.
+- Employer referral summaries.
+- CEDeC graduate responses.
+- CEDeC CSV exports.
+- Analytics responses.
+- Public routes.
+- Authentication responses.
+
+Do not assume private data is protected solely because it is hidden from the frontend.
+
+## 26. Required automated tests
+
+Retain the existing 79-test baseline.
+
+Add meaningful tests for the new functionality.
+
+### A. Extended profile API
+
+Verify:
+
+- An authenticated graduate can retrieve their own extended profile.
+- An authenticated graduate can update their own extended profile.
+- A graduate cannot retrieve or update another graduate's profile.
+- CEDeC officers cannot access the owner-only endpoints.
+- Employers cannot access the owner-only endpoints.
+- Unauthenticated requests are rejected.
+- Protected fields are rejected.
+- Unknown properties are rejected.
+- Extended writes through legacy endpoints remain rejected.
+- Valid extended data persists through the appropriate adapter.
+- Invalid extended data causes zero database mutations.
+
+### B. Extended field validation
+
+Test:
+
+- All five academic stages.
+- All five opportunity preferences.
+- Optional null values.
+- Valid and invalid expected graduation months.
+- Valid and invalid CGPA pairs.
+- Maximum character lengths.
+- Safe and unsafe URLs.
+- Valid and invalid structured dates.
+- Duplicate entry IDs.
+- Nested property allowlists.
+- All structured array limits.
+- Aggregate payload limits.
+- MyKad and sensitive-ID rejection.
+
+### C. Structured records
+
+Verify successful:
+
+- Creation of education entries.
+- Creation of work experiences.
+- Creation of projects.
+- Creation of activities and awards.
+- Creation of detailed certifications.
+- Creation of professional links.
+- Editing existing entries.
+- Removing individual entries.
+- Clearing complete sections.
+- Persistence after subsequent retrieval.
+
+Verify that unchanged records and unrelated profile fields are preserved.
+
+### D. Private references
+
+Verify:
+
+- Missing private record returns an appropriate empty owner state.
+- Reading an empty section does not create a private database record.
+- Saving valid references creates the required private record.
+- Existing references can be edited.
+- References can be removed.
+- Maximum three references enforced.
+- False or malformed consent is rejected.
+- Missing consent is rejected.
+- Server generates consent timestamps.
+- Client cannot fabricate consent timestamps.
+- Material reference changes require renewed attestation.
+- Incorrect ownership is rejected.
+- Private photo paths remain excluded.
+- Resume preferences remain excluded.
+- Existing photo paths and resume preferences are preserved during reference updates.
+
+### E. Privacy regressions
+
+Test that new sensitive fields remain absent from all existing non-owner response contracts.
+
+Include:
+
+- Raw email and phone sentinel values.
+- CGPA values.
+- Credential identifiers.
+- External links.
+- Work experience descriptions.
+- Referee contact information.
+- Unexpected top-level fields.
+- Unexpected nested fields.
+
+Preserve the consent matrix verified in Step 5C.1a.
+
+### F. Demo isolation
+
+Verify:
+
+- Extended data remains isolated per workspace.
+- Private references remain isolated per workspace.
+- Demo reset removes the relevant saved edits.
+- Demo exit removes or invalidates access as intended.
+- Expired demo sessions remain rejected.
+- Real database calls do not occur during demo operations.
+- Demo roles enforce equivalent ownership rules.
+
+### G. Existing regression tests
+
+Re-run existing tests covering:
+
+- Registration.
+- Login.
+- Confirm password.
+- Legacy profile editing.
+- Profile completion calculation.
+- Employer previews.
+- Referral restrictions.
+- CSV exports.
+- Analytics.
+- Bilingual content.
+- Onboarding.
+- Resume compatibility.
+- Health endpoint.
+
+Do not weaken existing tests merely to obtain a passing result.
+
+If a test previously asserted that all private HTTP endpoints were inactive, update only the expectation necessary for the explicitly approved owner-only reference endpoints.
+
+All other private profile features must remain inactive.
+
+Document every changed test expectation.
+
+## 27. Browser and functional preview checks
+
+Perform non-destructive testing using isolated demo workspaces or mocked adapters.
+
+Do not create real live database test accounts.
+
+Verify the following graduate workflow:
+
+1. Enter Graduate/Student demo mode.
+2. Open the comprehensive profile editor.
+3. Enter a professional headline.
+4. Set academic stage.
+5. Set opportunity preference.
+6. Enter valid CGPA and expected graduation month.
+7. Add education.
+8. Add work experience.
+9. Add a project.
+10. Add an activity or award.
+11. Add a certification.
+12. Add a professional link.
+13. Add a fictional professional reference with consent.
+14. Save the appropriate sections.
+15. Navigate away and return.
+16. Confirm saved values persist within the demo workspace.
+17. Edit and remove selected records.
+18. Verify invalid inputs produce inline errors.
+19. Verify switching languages preserves data.
+20. Verify mobile usability.
+
+Also verify:
+
+- Existing employer dashboard loads.
+- Existing CEDeC dashboard loads.
+- Existing authorised referral contact display remains functional.
+- Restricted employer responses remain restricted.
+- Existing resume preview remains functional.
+- Existing navigation and onboarding remain functional.
+
+If browser automation is unavailable, clearly distinguish manual preview checks from unexecuted tests.
+
+Capture screenshots of the improved editor where possible, using fictional data only.
+
+Do not claim screenshots or tests were produced if they were not.
+
+## 28. Implementation restrictions
+
+Do not:
+
+- Execute live SQL.
+- Modify existing database migration scripts.
+- Create additional database tables.
+- Create additional database columns.
+- Change existing RLS policies.
+- Change database grants.
+- Create storage buckets.
+- Implement photo uploads.
+- Implement new resume templates.
+- Activate resume preference endpoints.
+- Implement direct PDF generation.
+- Implement employer job posting changes.
+- Implement institutional tenancy.
+- Reintroduce Step 4.
+- Introduce paid services.
+- Install unnecessary dependencies.
+- Create live test accounts.
+- Mutate live records for testing.
+- Automatically publish or deploy.
+- Automatically push to GitHub.
+- Redesign unrelated pages.
+
+Maintain the RM0 additional-cost objective.
+
+Use the existing React, TypeScript, Tailwind, Express and Supabase/PostgREST architecture.
+
+Never expose the Supabase secret key to browser code.
+
+## 29. Verification commands
+
+Inspect the current package.json and execute the actual repository commands:
+
+npm test
+
+npm run lint
+
+npm run build
+
+Report:
+
+- Actual commands.
+- Actual test files.
+- Exact total tests.
+- Passed tests.
+- Failed tests.
+- Skipped tests.
+- Exit codes.
+- Relevant output excerpts.
+- TypeScript errors, if any.
+- Production build status.
+
+Do not fabricate test counts.
+
+Do not report full success if a required privacy-critical test fails.
+
+## 30. Required implementation report
+
+After completing Step 5C.2, provide a comprehensive implementation report containing:
+
+1. Executive summary.
+2. Existing source code audit findings.
+3. Exact files created and modified.
+4. Description of the improved profile editor.
+5. Profile section and field coverage matrix.
+6. Legacy field compatibility.
+7. All 15 extended field implementations.
+8. Structured entry management.
+9. Private professional reference implementation.
+10. Referee consent handling.
+11. Backend API routes.
+12. Explicit request and response contracts.
+13. Ownership enforcement.
+14. Database persistence behaviour.
+15. Partial update and failure handling.
+16. Demo workspace support.
+17. English and Bahasa Melayu support.
+18. Inline validation and accessibility.
+19. Desktop and mobile preview results.
+20. Existing resume compatibility.
+21. Privacy regression results.
+22. Exact automated test results.
+23. Lint and production build results.
+24. Known limitations.
+25. Confirmation of no live SQL or database schema changes.
+26. Confirmation of no paid services.
+27. Confirmation of no deployment or automatic GitHub push.
+28. Recommendation on readiness for Step 5C.3.
+
+For each new API route, provide:
+
+- HTTP method and path.
+- Permitted role.
+- Ownership verification.
+- Accepted fields.
+- Returned fields.
+- Database operation.
+- Demo equivalent.
+- Relevant automated tests.
+
+Provide a verification matrix using:
+
+- PASS
+- FAIL
+- PARTIAL
+- NOT RUN
+
+Clearly distinguish:
+
+- Executed unit tests.
+- Executed mocked API integration tests.
+- Executed demo workspace tests.
+- Executed browser checks.
+- Source-code inspection.
+- Live database testing that was intentionally not performed.
+
+Explicitly document any remaining architectural limitations.
+
+Do not claim complete end-to-end production verification.
+
+Stop after Step 5C.2 and await review and approval before proceeding to Step 5C.3.

@@ -5,6 +5,11 @@ import type {
   Referral,
   UserRole,
 } from '../shared/types.ts';
+import type {
+  ExtendedGraduateProfileFields,
+  GraduatePrivateProfile,
+} from '../shared/profileContracts.ts';
+import { createEmptyExtendedProfileFields } from '../shared/profileFoundation.ts';
 import { calculateProfileCompletion } from '../shared/logic.ts';
 import { hashPassword } from './security.ts';
 
@@ -25,6 +30,8 @@ export interface InMemoryStore {
   users: StoredUser[];
   companies: Company[];
   graduates: GraduateProfile[];
+  extendedProfiles: Record<string, Required<ExtendedGraduateProfileFields>>;
+  privateProfiles: GraduatePrivateProfile[];
   referrals: Referral[];
   demands: EmployerDemand[];
 }
@@ -539,10 +546,29 @@ export function createDemoSeedStore(): InMemoryStore {
     },
   ];
 
+  const extendedProfiles: Record<string, Required<ExtendedGraduateProfileFields>> = {
+    'grad-aisyah': {
+      ...createEmptyExtendedProfileFields(),
+      headline: 'Final-Year Software Engineering Student | Aspiring Full-Stack Developer',
+      current_location: 'Kota Kinabalu, Sabah',
+      academic_stage: 'final_year_student',
+      opportunity_preference: 'full_time',
+      expected_graduation_month: '2026-10',
+      cgpa: 3.72,
+      cgpa_scale: 4.0,
+      github_url: 'https://github.com/aisyah-sabah',
+    },
+  };
+
+  // Private profile records are intentionally NOT auto-created until the owner saves references
+  const privateProfiles: GraduatePrivateProfile[] = [];
+
   return {
     users,
     companies,
     graduates,
+    extendedProfiles,
+    privateProfiles,
     referrals,
     demands,
   };

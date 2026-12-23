@@ -1,3 +1,5 @@
+import { PROFILE_EDITOR_BM, PROFILE_EDITOR_EN } from './profileEditorI18n.ts';
+
 export type Locale = 'en' | 'bm';
 
 export const LOCALE_STORAGE_KEY = 'sahara_locale';
@@ -1336,6 +1338,7 @@ const EN_DICT = {
       tvetTrades: 'TVET Technical Trades',
     },
   },
+  profileEditor: PROFILE_EDITOR_EN,
 } as const;
 
 type DeepWiden<T> = T extends string
@@ -2656,6 +2659,7 @@ const BM_DICT: TranslationDictionary = {
       tvetTrades: 'Bidang Kemahiran Teknikal TVET',
     },
   },
+  profileEditor: PROFILE_EDITOR_BM,
 };
 
 export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {
@@ -2934,6 +2938,21 @@ const BM_ERROR_PATTERNS: Array<[RegExp, string]> = [
   [/valid availability option/i, 'Sila pilih pilihan kesediaan yang sah.'],
   [/valid experience level option/i, 'Sila pilih tahap pengalaman yang sah.'],
   [/valid employment status/i, 'Sila pilih status pekerjaan yang sah.'],
+  [/valid academic stage/i, 'Sila pilih peringkat akademik yang sah.'],
+  [/valid opportunity preference/i, 'Sila pilih keutamaan peluang kerjaya yang sah.'],
+  [/both cgpa and its grading scale/i, 'Sila masukkan kedua-dua PNGK dan skala pemarkahan bersama (contohnya, 3.65 daripada 4.00).'],
+  [/cgpa may include up to 2 decimal places|grading scale may include up to 2 decimal places/i, 'PNGK dan skala pemarkahan hanya membenarkan sehingga 2 tempat perpuluhan.'],
+  [/cgpa cannot exceed/i, 'PNGK tidak boleh melebihi skala pemarkahan yang dipilih.'],
+  [/cgpa cannot be negative/i, 'PNGK tidak boleh bernilai negatif.'],
+  [/grading scale must be greater than 0/i, 'Skala pemarkahan mestilah melebihi 0 dan tidak melebihi 100.'],
+  [/valid YYYY-MM format/i, 'Tarikh bulan/tahun mesti menggunakan format YYYY-MM yang sah (contohnya, 2026-06).'],
+  [/end date cannot be earlier|expiry date cannot be earlier/i, 'Tarikh tamat atau luput tidak boleh lebih awal daripada tarikh mula.'],
+  [/cannot specify an end date when marked as current/i, 'Rekod yang masih berlangsung tidak boleh mempunyai tarikh tamat.'],
+  [/referee has given permission|re-confirm that this referee/i, 'Sila sahkan bahawa perujuk ini telah memberi kebenaran jelas sebelum menyimpan butirannya.'],
+  [/consent attestation timestamps are/i, 'Cap masa pengesahan kebenaran diurus secara automatik oleh pelayan.'],
+  [/exceeds the maximum allowed (payload |saved )?size/i, 'Data profil melebihi had saiz maksimum yang dibenarkan. Sila ringkaskan beberapa ruangan.'],
+  [/duplicate entry identifier/i, 'Pengenal rekod berganda dikesan. Setiap rekod mesti unik.'],
+  [/unsupported (extended profile )?fields are not permitted/i, 'Satu atau lebih ruangan yang dihantar tidak disokong.'],
   [/unverified|not verified|cannot receive referrals/i, 'Syarikat yang belum disahkan atau dibatalkan tidak boleh menerima rujukan.'],
   [/unauthorized|authentication required|session expired/i, 'Sesi anda telah tamat atau memerlukan log masuk. Sila log masuk semula.'],
   [/forbidden|permission|access denied/i, 'Anda tidak mempunyai kebenaran untuk melaksanakan tindakan ini.'],

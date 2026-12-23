@@ -1107,4 +1107,54 @@ test('Step 5C.1a (SEC-5C-001 & SEC-5C-004): projectProfileForRole employer_maske
   assert.equal(Array.isArray(masked.languages) && masked.languages.includes('Bahasa Melayu'), true);
 });
 
+test('Step 5C.2: CGPA NUMERIC(5,2) decimal precision, empty extended defaults, and UTF-8 JSON byte length helper', async () => {
+  const { createEmptyExtendedProfileFields, measureJsonByteLength } = await import(
+    './profileFoundation.ts'
+  );
+
+  // Valid 0, 1, and 2 decimal places accepted
+  assert.equal(validateCgpaPair(null, null).valid, true);
+  assert.equal(validateCgpaPair(0, 4).valid, true);
+  assert.equal(validateCgpaPair(3.7, 4.0).valid, true);
+  assert.equal(validateCgpaPair(3.75, 4.00).valid, true);
+  assert.equal(validateCgpaPair(99.99, 100.0).valid, true);
+
+  // More than 2 decimal places rejected (PostgreSQL NUMERIC(5,2) fidelity)
+  const threeDecCgpa = validateCgpaPair(3.756, 4.0);
+  assert.equal(threeDecCgpa.valid, false);
+  assert.match(threeDecCgpa.error || '', /2 decimal places/i);
+
+  const threeDecScale = validateCgpaPair(3.5, 4.125);
+  assert.equal(threeDecScale.valid, false);
+  assert.match(threeDecScale.error || '', /2 decimal places/i);
+
+  // One without the other rejected
+  assert.equal(validateCgpaPair(3.5, null).valid, false);
+  assert.equal(validateCgpaPair(null, 4.0).valid, false);
+
+  // Empty extended profile defaults contain all 15 fields safely initialized
+  const emptyExt = createEmptyExtendedProfileFields();
+  assert.equal(emptyExt.academic_stage, null);
+  assert.equal(emptyExt.opportunity_preference, null);
+  assert.equal(emptyExt.expected_graduation_month, null);
+  assert.equal(emptyExt.cgpa, null);
+  assert.equal(emptyExt.cgpa_scale, null);
+  assert.equal(emptyExt.headline, '');
+  assert.equal(emptyExt.current_location, '');
+  assert.equal(emptyExt.linkedin_url, '');
+  assert.equal(emptyExt.github_url, '');
+  assert.deepEqual(emptyExt.other_links, []);
+  assert.deepEqual(emptyExt.additional_education, []);
+  assert.deepEqual(emptyExt.work_experiences, []);
+  assert.deepEqual(emptyExt.projects, []);
+  assert.deepEqual(emptyExt.activities_awards, []);
+  assert.deepEqual(emptyExt.detailed_certifications, []);
+
+  // Multi-byte UTF-8 characters measured accurately in bytes (not UTF-16 code units)
+  const asciiBytes = measureJsonByteLength({ s: 'abc' });
+  const utf8Bytes = measureJsonByteLength({ s: '🇲🇾' });
+  assert.ok(utf8Bytes > asciiBytes);
+});
+
+
 

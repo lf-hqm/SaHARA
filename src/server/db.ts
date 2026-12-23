@@ -1,6 +1,14 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
-import type { GraduatePrivateProfile } from '../shared/profileContracts.ts';
+import type {
+  ExtendedGraduateProfileFields,
+  GraduatePrivateProfile,
+  ProfessionalReferenceEntry,
+} from '../shared/profileContracts.ts';
+import {
+  createEmptyExtendedProfileFields,
+  getDefaultResumePreferences,
+} from '../shared/profileFoundation.ts';
 import type {
   Company,
   DatabaseHealthStatus,
@@ -942,6 +950,27 @@ export const GRADUATE_LEGACY_COLUMNS = [
   'updated_at',
 ].join(',');
 
+export const GRADUATE_EXTENDED_COLUMNS = [
+  'id',
+  'user_id',
+  'academic_stage',
+  'opportunity_preference',
+  'expected_graduation_month',
+  'cgpa',
+  'cgpa_scale',
+  'headline',
+  'current_location',
+  'linkedin_url',
+  'github_url',
+  'other_links',
+  'additional_education',
+  'work_experiences',
+  'projects',
+  'activities_awards',
+  'detailed_certifications',
+  'updated_at',
+].join(',');
+
 export const COMPANY_COLUMNS =
   'id,name,industry_sector,location,contact_person,contact_email,contact_phone,verification_status,loi_reference,background_checked,safety_scope_notes,reviewed_by,reviewed_at,revocation_reason,created_at';
 
@@ -953,6 +982,16 @@ export const EMPLOYER_DEMAND_COLUMNS =
 
 export const GRADUATE_PRIVATE_PROFILE_COLUMNS =
   'graduate_id,user_id,professional_references,profile_photo_path,resume_preferences,updated_at';
+
+export interface GraduateExtendedRecord extends Required<ExtendedGraduateProfileFields> {
+  id: string;
+  user_id: string;
+  updated_at: string;
+}
+
+function cloneJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
 
 export const db = {
   // ---- USERS ----
@@ -1218,9 +1257,90 @@ export const db = {
   },
 
   /**
-   * Internal server-side owner-scoped reader for `public.graduate_private_profiles`.
-   * Prepared and tested in Step 5C.1; MUST NOT be exposed via public HTTP routes
-   * until the approved private-profile implementation stages.
+   * Owner-scoped reader for the 15 extended profile columns on `public.graduate_profiles`.
+   * Uses the dedicated `GRADUATE_EXTENDED_COLUMNS` selection so legacy queries never pull
+   * extended columns automatically.
+   */
+  async findGraduateExtendedByOwner(
+    graduateId: string,
+    userId: string
+  ): Promise<GraduateExtendedRecord | null> {
+    if (!graduateId || !userId) return null;
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
+      const rows = await supabaseFetch<GraduateExtendedRecord[]>('graduate_profiles', {
+        query: `id=eq.${encodeURIComponent(graduateId)}&user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_EXTENDED_COLUMNS}&limit=1`,
+      });
+      return rows[0] || null;
+    }
+    const ownerProfile = active.store.graduates.find(
+      (g) => g.id === graduateId && g.user_id === userId
+    );
+    if (!ownerProfile) return null;
+    const ext = active.store.extendedProfiles[graduateId] || createEmptyExtendedProfileFields();
+    return cloneJson({
+      id: ownerProfile.id,
+      user_id: ownerProfile.user_id,
+      ...createEmptyExtendedProfileFields(),
+      ...ext,
+      updated_at: ownerProfile.updated_at,
+    });
+  },
+
+  /**
+   * Owner-scoped PATCH for the 15 extended profile columns on `public.graduate_profiles`.
+   * Only explicitly supplied validated fields (plus `updated_at`) are patched so omitted
+   * extended fields and all legacy profile columns remain completely untouched.
+   */
+  async updateGraduateExtendedByOwner(
+    graduateId: string,
+    userId: string,
+    patch: Partial<ExtendedGraduateProfileFields> & { updated_at: string }
+  ): Promise<GraduateExtendedRecord | null> {
+    if (!graduateId || !userId) return null;
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
+      const rows = await supabaseFetch<GraduateExtendedRecord[]>('graduate_profiles', {
+        method: 'PATCH',
+        query: `id=eq.${encodeURIComponent(graduateId)}&user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_EXTENDED_COLUMNS}`,
+        body: patch,
+        prefer: 'return=representation',
+      });
+      return rows[0] || null;
+    }
+    const idx = active.store.graduates.findIndex(
+      (g) => g.id === graduateId && g.user_id === userId
+    );
+    if (idx < 0) return null;
+    const currentExt =
+      active.store.extendedProfiles[graduateId] || createEmptyExtendedProfileFields();
+    const { updated_at, ...fieldUpdates } = patch;
+    const merged: Required<ExtendedGraduateProfileFields> = {
+      ...createEmptyExtendedProfileFields(),
+      ...cloneJson(currentExt),
+    };
+    for (const [key, val] of Object.entries(fieldUpdates)) {
+      if (val !== undefined) {
+        (merged as Record<string, unknown>)[key] = cloneJson(val);
+      }
+    }
+    active.store.extendedProfiles[graduateId] = merged;
+    active.store.graduates[idx] = {
+      ...active.store.graduates[idx],
+      updated_at,
+    };
+    return cloneJson({
+      id: active.store.graduates[idx].id,
+      user_id: active.store.graduates[idx].user_id,
+      ...merged,
+      updated_at,
+    });
+  },
+
+  /**
+   * Server-side owner-scoped reader for `public.graduate_private_profiles`.
+   * Never creates a missing record on read. Works identically in both Supabase
+   * and isolated per-visitor demo workspaces.
    */
   async findPrivateProfileByOwner(
     graduateId: string,
@@ -1234,7 +1354,118 @@ export const db = {
       });
       return rows[0] || null;
     }
-    return null;
+    const ownerProfile = active.store.graduates.find(
+      (g) => g.id === graduateId && g.user_id === userId
+    );
+    if (!ownerProfile) return null;
+    const found = active.store.privateProfiles.find(
+      (p) => p.graduate_id === graduateId && p.user_id === userId
+    );
+    return found ? cloneJson(found) : null;
+  },
+
+  /**
+   * Owner-scoped persistence for `graduate_private_profiles.professional_references`.
+   * - If a private row already exists, updates ONLY `professional_references` and `updated_at`
+   *   via owner-scoped PATCH (`graduate_id` + `user_id`), preserving `profile_photo_path` and
+   *   `resume_preferences`.
+   * - If no private row exists yet, inserts a new row with server-derived ownership keys so
+   *   database defaults populate `profile_photo_path` and `resume_preferences`.
+   * - If a concurrent insert triggers a uniqueness conflict (409/23505), safely retries the
+   *   owner-scoped PATCH without overwriting unrelated private fields.
+   */
+  async savePrivateReferencesByOwner(
+    graduateId: string,
+    userId: string,
+    references: ProfessionalReferenceEntry[],
+    updatedAt: string
+  ): Promise<GraduatePrivateProfile | null> {
+    if (!graduateId || !userId) return null;
+    const active = resolveActiveStorageMode();
+
+    if (active.mode === 'supabase') {
+      const patchQuery = `graduate_id=eq.${encodeURIComponent(graduateId)}&user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_PRIVATE_PROFILE_COLUMNS}`;
+      const patchBody = {
+        professional_references: references,
+        updated_at: updatedAt,
+      };
+
+      // 1. Update existing owner-scoped row without touching photo path or resume preferences
+      const patched = await supabaseFetch<GraduatePrivateProfile[]>(
+        'graduate_private_profiles',
+        {
+          method: 'PATCH',
+          query: patchQuery,
+          body: patchBody,
+          prefer: 'return=representation',
+        }
+      );
+      if (patched[0]) {
+        return patched[0];
+      }
+
+      // 2. Insert new private row when absent (never uses unrestricted upsert)
+      try {
+        const inserted = await supabaseFetch<GraduatePrivateProfile[]>(
+          'graduate_private_profiles',
+          {
+            method: 'POST',
+            query: `select=${GRADUATE_PRIVATE_PROFILE_COLUMNS}`,
+            body: {
+              graduate_id: graduateId,
+              user_id: userId,
+              professional_references: references,
+              updated_at: updatedAt,
+            },
+            prefer: 'return=representation',
+          }
+        );
+        return inserted[0] || null;
+      } catch (err) {
+        // 3. Handle concurrent insert conflict (23505) safely by retrying owner-scoped PATCH
+        if (err instanceof DuplicateRecordError) {
+          const retried = await supabaseFetch<GraduatePrivateProfile[]>(
+            'graduate_private_profiles',
+            {
+              method: 'PATCH',
+              query: patchQuery,
+              body: patchBody,
+              prefer: 'return=representation',
+            }
+          );
+          return retried[0] || null;
+        }
+        throw err;
+      }
+    }
+
+    const ownerProfile = active.store.graduates.find(
+      (g) => g.id === graduateId && g.user_id === userId
+    );
+    if (!ownerProfile) return null;
+
+    const existingIdx = active.store.privateProfiles.findIndex(
+      (p) => p.graduate_id === graduateId && p.user_id === userId
+    );
+    if (existingIdx >= 0) {
+      active.store.privateProfiles[existingIdx] = {
+        ...active.store.privateProfiles[existingIdx],
+        professional_references: cloneJson(references),
+        updated_at: updatedAt,
+      };
+      return cloneJson(active.store.privateProfiles[existingIdx]);
+    }
+
+    const created: GraduatePrivateProfile = {
+      graduate_id: graduateId,
+      user_id: userId,
+      professional_references: cloneJson(references),
+      profile_photo_path: null,
+      resume_preferences: getDefaultResumePreferences(),
+      updated_at: updatedAt,
+    };
+    active.store.privateProfiles.push(created);
+    return cloneJson(created);
   },
 
   // ---- COMPANIES ----

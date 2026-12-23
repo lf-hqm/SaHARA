@@ -1,0 +1,2544 @@
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  AlertCircle,
+  ArrowLeft,
+  ArrowRight,
+  Award,
+  Briefcase,
+  Check,
+  Compass,
+  FolderGit2,
+  GraduationCap,
+  Link2,
+  Loader2,
+  Lock,
+  RotateCcw,
+  ShieldCheck,
+  User,
+  Wrench,
+} from 'lucide-react';
+import { api, ApiError } from '../lib/apiClient';
+import {
+  TRANSLATIONS,
+  getAvailabilityLabel,
+  getDisciplineLabel,
+  getEmploymentStatusOptionCopy,
+  getExperienceLabel,
+  getLocationLabel,
+  getQualificationLabel,
+  getTranscriptStatusLabel,
+  interpolate,
+  localizeErrorMessage,
+  type Locale,
+} from '../shared/i18n';
+import {
+  AVAILABILITY_OPTIONS,
+  DISCIPLINE_SKILL_SUGGESTIONS,
+  EMPLOYMENT_STATUS_OPTIONS,
+  EXPERIENCE_YEARS_OPTIONS,
+  GRADUATION_YEAR_OPTIONS,
+  LANGUAGE_OPTIONS,
+  PRACTICAL_SKILL_SUGGESTIONS,
+  PROFILE_FIELD_MAX_LENGTHS,
+  QUALIFICATION_LEVEL_OPTIONS,
+  SABAH_LOCATIONS,
+  SOFT_SKILL_SUGGESTIONS,
+  TRANSCRIPT_STATUS_OPTIONS,
+  containsSensitiveIdData,
+  findSensitiveIdField,
+  isStandardAvailability,
+  isStandardExperienceYears,
+  isValidGraduationYear,
+  validateExpectedSalary,
+  validatePortfolioUrl,
+  type ProfileLengthFieldKey,
+} from '../shared/logic';
+import {
+  ACADEMIC_STAGE_LABELS,
+  ACADEMIC_STAGE_VALUES,
+  EXTENDED_FIELD_MAX_LENGTHS,
+  OPPORTUNITY_PREFERENCE_LABELS,
+  OPPORTUNITY_PREFERENCE_VALUES,
+  type AcademicStage,
+  type ExtendedGraduateProfileFields,
+  type OpportunityPreference,
+  type ProfessionalReferenceEntry,
+} from '../shared/profileContracts';
+import {
+  createEmptyExtendedProfileFields,
+  validateCgpaPair,
+  validateYearMonth,
+} from '../shared/profileFoundation';
+import type {
+  EmploymentStatus,
+  GraduateProfile,
+  QualificationLevel,
+  TranscriptStatus,
+} from '../shared/types';
+import {
+  ErrorAlert,
+  InlineFieldError,
+  SkillTagInput,
+  SuccessBanner,
+  focusFieldById,
+} from './SharedUI';
+import { MonthYearPicker } from './ProfileFormControls';
+import {
+  ActivitiesAwardsEditor,
+  AdditionalEducationEditor,
+  DetailedCertificationsEditor,
+  OtherLinksEditor,
+  PrivateReferencesEditor,
+  ProjectsEditor,
+  WorkExperienceEditor,
+} from './StructuredSectionEditors';
+
+export type ProfileEditorSectionId =
+  | 'personal'
+  | 'academic'
+  | 'preferences'
+  | 'work'
+  | 'projects'
+  | 'activities'
+  | 'skills'
+  | 'links'
+  | 'references';
+
+export const PROFILE_EDITOR_SECTION_ORDER: readonly ProfileEditorSectionId[] = [
+  'personal',
+  'academic',
+  'preferences',
+  'work',
+  'projects',
+  'activities',
+  'skills',
+  'links',
+  'references',
+] as const;
+
+type ValidatedFieldKey =
+  | 'full_name'
+  | 'phone'
+  | 'headline'
+  | 'current_location'
+  | 'career_summary'
+  | 'institution'
+  | 'faculty'
+  | 'programme'
+  | 'graduation_year'
+  | 'expected_graduation_month'
+  | 'cgpa'
+  | 'preferred_field'
+  | 'expected_salary_rm'
+  | 'internship_org'
+  | 'internship_role'
+  | 'internship_summary'
+  | 'fyp_title'
+  | 'fyp_summary'
+  | 'portfolio_url'
+  | 'linkedin_url'
+  | 'github_url';
+
+const FIELD_META: Record<
+  ValidatedFieldKey,
+  { section: ProfileEditorSectionId; elementId: string }
+> = {
+  full_name: { section: 'personal', elementId: 'prof-name' },
+  phone: { section: 'personal', elementId: 'prof-phone' },
+  headline: { section: 'personal', elementId: 'prof-headline' },
+  current_location: { section: 'personal', elementId: 'prof-current-location' },
+  career_summary: { section: 'personal', elementId: 'prof-summary' },
+  institution: { section: 'academic', elementId: 'prof-inst' },
+  faculty: { section: 'academic', elementId: 'prof-fac' },
+  programme: { section: 'academic', elementId: 'prof-prog' },
+  graduation_year: { section: 'academic', elementId: 'prof-year' },
+  expected_graduation_month: { section: 'academic', elementId: 'prof-exp-grad-month' },
+  cgpa: { section: 'academic', elementId: 'prof-cgpa' },
+  preferred_field: { section: 'preferences', elementId: 'prof-field' },
+  expected_salary_rm: { section: 'preferences', elementId: 'prof-sal' },
+  internship_org: { section: 'work', elementId: 'prof-int-org' },
+  internship_role: { section: 'work', elementId: 'prof-int-role' },
+  internship_summary: { section: 'work', elementId: 'prof-int-summary' },
+  fyp_title: { section: 'projects', elementId: 'prof-fyp-title' },
+  fyp_summary: { section: 'projects', elementId: 'prof-fyp-summary' },
+  portfolio_url: { section: 'links', elementId: 'prof-url' },
+  linkedin_url: { section: 'links', elementId: 'prof-linkedin' },
+  github_url: { section: 'links', elementId: 'prof-github' },
+};
+
+const CORE_LEGACY_EDITABLE_KEYS: readonly (keyof GraduateProfile)[] = [
+  'full_name',
+  'phone',
+  'institution',
+  'faculty',
+  'qualification_level',
+  'programme',
+  'graduation_year',
+  'transcript_status',
+  'technical_skills',
+  'practical_skills',
+  'soft_skills',
+  'fyp_title',
+  'fyp_summary',
+  'fyp_not_applicable',
+  'internship_org',
+  'internship_role',
+  'internship_summary',
+  'internship_not_applicable',
+  'certifications',
+  'employment_status',
+  'preferred_field',
+  'preferred_location',
+  'availability',
+  'experience_years',
+  'expected_salary_rm',
+  'languages',
+  'portfolio_url',
+  'career_summary',
+] as const;
+
+const EXTENDED_EDITABLE_KEYS: readonly (keyof Required<ExtendedGraduateProfileFields>)[] = [
+  'academic_stage',
+  'opportunity_preference',
+  'expected_graduation_month',
+  'cgpa',
+  'cgpa_scale',
+  'headline',
+  'current_location',
+  'linkedin_url',
+  'github_url',
+  'other_links',
+  'additional_education',
+  'work_experiences',
+  'projects',
+  'activities_awards',
+  'detailed_certifications',
+] as const;
+
+function stableEqual(a: unknown, b: unknown): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+function cloneExtended(
+  ext: Required<ExtendedGraduateProfileFields>
+): Required<ExtendedGraduateProfileFields> {
+  return {
+    academic_stage: ext.academic_stage,
+    opportunity_preference: ext.opportunity_preference,
+    expected_graduation_month: ext.expected_graduation_month,
+    cgpa: ext.cgpa,
+    cgpa_scale: ext.cgpa_scale,
+    headline: ext.headline,
+    current_location: ext.current_location,
+    linkedin_url: ext.linkedin_url,
+    github_url: ext.github_url,
+    other_links: ext.other_links.map((item) => ({ ...item })),
+    additional_education: ext.additional_education.map((item) => ({
+      ...item,
+      relevant_coursework: [...item.relevant_coursework],
+    })),
+    work_experiences: ext.work_experiences.map((item) => ({
+      ...item,
+      highlights: [...item.highlights],
+    })),
+    projects: ext.projects.map((item) => ({
+      ...item,
+      technologies: [...item.technologies],
+      highlights: [...item.highlights],
+    })),
+    activities_awards: ext.activities_awards.map((item) => ({ ...item })),
+    detailed_certifications: ext.detailed_certifications.map((item) => ({ ...item })),
+  };
+}
+
+function cloneReferences(entries: ProfessionalReferenceEntry[]): ProfessionalReferenceEntry[] {
+  return entries.map((item) => ({ ...item }));
+}
+
+function extractExtendedFields(
+  res: Required<ExtendedGraduateProfileFields>
+): Required<ExtendedGraduateProfileFields> {
+  const empty = createEmptyExtendedProfileFields();
+  return cloneExtended({
+    ...empty,
+    academic_stage: res.academic_stage ?? null,
+    opportunity_preference: res.opportunity_preference ?? null,
+    expected_graduation_month: res.expected_graduation_month ?? null,
+    cgpa: res.cgpa ?? null,
+    cgpa_scale: res.cgpa_scale ?? null,
+    headline: res.headline ?? '',
+    current_location: res.current_location ?? '',
+    linkedin_url: res.linkedin_url ?? '',
+    github_url: res.github_url ?? '',
+    other_links: Array.isArray(res.other_links) ? res.other_links : [],
+    additional_education: Array.isArray(res.additional_education) ? res.additional_education : [],
+    work_experiences: Array.isArray(res.work_experiences) ? res.work_experiences : [],
+    projects: Array.isArray(res.projects) ? res.projects : [],
+    activities_awards: Array.isArray(res.activities_awards) ? res.activities_awards : [],
+    detailed_certifications: Array.isArray(res.detailed_certifications)
+      ? res.detailed_certifications
+      : [],
+  });
+}
+
+function parseOptionalNumberInput(raw: string): number | null | 'invalid' {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  if (!/^-?\d+(\.\d+)?$/.test(trimmed)) return 'invalid';
+  const num = Number(trimmed);
+  return Number.isFinite(num) ? num : 'invalid';
+}
+
+export interface GraduateProfileEditorProps {
+  profile: GraduateProfile;
+  accountEmail: string;
+  activeSection: ProfileEditorSectionId;
+  onSectionChange: (section: ProfileEditorSectionId) => void;
+  onProfileUpdated: (saved: GraduateProfile) => void;
+  onOpenResume: () => void;
+  onDirtyChange?: (dirty: boolean) => void;
+  locale: Locale;
+  sessionResetKey: string;
+}
+
+export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
+  profile,
+  accountEmail,
+  activeSection,
+  onSectionChange,
+  onProfileUpdated,
+  onOpenResume,
+  onDirtyChange,
+  locale,
+  sessionResetKey,
+}) => {
+  const t = TRANSLATIONS[locale];
+  const g = t.gradPortal;
+  const w = t.wizard;
+  const pe = t.profileEditor;
+
+  // --- Layer 1: Core legacy profile state ---
+  const [savedCore, setSavedCore] = useState<GraduateProfile>(profile);
+  const [coreDraft, setCoreDraft] = useState<GraduateProfile>(profile);
+  const [salaryInput, setSalaryInput] = useState<string>(
+    profile.expected_salary_rm !== null && profile.expected_salary_rm !== undefined
+      ? String(profile.expected_salary_rm)
+      : ''
+  );
+  const [disciplinePreset, setDisciplinePreset] = useState<string>('Software Engineering');
+
+  // --- Layer 2: Extended 15-field state (owner-only) ---
+  const [savedExt, setSavedExt] = useState<Required<ExtendedGraduateProfileFields>>(() =>
+    createEmptyExtendedProfileFields()
+  );
+  const [extDraft, setExtDraft] = useState<Required<ExtendedGraduateProfileFields>>(() =>
+    createEmptyExtendedProfileFields()
+  );
+  const [cgpaInput, setCgpaInput] = useState<string>('');
+  const [cgpaScaleInput, setCgpaScaleInput] = useState<string>('');
+  const [extLoaded, setExtLoaded] = useState<boolean>(false);
+  const [extLoading, setExtLoading] = useState<boolean>(true);
+  const [extLoadError, setExtLoadError] = useState<string>('');
+
+  // --- Layer 3: Private professional references state (strictly owner-only) ---
+  const [savedRefs, setSavedRefs] = useState<ProfessionalReferenceEntry[]>([]);
+  const [refsDraft, setRefsDraft] = useState<ProfessionalReferenceEntry[]>([]);
+  const [refsLoading, setRefsLoading] = useState<boolean>(true);
+  const [refsLoadError, setRefsLoadError] = useState<string>('');
+  const [refsSaving, setRefsSaving] = useState<boolean>(false);
+  const [refsSaveError, setRefsSaveError] = useState<string>('');
+  const [refsSaveSuccess, setRefsSaveSuccess] = useState<string>('');
+
+  // --- Shared Section 1–8 save & validation state ---
+  const [savingMain, setSavingMain] = useState<boolean>(false);
+  const [saveMainError, setSaveMainError] = useState<string>('');
+  const [saveMainSuccess, setSaveMainSuccess] = useState<string>('');
+  const [coreLayerError, setCoreLayerError] = useState<boolean>(false);
+  const [extLayerError, setExtLayerError] = useState<boolean>(false);
+  const [fieldErrors, setFieldErrors] = useState<Partial<Record<ValidatedFieldKey, string>>>({});
+  const [crossSectionErrorTarget, setCrossSectionErrorTarget] = useState<{
+    section: ProfileEditorSectionId;
+    elementId: string;
+    message: string;
+  } | null>(null);
+
+  // Monotonic sequence counters to guard against stale async responses across account/demo switches
+  const loadSeqRef = useRef<number>(0);
+  const lastResetKeyRef = useRef<string>(`${profile.id}:${profile.user_id}:${sessionResetKey}`);
+  const localeRef = useRef<Locale>(locale);
+  localeRef.current = locale;
+
+  // --- Dirty computations ---
+  const coreDirtyKeys = useMemo(() => {
+    const dirty: (keyof GraduateProfile)[] = [];
+    for (const key of CORE_LEGACY_EDITABLE_KEYS) {
+      if (key === 'expected_salary_rm') {
+        const parsed = salaryInput.trim() === '' ? null : Number(salaryInput.trim());
+        const savedVal = savedCore.expected_salary_rm ?? null;
+        if (
+          (salaryInput.trim() !== '' && Number.isNaN(parsed)) ||
+          parsed !== savedVal
+        ) {
+          dirty.push(key);
+        }
+      } else if (!stableEqual(coreDraft[key], savedCore[key])) {
+        dirty.push(key);
+      }
+    }
+    return dirty;
+  }, [coreDraft, savedCore, salaryInput]);
+
+  const extDirtyKeys = useMemo(() => {
+    if (!extLoaded) return [] as (keyof Required<ExtendedGraduateProfileFields>)[];
+    const dirty: (keyof Required<ExtendedGraduateProfileFields>)[] = [];
+    for (const key of EXTENDED_EDITABLE_KEYS) {
+      if (key === 'cgpa') {
+        const parsed = parseOptionalNumberInput(cgpaInput);
+        if (parsed === 'invalid' || parsed !== savedExt.cgpa) {
+          dirty.push('cgpa');
+        }
+      } else if (key === 'cgpa_scale') {
+        const parsed = parseOptionalNumberInput(cgpaScaleInput);
+        if (parsed === 'invalid' || parsed !== savedExt.cgpa_scale) {
+          dirty.push('cgpa_scale');
+        }
+      } else if (!stableEqual(extDraft[key], savedExt[key])) {
+        dirty.push(key);
+      }
+    }
+    return dirty;
+  }, [extDraft, savedExt, extLoaded, cgpaInput, cgpaScaleInput]);
+
+  const coreDirty = coreDirtyKeys.length > 0;
+  const extDirty = extDirtyKeys.length > 0;
+  const refsDirty = useMemo(
+    () => !stableEqual(refsDraft, savedRefs),
+    [refsDraft, savedRefs]
+  );
+  const anyDirty = coreDirty || extDirty || refsDirty;
+
+  useEffect(() => {
+    onDirtyChange?.(anyDirty);
+  }, [anyDirty, onDirtyChange]);
+
+  // --- Fetch extended & private references cleanly ---
+  const loadExtended = useCallback(async (graduateId: string, seq: number) => {
+    setExtLoading(true);
+    setExtLoadError('');
+    try {
+      const data = await api.getGraduateExtended(graduateId);
+      if (loadSeqRef.current !== seq) return;
+      const clean = extractExtendedFields(data);
+      setSavedExt(clean);
+      setExtDraft(cloneExtended(clean));
+      setCgpaInput(clean.cgpa !== null ? String(clean.cgpa) : '');
+      setCgpaScaleInput(clean.cgpa_scale !== null ? String(clean.cgpa_scale) : '');
+      setExtLoaded(true);
+      setExtLayerError(false);
+    } catch (err) {
+      if (loadSeqRef.current !== seq) return;
+      const loc = localeRef.current;
+      setExtLoadError(
+        err instanceof ApiError
+          ? localizeErrorMessage(err.message, loc)
+          : TRANSLATIONS[loc].profileEditor.loadExtendedError
+      );
+      setExtLoaded(false);
+    } finally {
+      if (loadSeqRef.current === seq) {
+        setExtLoading(false);
+      }
+    }
+  }, []);
+
+  const loadReferences = useCallback(async (graduateId: string, seq: number) => {
+    setRefsLoading(true);
+    setRefsLoadError('');
+    try {
+      const data = await api.getGraduateReferences(graduateId);
+      if (loadSeqRef.current !== seq) return;
+      const entries = Array.isArray(data.references) ? cloneReferences(data.references) : [];
+      setSavedRefs(entries);
+      setRefsDraft(cloneReferences(entries));
+    } catch (err) {
+      if (loadSeqRef.current !== seq) return;
+      const loc = localeRef.current;
+      setRefsLoadError(
+        err instanceof ApiError
+          ? localizeErrorMessage(err.message, loc)
+          : TRANSLATIONS[loc].profileEditor.loadReferencesError
+      );
+    } finally {
+      if (loadSeqRef.current === seq) {
+        setRefsLoading(false);
+      }
+    }
+  }, []);
+
+  // Full reset & load whenever identity or demo session changes
+  useEffect(() => {
+    const identityKey = `${profile.id}:${profile.user_id}:${sessionResetKey}`;
+    lastResetKeyRef.current = identityKey;
+    const seq = ++loadSeqRef.current;
+
+    // Clear all sensitive in-memory state immediately before loading
+    setSavedCore(profile);
+    setCoreDraft(profile);
+    setSalaryInput(
+      profile.expected_salary_rm !== null && profile.expected_salary_rm !== undefined
+        ? String(profile.expected_salary_rm)
+        : ''
+    );
+    const emptyExt = createEmptyExtendedProfileFields();
+    setSavedExt(emptyExt);
+    setExtDraft(cloneExtended(emptyExt));
+    setCgpaInput('');
+    setCgpaScaleInput('');
+    setExtLoaded(false);
+    setSavedRefs([]);
+    setRefsDraft([]);
+    setFieldErrors({});
+    setSaveMainError('');
+    setSaveMainSuccess('');
+    setRefsSaveError('');
+    setRefsSaveSuccess('');
+    setCoreLayerError(false);
+    setExtLayerError(false);
+    setCrossSectionErrorTarget(null);
+
+    void loadExtended(profile.id, seq);
+    void loadReferences(profile.id, seq);
+
+    return () => {
+      // Invalidate any in-flight responses on unmount / account change
+      loadSeqRef.current += 1;
+    };
+    // Intentionally NOT depending on `locale` so EN<->BM switching preserves unsaved edits!
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile.id, profile.user_id, sessionResetKey, loadExtended, loadReferences]);
+
+  // Sync external core updates (e.g. Employment Status updated in Tab 3) without clobbering unsaved edits
+  useEffect(() => {
+    const identityKey = `${profile.id}:${profile.user_id}:${sessionResetKey}`;
+    if (identityKey !== lastResetKeyRef.current) return;
+    if (profile.updated_at === savedCore.updated_at) return;
+
+    setCoreDraft((prevDraft) => {
+      const merged: GraduateProfile = { ...prevDraft };
+      for (const key of CORE_LEGACY_EDITABLE_KEYS) {
+        if (stableEqual(prevDraft[key], savedCore[key])) {
+          (merged as unknown as Record<string, unknown>)[key] = profile[key];
+        }
+      }
+      merged.completion_score = profile.completion_score;
+      merged.updated_at = profile.updated_at;
+      merged.employment_status_updated_at = profile.employment_status_updated_at;
+      merged.employer_preview_consent = profile.employer_preview_consent;
+      merged.account_consent = profile.account_consent;
+      return merged;
+    });
+    setSavedCore(profile);
+    if (
+      (salaryInput.trim() === '' ? null : Number(salaryInput.trim())) ===
+      (savedCore.expected_salary_rm ?? null)
+    ) {
+      setSalaryInput(
+        profile.expected_salary_rm !== null && profile.expected_salary_rm !== undefined
+          ? String(profile.expected_salary_rm)
+          : ''
+      );
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [profile]);
+
+  // --- Helpers for legacy unchanged string leniency ---
+  const isLegacyUnchangedString = useCallback(
+    (field: ProfileLengthFieldKey, rawValue: string): boolean => {
+      const existingRaw = savedCore[field];
+      if (typeof existingRaw !== 'string') return false;
+      return rawValue.trim() === existingRaw.trim();
+    },
+    [savedCore]
+  );
+
+  // --- Field update helpers ---
+  function updateCore<K extends keyof GraduateProfile>(key: K, value: GraduateProfile[K]) {
+    setCoreDraft((prev) => ({ ...prev, [key]: value }));
+    setSaveMainError('');
+    setSaveMainSuccess('');
+    setCrossSectionErrorTarget(null);
+    if (key in FIELD_META) {
+      setFieldErrors((prev) => {
+        if (!prev[key as ValidatedFieldKey]) return prev;
+        const next = { ...prev };
+        delete next[key as ValidatedFieldKey];
+        return next;
+      });
+    }
+    if (key === 'fyp_not_applicable' && value === true) {
+      setFieldErrors((prev) => {
+        if (!prev.fyp_title && !prev.fyp_summary) return prev;
+        const next = { ...prev };
+        delete next.fyp_title;
+        delete next.fyp_summary;
+        return next;
+      });
+    }
+    if (key === 'internship_not_applicable' && value === true) {
+      setFieldErrors((prev) => {
+        if (!prev.internship_org && !prev.internship_role && !prev.internship_summary) return prev;
+        const next = { ...prev };
+        delete next.internship_org;
+        delete next.internship_role;
+        delete next.internship_summary;
+        return next;
+      });
+    }
+  }
+
+  function updateExt<K extends keyof Required<ExtendedGraduateProfileFields>>(
+    key: K,
+    value: Required<ExtendedGraduateProfileFields>[K]
+  ) {
+    setExtDraft((prev) => ({ ...prev, [key]: value }));
+    setSaveMainError('');
+    setSaveMainSuccess('');
+    setCrossSectionErrorTarget(null);
+    if (key in FIELD_META) {
+      setFieldErrors((prev) => {
+        if (!prev[key as ValidatedFieldKey]) return prev;
+        const next = { ...prev };
+        delete next[key as ValidatedFieldKey];
+        return next;
+      });
+    }
+  }
+
+  // --- Validation across Core & Extended layers ---
+  function validateAllMainLayers(): Partial<Record<ValidatedFieldKey, string>> {
+    const errs: Partial<Record<ValidatedFieldKey, string>> = {};
+
+    // Core text fields (PDPA + max lengths + required full_name)
+    if (!coreDraft.full_name.trim()) {
+      errs.full_name = pe.errRequiredField;
+    }
+
+    const coreTextFields: Record<ProfileLengthFieldKey, string> = {
+      full_name: coreDraft.full_name || '',
+      phone: coreDraft.phone || '',
+      institution: coreDraft.institution || '',
+      faculty: coreDraft.faculty || '',
+      programme: coreDraft.programme || '',
+      career_summary: coreDraft.career_summary || '',
+      fyp_title: coreDraft.fyp_not_applicable ? '' : coreDraft.fyp_title || '',
+      fyp_summary: coreDraft.fyp_not_applicable ? '' : coreDraft.fyp_summary || '',
+      internship_org: coreDraft.internship_not_applicable ? '' : coreDraft.internship_org || '',
+      internship_role: coreDraft.internship_not_applicable ? '' : coreDraft.internship_role || '',
+      internship_summary: coreDraft.internship_not_applicable
+        ? ''
+        : coreDraft.internship_summary || '',
+      preferred_field: coreDraft.preferred_field || '',
+      portfolio_url: coreDraft.portfolio_url || '',
+    };
+
+    for (const [field, val] of Object.entries(coreTextFields) as Array<
+      [ProfileLengthFieldKey, string]
+    >) {
+      if (errs[field]) continue;
+      if (findSensitiveIdField({ [field]: val })) {
+        errs[field] = pe.errSensitiveIdBlocked;
+      } else if (
+        val.trim().length > PROFILE_FIELD_MAX_LENGTHS[field] &&
+        !isLegacyUnchangedString(field, val)
+      ) {
+        errs[field] = interpolate(pe.errMaxLength, {
+          max: PROFILE_FIELD_MAX_LENGTHS[field].toLocaleString('en-US'),
+        });
+      }
+    }
+
+    if (
+      coreDraft.graduation_year !== null &&
+      coreDraft.graduation_year !== undefined &&
+      !isValidGraduationYear(coreDraft.graduation_year) &&
+      coreDraft.graduation_year !== savedCore.graduation_year
+    ) {
+      errs.graduation_year = w.errGradYearRange;
+    }
+
+    if (!validateExpectedSalary(salaryInput).valid) {
+      errs.expected_salary_rm = w.errExpectedSalary;
+    }
+
+    if (coreDraft.portfolio_url.trim()) {
+      const check = validatePortfolioUrl(coreDraft.portfolio_url);
+      if (!check.valid) {
+        errs.portfolio_url = pe.errInvalidUrl;
+      } else if (
+        check.normalized.length > PROFILE_FIELD_MAX_LENGTHS.portfolio_url &&
+        !isLegacyUnchangedString('portfolio_url', coreDraft.portfolio_url)
+      ) {
+        errs.portfolio_url = interpolate(pe.errMaxLength, {
+          max: PROFILE_FIELD_MAX_LENGTHS.portfolio_url.toLocaleString('en-US'),
+        });
+      }
+    }
+
+    // Extended scalar fields (only validate if loaded)
+    if (extLoaded) {
+      if (extDraft.headline.trim().length > EXTENDED_FIELD_MAX_LENGTHS.headline) {
+        errs.headline = interpolate(pe.errMaxLength, { max: EXTENDED_FIELD_MAX_LENGTHS.headline });
+      } else if (containsSensitiveIdData({ headline: extDraft.headline }).blocked) {
+        errs.headline = pe.errSensitiveIdBlocked;
+      }
+
+      if (extDraft.current_location.trim().length > EXTENDED_FIELD_MAX_LENGTHS.current_location) {
+        errs.current_location = interpolate(pe.errMaxLength, {
+          max: EXTENDED_FIELD_MAX_LENGTHS.current_location,
+        });
+      } else if (containsSensitiveIdData({ current_location: extDraft.current_location }).blocked) {
+        errs.current_location = pe.errSensitiveIdBlocked;
+      }
+
+      if (extDraft.expected_graduation_month !== null) {
+        const ymCheck = validateYearMonth(
+          extDraft.expected_graduation_month,
+          'expected_graduation_month',
+          'Expected graduation',
+          false
+        );
+        if (!ymCheck.valid) {
+          errs.expected_graduation_month = pe.errMonthIncomplete;
+        }
+      }
+
+      // CGPA pair validation
+      const parsedCgpa = parseOptionalNumberInput(cgpaInput);
+      const parsedScale = parseOptionalNumberInput(cgpaScaleInput);
+      if (parsedCgpa === 'invalid' || parsedScale === 'invalid') {
+        errs.cgpa = pe.errCgpaInvalidNumber;
+      } else if ((parsedCgpa === null) !== (parsedScale === null)) {
+        errs.cgpa = pe.errCgpaPairRequired;
+      } else if (parsedCgpa !== null && parsedScale !== null) {
+        const cgpaCheck = validateCgpaPair(parsedCgpa, parsedScale);
+        if (!cgpaCheck.valid) {
+          errs.cgpa = localizeErrorMessage(cgpaCheck.error || pe.errCgpaRange, locale);
+        }
+      }
+
+      // LinkedIn URL
+      if (extDraft.linkedin_url.trim()) {
+        const check = validatePortfolioUrl(extDraft.linkedin_url);
+        if (!check.valid) {
+          errs.linkedin_url = pe.errInvalidUrl;
+        } else if (check.normalized.length > EXTENDED_FIELD_MAX_LENGTHS.linkedin_url) {
+          errs.linkedin_url = interpolate(pe.errMaxLength, {
+            max: EXTENDED_FIELD_MAX_LENGTHS.linkedin_url,
+          });
+        } else if (containsSensitiveIdData({ linkedin_url: extDraft.linkedin_url }).blocked) {
+          errs.linkedin_url = pe.errSensitiveIdBlocked;
+        }
+      }
+
+      // GitHub URL
+      if (extDraft.github_url.trim()) {
+        const check = validatePortfolioUrl(extDraft.github_url);
+        if (!check.valid) {
+          errs.github_url = pe.errInvalidUrl;
+        } else if (check.normalized.length > EXTENDED_FIELD_MAX_LENGTHS.github_url) {
+          errs.github_url = interpolate(pe.errMaxLength, {
+            max: EXTENDED_FIELD_MAX_LENGTHS.github_url,
+          });
+        } else if (containsSensitiveIdData({ github_url: extDraft.github_url }).blocked) {
+          errs.github_url = pe.errSensitiveIdBlocked;
+        }
+      }
+    }
+
+    return errs;
+  }
+
+  function buildDirtyLegacyPayload(): Partial<GraduateProfile> {
+    const payload: Partial<GraduateProfile> = {};
+    for (const key of coreDirtyKeys) {
+      if (key === 'expected_salary_rm') {
+        payload.expected_salary_rm = salaryInput.trim() === '' ? null : Number(salaryInput.trim());
+      } else {
+        (payload as Record<string, unknown>)[key] = coreDraft[key];
+      }
+    }
+    return payload;
+  }
+
+  function buildDirtyExtendedPayload(): Partial<ExtendedGraduateProfileFields> {
+    const payload: Partial<ExtendedGraduateProfileFields> = {};
+    let includeCgpaPair = false;
+    for (const key of extDirtyKeys) {
+      if (key === 'cgpa' || key === 'cgpa_scale') {
+        includeCgpaPair = true;
+      } else {
+        (payload as Record<string, unknown>)[key] = extDraft[key];
+      }
+    }
+    if (includeCgpaPair) {
+      const parsedCgpa = parseOptionalNumberInput(cgpaInput);
+      const parsedScale = parseOptionalNumberInput(cgpaScaleInput);
+      payload.cgpa = parsedCgpa === 'invalid' ? null : parsedCgpa;
+      payload.cgpa_scale = parsedScale === 'invalid' ? null : parsedScale;
+    }
+    return payload;
+  }
+
+  async function handleSaveMain(e?: React.FormEvent) {
+    if (e) e.preventDefault();
+    setSaveMainError('');
+    setSaveMainSuccess('');
+    setCrossSectionErrorTarget(null);
+
+    if (!coreDirty && !extDirty) {
+      setSaveMainSuccess(pe.noChangesToSave);
+      return;
+    }
+
+    const nextErrs = validateAllMainLayers();
+    const orderedKeys = Object.keys(FIELD_META) as ValidatedFieldKey[];
+    const firstInvalid = orderedKeys.find((k) => Boolean(nextErrs[k]));
+    if (firstInvalid) {
+      setFieldErrors(nextErrs);
+      const target = FIELD_META[firstInvalid];
+      if (target.section !== activeSection) {
+        setCrossSectionErrorTarget({
+          section: target.section,
+          elementId: target.elementId,
+          message: nextErrs[firstInvalid] || pe.errRequiredField,
+        });
+      } else {
+        focusFieldById(target.elementId);
+      }
+      return;
+    }
+
+    // Check core array fields for PDPA MyKad patterns
+    const coreArrayPdpa = containsSensitiveIdData({
+      technical_skills: coreDraft.technical_skills,
+      practical_skills: coreDraft.practical_skills,
+      soft_skills: coreDraft.soft_skills,
+      certifications: coreDraft.certifications,
+    });
+    if (coreArrayPdpa.blocked) {
+      setSaveMainError(pe.errSensitiveIdBlocked);
+      if (activeSection !== 'skills') {
+        setCrossSectionErrorTarget({
+          section: 'skills',
+          elementId: 'prof-tech-skills',
+          message: pe.errSensitiveIdBlocked,
+        });
+      }
+      return;
+    }
+
+    setFieldErrors({});
+    setSavingMain(true);
+
+    const legacyDelta = coreDirty ? buildDirtyLegacyPayload() : null;
+    const extDelta = extDirty ? buildDirtyExtendedPayload() : null;
+
+    let coreSucceeded = false;
+    let extSucceeded = false;
+    let coreErrMsg = '';
+    let extErrMsg = '';
+
+    try {
+      if (legacyDelta) {
+        try {
+          const saved = await api.patchGraduate(profile.id, legacyDelta);
+          setSavedCore(saved);
+          setCoreDraft(saved);
+          setSalaryInput(
+            saved.expected_salary_rm !== null && saved.expected_salary_rm !== undefined
+              ? String(saved.expected_salary_rm)
+              : ''
+          );
+          onProfileUpdated(saved);
+          setCoreLayerError(false);
+          coreSucceeded = true;
+        } catch (err) {
+          setCoreLayerError(true);
+          coreErrMsg =
+            err instanceof ApiError ? localizeErrorMessage(err.message, locale) : g.profileSaveErr;
+        }
+      }
+
+      if (extDelta) {
+        try {
+          const savedExtRes = await api.patchGraduateExtended(profile.id, extDelta);
+          const clean = extractExtendedFields(savedExtRes);
+          setSavedExt(clean);
+          setExtDraft(cloneExtended(clean));
+          setCgpaInput(clean.cgpa !== null ? String(clean.cgpa) : '');
+          setCgpaScaleInput(clean.cgpa_scale !== null ? String(clean.cgpa_scale) : '');
+          setExtLayerError(false);
+          extSucceeded = true;
+        } catch (err) {
+          setExtLayerError(true);
+          extErrMsg =
+            err instanceof ApiError ? localizeErrorMessage(err.message, locale) : g.profileSaveErr;
+        }
+      }
+
+      // Honest per-layer outcome reporting (never claims atomicity across two requests)
+      if (legacyDelta && extDelta) {
+        if (coreSucceeded && extSucceeded) {
+          setSaveMainSuccess(pe.saveBothSuccess);
+        } else if (coreSucceeded && !extSucceeded) {
+          setSaveMainSuccess(pe.saveCoreSuccess);
+          setSaveMainError(`${pe.savePartialCoreOkExtFail} ${extErrMsg}`.trim());
+        } else if (!coreSucceeded && extSucceeded) {
+          setSaveMainSuccess(pe.saveExtendedSuccess);
+          setSaveMainError(`${pe.savePartialExtOkCoreFail} ${coreErrMsg}`.trim());
+        } else {
+          setSaveMainError([coreErrMsg, extErrMsg].filter(Boolean).join(' '));
+        }
+      } else if (legacyDelta) {
+        if (coreSucceeded) {
+          setSaveMainSuccess(pe.saveCoreSuccess);
+        } else {
+          setSaveMainError(coreErrMsg);
+        }
+      } else if (extDelta) {
+        if (extSucceeded) {
+          setSaveMainSuccess(pe.saveExtendedSuccess);
+        } else {
+          setSaveMainError(extErrMsg);
+        }
+      }
+    } finally {
+      setSavingMain(false);
+    }
+  }
+
+  function handleDiscardMain() {
+    setCoreDraft(savedCore);
+    setSalaryInput(
+      savedCore.expected_salary_rm !== null && savedCore.expected_salary_rm !== undefined
+        ? String(savedCore.expected_salary_rm)
+        : ''
+    );
+    setExtDraft(cloneExtended(savedExt));
+    setCgpaInput(savedExt.cgpa !== null ? String(savedExt.cgpa) : '');
+    setCgpaScaleInput(savedExt.cgpa_scale !== null ? String(savedExt.cgpa_scale) : '');
+    setFieldErrors({});
+    setSaveMainError('');
+    setSaveMainSuccess('');
+    setCoreLayerError(false);
+    setExtLayerError(false);
+    setCrossSectionErrorTarget(null);
+  }
+
+  // --- Dedicated Section 9 Private References Save & Discard ---
+  async function handleSaveReferences() {
+    setRefsSaveError('');
+    setRefsSaveSuccess('');
+    setRefsSaving(true);
+    try {
+      const res = await api.patchGraduateReferences(profile.id, refsDraft);
+      const savedList = Array.isArray(res.references) ? cloneReferences(res.references) : [];
+      setSavedRefs(savedList);
+      setRefsDraft(cloneReferences(savedList));
+      setRefsSaveSuccess(pe.saveReferencesSuccess);
+    } catch (err) {
+      setRefsSaveError(
+        err instanceof ApiError ? localizeErrorMessage(err.message, locale) : g.profileSaveErr
+      );
+    } finally {
+      setRefsSaving(false);
+    }
+  }
+
+  function handleDiscardReferences() {
+    setRefsDraft(cloneReferences(savedRefs));
+    setRefsSaveError('');
+    setRefsSaveSuccess('');
+  }
+
+  // --- Section metadata & dirty badges ---
+  const sectionDirtyMap: Record<ProfileEditorSectionId, boolean> = useMemo(() => {
+    const hasCoreKey = (keys: (keyof GraduateProfile)[]) =>
+      keys.some((k) => coreDirtyKeys.includes(k));
+    const hasExtKey = (keys: (keyof Required<ExtendedGraduateProfileFields>)[]) =>
+      keys.some((k) => extDirtyKeys.includes(k));
+
+    return {
+      personal:
+        hasCoreKey(['full_name', 'phone', 'career_summary']) ||
+        hasExtKey(['headline', 'current_location']),
+      academic:
+        hasCoreKey([
+          'institution',
+          'faculty',
+          'qualification_level',
+          'programme',
+          'graduation_year',
+          'transcript_status',
+        ]) ||
+        hasExtKey([
+          'academic_stage',
+          'expected_graduation_month',
+          'cgpa',
+          'cgpa_scale',
+          'additional_education',
+        ]),
+      preferences:
+        hasCoreKey([
+          'employment_status',
+          'preferred_field',
+          'preferred_location',
+          'availability',
+          'experience_years',
+          'expected_salary_rm',
+        ]) || hasExtKey(['opportunity_preference']),
+      work:
+        hasCoreKey([
+          'internship_not_applicable',
+          'internship_org',
+          'internship_role',
+          'internship_summary',
+        ]) || hasExtKey(['work_experiences']),
+      projects:
+        hasCoreKey(['fyp_not_applicable', 'fyp_title', 'fyp_summary']) || hasExtKey(['projects']),
+      activities: hasExtKey(['activities_awards']),
+      skills:
+        hasCoreKey([
+          'technical_skills',
+          'practical_skills',
+          'soft_skills',
+          'languages',
+          'certifications',
+        ]) || hasExtKey(['detailed_certifications']),
+      links: hasCoreKey(['portfolio_url']) || hasExtKey(['linkedin_url', 'github_url', 'other_links']),
+      references: refsDirty,
+    };
+  }, [coreDirtyKeys, extDirtyKeys, refsDirty]);
+
+  const sectionsMeta: Array<{
+    id: ProfileEditorSectionId;
+    num: number;
+    title: string;
+    desc: string;
+    icon: React.ComponentType<{ className?: string }>;
+    isPrivate?: boolean;
+  }> = [
+    {
+      id: 'personal',
+      num: 1,
+      title: pe.secPersonalTitle,
+      desc: pe.secPersonalDesc,
+      icon: User,
+    },
+    {
+      id: 'academic',
+      num: 2,
+      title: pe.secAcademicTitle,
+      desc: pe.secAcademicDesc,
+      icon: GraduationCap,
+    },
+    {
+      id: 'preferences',
+      num: 3,
+      title: pe.secPreferencesTitle,
+      desc: pe.secPreferencesDesc,
+      icon: Compass,
+    },
+    {
+      id: 'work',
+      num: 4,
+      title: pe.secWorkTitle,
+      desc: pe.secWorkDesc,
+      icon: Briefcase,
+    },
+    {
+      id: 'projects',
+      num: 5,
+      title: pe.secProjectsTitle,
+      desc: pe.secProjectsDesc,
+      icon: FolderGit2,
+    },
+    {
+      id: 'activities',
+      num: 6,
+      title: pe.secActivitiesTitle,
+      desc: pe.secActivitiesDesc,
+      icon: Award,
+    },
+    {
+      id: 'skills',
+      num: 7,
+      title: pe.secSkillsTitle,
+      desc: pe.secSkillsDesc,
+      icon: Wrench,
+    },
+    {
+      id: 'links',
+      num: 8,
+      title: pe.secLinksTitle,
+      desc: pe.secLinksDesc,
+      icon: Link2,
+    },
+    {
+      id: 'references',
+      num: 9,
+      title: pe.secReferencesTitle,
+      desc: pe.secReferencesDesc,
+      icon: Lock,
+      isPrivate: true,
+    },
+  ];
+
+  const currentIdx = PROFILE_EDITOR_SECTION_ORDER.indexOf(activeSection);
+  const currentMeta = sectionsMeta[currentIdx] || sectionsMeta[0];
+  const isReferencesSection = activeSection === 'references';
+  const isActiveStudentStage =
+    extDraft.academic_stage === 'active_student' ||
+    extDraft.academic_stage === 'final_year_student';
+
+  function goToSection(next: ProfileEditorSectionId, focusElId?: string) {
+    onSectionChange(next);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (focusElId) {
+      window.setTimeout(() => focusFieldById(focusElId), 80);
+    }
+  }
+
+  function renderLayerIndicator(label: string, dirty: boolean, hasError: boolean) {
+    const statusText = hasError
+      ? pe.layerStatusError
+      : dirty
+        ? pe.layerStatusUnsaved
+        : pe.layerStatusSaved;
+    const toneClass = hasError
+      ? 'text-[#C24141]'
+      : dirty
+        ? 'text-[#B45309]'
+        : 'text-[#008278]';
+
+    return (
+      <span className="inline-flex items-center gap-1.5 text-xs">
+        <span className="font-medium text-[#607080]">{label}:</span>
+        <span className={`font-semibold ${toneClass}`}>{statusText}</span>
+      </span>
+    );
+  }
+
+  return (
+    <div className="space-y-5 sm:space-y-6">
+      {/* Page Header */}
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between">
+        <div className="min-w-0">
+          <p className="text-sm font-semibold text-[#008278]">{pe.editorKicker}</p>
+          <h1 className="mt-1 text-2xl font-bold tracking-tight text-[#0D2942]">
+            {g.profileTitle}
+          </h1>
+          <p className="mt-1 text-sm text-[#607080] max-w-2xl">{pe.editorSubtitle}</p>
+        </div>
+
+        {!isReferencesSection && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {(coreDirty || extDirty) && (
+              <button
+                type="button"
+                onClick={handleDiscardMain}
+                disabled={savingMain}
+                className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2.5 text-sm font-semibold text-[#475569] hover:bg-[#F5F7FA] disabled:opacity-60 cursor-pointer"
+              >
+                <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                <span>{pe.cancelSectionBtn}</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => handleSaveMain()}
+              disabled={savingMain}
+              className="inline-flex min-h-11 items-center justify-center gap-2 rounded-xl bg-[#008278] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-60 cursor-pointer"
+            >
+              {savingMain && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+              <span>{savingMain ? pe.savingSectionBtn : pe.saveSectionBtn}</span>
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Per-layer Save Status Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-x-5 gap-y-2 rounded-xl border border-[#DFE5EB] bg-white px-4 py-2.5">
+        <div className="flex flex-wrap items-center gap-x-5 gap-y-1.5">
+          <span className="text-xs font-bold uppercase tracking-wide text-[#0D2942]">
+            {pe.layerStatusLabel}
+          </span>
+          {renderLayerIndicator(pe.layerCoreLabel, coreDirty, coreLayerError)}
+          {renderLayerIndicator(pe.layerExtendedLabel, extDirty, extLayerError || Boolean(extLoadError))}
+          {renderLayerIndicator(
+            pe.layerReferencesLabel,
+            refsDirty,
+            Boolean(refsSaveError) || Boolean(refsLoadError)
+          )}
+        </div>
+        {anyDirty && (
+          <span className="text-xs font-medium text-[#B45309]">{pe.unsavedChangesNotice}</span>
+        )}
+      </div>
+
+      {/* Mobile Compact Section Switcher (< lg) */}
+      <div className="lg:hidden rounded-2xl border border-[#DFE5EB] bg-white p-3.5">
+        <label
+          htmlFor="mobile-profile-section-select"
+          className="block text-xs font-semibold uppercase tracking-wide text-[#607080]"
+        >
+          {pe.mobileSectionLabel}
+        </label>
+        <select
+          id="mobile-profile-section-select"
+          value={activeSection}
+          onChange={(e) => goToSection(e.target.value as ProfileEditorSectionId)}
+          className="mt-1.5 min-h-11 w-full rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base font-semibold text-[#0D2942]"
+        >
+          {sectionsMeta.map((sec) => (
+            <option key={sec.id} value={sec.id}>
+              {sec.num}. {sec.title}
+              {sectionDirtyMap[sec.id] ? ` (${pe.unsavedBadge})` : ''}
+            </option>
+          ))}
+        </select>
+      </div>
+
+      {/* Main Responsive 2-Column Editor Layout */}
+      <div className="grid gap-5 lg:grid-cols-[248px_minmax(0,1fr)] lg:items-start">
+        {/* Desktop Left Section Navigation */}
+        <nav
+          aria-label={pe.sectionNavAria}
+          className="hidden lg:block lg:sticky lg:top-6 rounded-2xl border border-[#DFE5EB] bg-white p-2.5 space-y-1"
+        >
+          {sectionsMeta.map((sec) => {
+            const Icon = sec.icon;
+            const active = activeSection === sec.id;
+            const dirty = sectionDirtyMap[sec.id];
+            return (
+              <button
+                key={sec.id}
+                type="button"
+                onClick={() => goToSection(sec.id)}
+                aria-current={active ? 'step' : undefined}
+                className={`flex w-full min-h-11 items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-left text-sm font-semibold transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#0D2942] text-white'
+                    : 'text-[#475569] hover:bg-[#F5F7FA] hover:text-[#0D2942]'
+                }`}
+              >
+                <span className="flex min-w-0 items-center gap-2.5">
+                  <Icon
+                    className={`h-4 w-4 shrink-0 ${
+                      active
+                        ? 'text-[#FFBF24]'
+                        : sec.isPrivate
+                          ? 'text-[#008278]'
+                          : 'text-[#607080]'
+                    }`}
+                    aria-hidden="true"
+                  />
+                  <span className="truncate">
+                    {sec.num}. {sec.title}
+                  </span>
+                </span>
+                {dirty && (
+                  <span
+                    className={`h-2 w-2 shrink-0 rounded-full ${
+                      active ? 'bg-[#FFBF24]' : 'bg-[#D97706]'
+                    }`}
+                    title={pe.unsavedBadge}
+                    aria-label={pe.unsavedBadge}
+                  />
+                )}
+              </button>
+            );
+          })}
+        </nav>
+
+        {/* Active Section Panel */}
+        <div className="min-w-0 space-y-5">
+          {/* Extended profile load error / loading banners (sections 1–8) */}
+          {!isReferencesSection && extLoading && (
+            <div className="flex items-center gap-2.5 rounded-xl border border-[#DFE5EB] bg-white px-4 py-3 text-sm text-[#607080]">
+              <Loader2 className="h-4 w-4 animate-spin text-[#008278]" aria-hidden="true" />
+              <span>{pe.loadingExtended}</span>
+            </div>
+          )}
+          {!isReferencesSection && extLoadError && (
+            <ErrorAlert
+              message={extLoadError}
+              locale={locale}
+              onRetry={() => {
+                const seq = ++loadSeqRef.current;
+                void loadExtended(profile.id, seq);
+              }}
+            />
+          )}
+
+          {/* Cross-section validation jump alert */}
+          {!isReferencesSection && crossSectionErrorTarget && (
+            <div
+              role="alert"
+              className="flex flex-col gap-3 rounded-xl border border-[#FCA5A5] bg-[#FEF2F2] p-4 sm:flex-row sm:items-center sm:justify-between"
+            >
+              <div className="flex items-start gap-2.5">
+                <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#C24141]" aria-hidden="true" />
+                <div className="text-sm text-[#7F1D1D]">
+                  <p className="font-semibold">{pe.crossSectionErrorTitle}</p>
+                  <p className="mt-0.5">{crossSectionErrorTarget.message}</p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = crossSectionErrorTarget;
+                  setCrossSectionErrorTarget(null);
+                  goToSection(target.section, target.elementId);
+                }}
+                className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-lg bg-[#C24141] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#991B1B] cursor-pointer"
+              >
+                {pe.jumpToSectionBtn}
+              </button>
+            </div>
+          )}
+
+          {/* Main save feedback (Sections 1–8) */}
+          {!isReferencesSection && saveMainError && (
+            <ErrorAlert
+              message={saveMainError}
+              locale={locale}
+              onDismiss={() => setSaveMainError('')}
+              onRetry={() => handleSaveMain()}
+            />
+          )}
+          {!isReferencesSection && saveMainSuccess && (
+            <SuccessBanner
+              message={saveMainSuccess}
+              locale={locale}
+              onDismiss={() => setSaveMainSuccess('')}
+            />
+          )}
+
+          {/* Section Heading Banner */}
+          <div className="rounded-2xl border border-[#DFE5EB] bg-white px-5 py-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold uppercase tracking-wide text-[#008278]">
+                {currentMeta.num} / {sectionsMeta.length}
+                {currentMeta.isPrivate ? ` · ${pe.privateOwnerBadge}` : ''}
+              </p>
+              {sectionDirtyMap[activeSection] && (
+                <span className="text-xs font-semibold text-[#B45309]">{pe.unsavedBadge}</span>
+              )}
+            </div>
+            <h2 className="mt-1 text-xl font-bold text-[#0D2942]">{currentMeta.title}</h2>
+            <p className="mt-1 text-sm text-[#607080]">{currentMeta.desc}</p>
+          </div>
+
+          {/* ============================================================== */}
+          {/* SECTION 1: PERSONAL INFORMATION                                */}
+          {/* ============================================================== */}
+          {activeSection === 'personal' && (
+            <form onSubmit={handleSaveMain} noValidate className="space-y-5">
+              <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="prof-name" className="block text-sm font-semibold text-[#102536]">
+                      {w.fullNameLabel} <span className="text-[#C24141]">*</span>
+                    </label>
+                    <input
+                      id="prof-name"
+                      type="text"
+                      required
+                      aria-invalid={Boolean(fieldErrors.full_name) || undefined}
+                      aria-describedby={fieldErrors.full_name ? 'prof-name-error' : undefined}
+                      value={coreDraft.full_name}
+                      onChange={(e) => updateCore('full_name', e.target.value)}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.full_name ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError id="prof-name-error" message={fieldErrors.full_name} />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prof-email-readonly"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {pe.registeredEmailLabel}
+                    </label>
+                    <input
+                      id="prof-email-readonly"
+                      type="email"
+                      value={accountEmail}
+                      readOnly
+                      aria-readonly="true"
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#DFE5EB] bg-[#F5F7FA] px-3.5 py-2.5 text-base text-[#607080]"
+                    />
+                    <p className="mt-1 text-xs text-[#607080]">{pe.registeredEmailHint}</p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-phone" className="block text-sm font-semibold text-[#102536]">
+                      {g.phoneOptional}
+                    </label>
+                    <input
+                      id="prof-phone"
+                      type="tel"
+                      aria-invalid={Boolean(fieldErrors.phone) || undefined}
+                      aria-describedby={fieldErrors.phone ? 'prof-phone-error' : undefined}
+                      value={coreDraft.phone}
+                      onChange={(e) => updateCore('phone', e.target.value)}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.phone ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError id="prof-phone-error" message={fieldErrors.phone} />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prof-current-location"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {pe.currentLocationLabel}{' '}
+                      <span className="font-normal text-[#607080]">({pe.optionalBadge})</span>
+                    </label>
+                    <input
+                      id="prof-current-location"
+                      type="text"
+                      disabled={!extLoaded}
+                      maxLength={EXTENDED_FIELD_MAX_LENGTHS.current_location + 10}
+                      aria-invalid={Boolean(fieldErrors.current_location) || undefined}
+                      aria-describedby={
+                        fieldErrors.current_location
+                          ? 'prof-current-location-error prof-current-location-hint'
+                          : 'prof-current-location-hint'
+                      }
+                      value={extDraft.current_location}
+                      onChange={(e) => updateExt('current_location', e.target.value)}
+                      placeholder={pe.currentLocationPlaceholder}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base disabled:bg-[#F5F7FA] disabled:text-[#607080] ${
+                        fieldErrors.current_location ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <p id="prof-current-location-hint" className="mt-1 text-xs text-[#607080]">
+                      {pe.currentLocationHint}
+                    </p>
+                    <InlineFieldError
+                      id="prof-current-location-error"
+                      message={fieldErrors.current_location}
+                    />
+                  </div>
+                </div>
+
+                {/* Professional Headline */}
+                <div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <label
+                      htmlFor="prof-headline"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {pe.headlineLabel}{' '}
+                      <span className="font-normal text-[#607080]">({pe.optionalBadge})</span>
+                    </label>
+                    <span
+                      className={`text-xs tabular-nums ${
+                        extDraft.headline.trim().length > EXTENDED_FIELD_MAX_LENGTHS.headline
+                          ? 'font-semibold text-[#C24141]'
+                          : 'text-[#607080]'
+                      }`}
+                    >
+                      {interpolate(pe.headlineCounter, {
+                        count: extDraft.headline.trim().length,
+                        max: EXTENDED_FIELD_MAX_LENGTHS.headline,
+                      })}
+                    </span>
+                  </div>
+                  <input
+                    id="prof-headline"
+                    type="text"
+                    disabled={!extLoaded}
+                    aria-invalid={Boolean(fieldErrors.headline) || undefined}
+                    aria-describedby={
+                      fieldErrors.headline
+                        ? 'prof-headline-error prof-headline-hint'
+                        : 'prof-headline-hint'
+                    }
+                    value={extDraft.headline}
+                    onChange={(e) => updateExt('headline', e.target.value)}
+                    placeholder={pe.headlinePlaceholder}
+                    className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base disabled:bg-[#F5F7FA] disabled:text-[#607080] ${
+                      fieldErrors.headline ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                    }`}
+                  />
+                  <p id="prof-headline-hint" className="mt-1 text-xs text-[#607080]">
+                    {pe.headlineExample}
+                  </p>
+                  <InlineFieldError id="prof-headline-error" message={fieldErrors.headline} />
+                </div>
+
+                {/* Career Summary */}
+                <div>
+                  <div className="flex flex-wrap items-baseline justify-between gap-2">
+                    <label htmlFor="prof-summary" className="block text-sm font-semibold text-[#102536]">
+                      {g.careerSummaryLabel}
+                    </label>
+                    <span
+                      className={`text-xs tabular-nums ${
+                        (coreDraft.career_summary || '').trim().length >
+                        PROFILE_FIELD_MAX_LENGTHS.career_summary
+                          ? 'font-semibold text-[#C24141]'
+                          : 'text-[#607080]'
+                      }`}
+                    >
+                      {interpolate(w.charCount, {
+                        count: (coreDraft.career_summary || '')
+                          .trim()
+                          .length.toLocaleString('en-US'),
+                        max: PROFILE_FIELD_MAX_LENGTHS.career_summary.toLocaleString('en-US'),
+                      })}
+                    </span>
+                  </div>
+                  <p id="prof-summary-hint" className="mt-1 text-xs text-[#607080]">
+                    {g.careerSummaryGuidance}
+                  </p>
+                  <textarea
+                    id="prof-summary"
+                    rows={4}
+                    aria-invalid={Boolean(fieldErrors.career_summary) || undefined}
+                    aria-describedby={
+                      fieldErrors.career_summary
+                        ? 'prof-summary-error prof-summary-hint'
+                        : 'prof-summary-hint'
+                    }
+                    value={coreDraft.career_summary}
+                    onChange={(e) => updateCore('career_summary', e.target.value)}
+                    placeholder={g.careerSummaryPlaceholder}
+                    className={`mt-1.5 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                      fieldErrors.career_summary ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                    }`}
+                  />
+                  {(coreDraft.career_summary || '').trim().length >
+                    PROFILE_FIELD_MAX_LENGTHS.career_summary &&
+                    isLegacyUnchangedString('career_summary', coreDraft.career_summary || '') &&
+                    !fieldErrors.career_summary && (
+                      <p className="mt-1.5 text-xs text-[#B45309]">{g.legacySummaryNotice}</p>
+                    )}
+                  <InlineFieldError id="prof-summary-error" message={fieldErrors.career_summary} />
+                </div>
+              </section>
+            </form>
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTION 2: ACADEMIC BACKGROUND (Tour Target preserved)         */}
+          {/* ============================================================== */}
+          {activeSection === 'academic' && (
+            <form onSubmit={handleSaveMain} noValidate className="space-y-5">
+              {/* Primary Qualification (Core Legacy) */}
+              <section
+                data-tour="grad-profile-education"
+                className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5"
+              >
+                <h3 className="text-base font-bold text-[#0D2942]">{pe.primaryAcademicCardTitle}</h3>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label htmlFor="prof-inst" className="block text-sm font-semibold text-[#102536]">
+                      {w.institutionLabel}
+                    </label>
+                    <input
+                      id="prof-inst"
+                      type="text"
+                      aria-invalid={Boolean(fieldErrors.institution) || undefined}
+                      aria-describedby={fieldErrors.institution ? 'prof-inst-error' : undefined}
+                      value={coreDraft.institution}
+                      onChange={(e) => updateCore('institution', e.target.value)}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.institution ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError id="prof-inst-error" message={fieldErrors.institution} />
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-fac" className="block text-sm font-semibold text-[#102536]">
+                      {g.facultySlash}
+                    </label>
+                    <input
+                      id="prof-fac"
+                      type="text"
+                      aria-invalid={Boolean(fieldErrors.faculty) || undefined}
+                      aria-describedby={fieldErrors.faculty ? 'prof-fac-error' : undefined}
+                      value={coreDraft.faculty}
+                      onChange={(e) => updateCore('faculty', e.target.value)}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.faculty ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError id="prof-fac-error" message={fieldErrors.faculty} />
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-qual" className="block text-sm font-semibold text-[#102536]">
+                      {w.qualificationLabel}
+                    </label>
+                    <select
+                      id="prof-qual"
+                      value={coreDraft.qualification_level}
+                      onChange={(e) =>
+                        updateCore('qualification_level', e.target.value as QualificationLevel)
+                      }
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{w.selectQualification}</option>
+                      {QUALIFICATION_LEVEL_OPTIONS.map((val) => (
+                        <option key={val} value={val}>
+                          {getQualificationLabel(val, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-prog" className="block text-sm font-semibold text-[#102536]">
+                      {g.programmeSlash}
+                    </label>
+                    <input
+                      id="prof-prog"
+                      type="text"
+                      aria-invalid={Boolean(fieldErrors.programme) || undefined}
+                      aria-describedby={fieldErrors.programme ? 'prof-prog-error' : undefined}
+                      value={coreDraft.programme}
+                      onChange={(e) => updateCore('programme', e.target.value)}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.programme ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError id="prof-prog-error" message={fieldErrors.programme} />
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-year" className="block text-sm font-semibold text-[#102536]">
+                      {w.gradYearLabel}
+                    </label>
+                    <select
+                      id="prof-year"
+                      aria-invalid={Boolean(fieldErrors.graduation_year) || undefined}
+                      aria-describedby={fieldErrors.graduation_year ? 'prof-year-error' : undefined}
+                      value={coreDraft.graduation_year ? String(coreDraft.graduation_year) : ''}
+                      onChange={(e) =>
+                        updateCore(
+                          'graduation_year',
+                          e.target.value ? Number(e.target.value) : null
+                        )
+                      }
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border bg-white px-3.5 py-2.5 text-base ${
+                        fieldErrors.graduation_year ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    >
+                      <option value="">{w.selectYear}</option>
+                      {coreDraft.graduation_year !== null &&
+                        coreDraft.graduation_year !== undefined &&
+                        !isValidGraduationYear(coreDraft.graduation_year) && (
+                          <option value={String(coreDraft.graduation_year)}>
+                            {coreDraft.graduation_year} {g.legacyValueTag}
+                          </option>
+                        )}
+                      {GRADUATION_YEAR_OPTIONS.map((y) => (
+                        <option key={y} value={String(y)}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
+                    <InlineFieldError id="prof-year-error" message={fieldErrors.graduation_year} />
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-trans" className="block text-sm font-semibold text-[#102536]">
+                      {w.transcriptLabel}
+                    </label>
+                    <select
+                      id="prof-trans"
+                      value={coreDraft.transcript_status}
+                      onChange={(e) =>
+                        updateCore('transcript_status', e.target.value as TranscriptStatus)
+                      }
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{w.selectTranscript}</option>
+                      {TRANSCRIPT_STATUS_OPTIONS.map((val) => (
+                        <option key={val} value={val}>
+                          {getTranscriptStatusLabel(val, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+              </section>
+
+              {/* Extended Academic Stage, Expected Graduation Month & CGPA */}
+              <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-[#0D2942]">
+                    {pe.extendedAcademicCardTitle}
+                  </h3>
+                  <span className="text-xs font-medium text-[#607080]">{pe.optionalBadge}</span>
+                </div>
+
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="prof-academic-stage"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {pe.academicStageLabel}
+                    </label>
+                    <select
+                      id="prof-academic-stage"
+                      disabled={!extLoaded}
+                      value={extDraft.academic_stage || ''}
+                      onChange={(e) =>
+                        updateExt(
+                          'academic_stage',
+                          e.target.value ? (e.target.value as AcademicStage) : null
+                        )
+                      }
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base disabled:bg-[#F5F7FA] disabled:text-[#607080]"
+                    >
+                      <option value="">{pe.academicStagePlaceholder}</option>
+                      {ACADEMIC_STAGE_VALUES.map((stage) => (
+                        <option key={stage} value={stage}>
+                          {ACADEMIC_STAGE_LABELS[stage][locale]}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-xs text-[#607080]">{pe.academicStageHint}</p>
+                  </div>
+
+                  <div>
+                    <MonthYearPicker
+                      idPrefix="prof-exp-grad-month"
+                      label={pe.expectedGradMonthLabel}
+                      value={extDraft.expected_graduation_month}
+                      onChange={(val) => updateExt('expected_graduation_month', val)}
+                      locale={locale}
+                      disabled={!extLoaded}
+                      error={fieldErrors.expected_graduation_month}
+                      hint={pe.expectedGradMonthHint}
+                    />
+                  </div>
+                </div>
+
+                {isActiveStudentStage && (
+                  <div className="rounded-xl border border-[#BEECE8] bg-[#E6F7F5]/70 px-4 py-3 text-xs leading-relaxed text-[#0D2942]">
+                    {pe.activeStudentGradGuidance}
+                  </div>
+                )}
+
+                {/* CGPA & Scale Pair */}
+                <div className="border-t border-[#EDF2F7] pt-4 space-y-2.5">
+                  <div className="grid gap-4 sm:grid-cols-2">
+                    <div>
+                      <label htmlFor="prof-cgpa" className="block text-sm font-semibold text-[#102536]">
+                        {pe.cgpaLabel}
+                      </label>
+                      <input
+                        id="prof-cgpa"
+                        type="text"
+                        inputMode="decimal"
+                        disabled={!extLoaded}
+                        aria-invalid={Boolean(fieldErrors.cgpa) || undefined}
+                        aria-describedby={
+                          fieldErrors.cgpa ? 'prof-cgpa-error prof-cgpa-hint' : 'prof-cgpa-hint'
+                        }
+                        value={cgpaInput}
+                        onChange={(e) => {
+                          setCgpaInput(e.target.value);
+                          setSaveMainError('');
+                          setSaveMainSuccess('');
+                          setFieldErrors((prev) => {
+                            if (!prev.cgpa) return prev;
+                            const next = { ...prev };
+                            delete next.cgpa;
+                            return next;
+                          });
+                        }}
+                        placeholder={pe.cgpaPlaceholder}
+                        className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base tabular-nums disabled:bg-[#F5F7FA] disabled:text-[#607080] ${
+                          fieldErrors.cgpa ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                        }`}
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between gap-2">
+                        <label
+                          htmlFor="prof-cgpa-scale"
+                          className="block text-sm font-semibold text-[#102536]"
+                        >
+                          {pe.cgpaScaleLabel}
+                        </label>
+                        {(cgpaInput.trim() !== '' || cgpaScaleInput.trim() !== '') && (
+                          <button
+                            type="button"
+                            disabled={!extLoaded}
+                            onClick={() => {
+                              setCgpaInput('');
+                              setCgpaScaleInput('');
+                              setFieldErrors((prev) => {
+                                if (!prev.cgpa) return prev;
+                                const next = { ...prev };
+                                delete next.cgpa;
+                                return next;
+                              });
+                            }}
+                            className="text-xs font-semibold text-[#008278] hover:text-[#0D2942] hover:underline cursor-pointer"
+                          >
+                            {pe.clearCgpaBtn}
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        id="prof-cgpa-scale"
+                        type="text"
+                        inputMode="decimal"
+                        disabled={!extLoaded}
+                        aria-invalid={Boolean(fieldErrors.cgpa) || undefined}
+                        value={cgpaScaleInput}
+                        onChange={(e) => {
+                          setCgpaScaleInput(e.target.value);
+                          setSaveMainError('');
+                          setSaveMainSuccess('');
+                          setFieldErrors((prev) => {
+                            if (!prev.cgpa) return prev;
+                            const next = { ...prev };
+                            delete next.cgpa;
+                            return next;
+                          });
+                        }}
+                        placeholder={pe.cgpaScalePlaceholder}
+                        className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base tabular-nums disabled:bg-[#F5F7FA] disabled:text-[#607080] ${
+                          fieldErrors.cgpa ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                        }`}
+                      />
+                    </div>
+                  </div>
+                  <p id="prof-cgpa-hint" className="text-xs text-[#607080]">
+                    {pe.cgpaHint}
+                  </p>
+                  <InlineFieldError id="prof-cgpa-error" message={fieldErrors.cgpa} />
+                </div>
+              </section>
+
+              {/* Additional Education History */}
+              {extLoaded && (
+                <AdditionalEducationEditor
+                  entries={extDraft.additional_education}
+                  onChange={(next) => updateExt('additional_education', next)}
+                  locale={locale}
+                />
+              )}
+            </form>
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTION 3: CAREER PREFERENCES                                  */}
+          {/* ============================================================== */}
+          {activeSection === 'preferences' && (
+            <form onSubmit={handleSaveMain} noValidate className="space-y-5">
+              <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5">
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <div>
+                    <label
+                      htmlFor="prof-opp-pref"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {pe.opportunityPrefLabel}{' '}
+                      <span className="font-normal text-[#607080]">({pe.optionalBadge})</span>
+                    </label>
+                    <select
+                      id="prof-opp-pref"
+                      disabled={!extLoaded}
+                      value={extDraft.opportunity_preference || ''}
+                      onChange={(e) =>
+                        updateExt(
+                          'opportunity_preference',
+                          e.target.value ? (e.target.value as OpportunityPreference) : null
+                        )
+                      }
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base disabled:bg-[#F5F7FA] disabled:text-[#607080]"
+                    >
+                      <option value="">{pe.opportunityPrefPlaceholder}</option>
+                      {OPPORTUNITY_PREFERENCE_VALUES.map((pref) => (
+                        <option key={pref} value={pref}>
+                          {OPPORTUNITY_PREFERENCE_LABELS[pref][locale]}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-xs text-[#607080]">{pe.opportunityPrefHint}</p>
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prof-emp-status"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {pe.employmentStatusFieldLabel}
+                    </label>
+                    <select
+                      id="prof-emp-status"
+                      value={coreDraft.employment_status}
+                      onChange={(e) =>
+                        updateCore('employment_status', e.target.value as EmploymentStatus)
+                      }
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{pe.employmentStatusFieldPlaceholder}</option>
+                      {EMPLOYMENT_STATUS_OPTIONS.map((opt) => (
+                        <option key={opt.value} value={opt.value}>
+                          {getEmploymentStatusOptionCopy(opt.value, locale).title}
+                        </option>
+                      ))}
+                    </select>
+                    <p className="mt-1 text-xs text-[#607080]">{pe.employmentStatusSyncNote}</p>
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-field" className="block text-sm font-semibold text-[#102536]">
+                      {g.preferredCareerField}
+                    </label>
+                    <input
+                      id="prof-field"
+                      type="text"
+                      aria-invalid={Boolean(fieldErrors.preferred_field) || undefined}
+                      aria-describedby={fieldErrors.preferred_field ? 'prof-field-error' : undefined}
+                      value={coreDraft.preferred_field}
+                      onChange={(e) => updateCore('preferred_field', e.target.value)}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.preferred_field ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError id="prof-field-error" message={fieldErrors.preferred_field} />
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-loc" className="block text-sm font-semibold text-[#102536]">
+                      {w.preferredLocationLabel}
+                    </label>
+                    <select
+                      id="prof-loc"
+                      value={coreDraft.preferred_location}
+                      onChange={(e) => updateCore('preferred_location', e.target.value)}
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{g.selectPreferredLocation}</option>
+                      {SABAH_LOCATIONS.map((loc) => (
+                        <option key={loc} value={loc}>
+                          {getLocationLabel(loc, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-avail" className="block text-sm font-semibold text-[#102536]">
+                      {g.availabilityLabel}
+                    </label>
+                    <select
+                      id="prof-avail"
+                      value={coreDraft.availability}
+                      onChange={(e) => updateCore('availability', e.target.value)}
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{w.selectAvailability}</option>
+                      {coreDraft.availability && !isStandardAvailability(coreDraft.availability) && (
+                        <option value={coreDraft.availability}>
+                          {coreDraft.availability} {g.legacyValueTag}
+                        </option>
+                      )}
+                      {AVAILABILITY_OPTIONS.map((val) => (
+                        <option key={val} value={val}>
+                          {getAvailabilityLabel(val, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label htmlFor="prof-exp" className="block text-sm font-semibold text-[#102536]">
+                      {g.experienceLabel}
+                    </label>
+                    <select
+                      id="prof-exp"
+                      value={coreDraft.experience_years || ''}
+                      onChange={(e) => updateCore('experience_years', e.target.value)}
+                      className="mt-1.5 min-h-11 w-full rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2.5 text-base"
+                    >
+                      <option value="">{w.selectExperience}</option>
+                      {coreDraft.experience_years &&
+                        !isStandardExperienceYears(coreDraft.experience_years) && (
+                          <option value={coreDraft.experience_years}>
+                            {coreDraft.experience_years} {g.legacyValueTag}
+                          </option>
+                        )}
+                      {EXPERIENCE_YEARS_OPTIONS.map((val) => (
+                        <option key={val} value={val}>
+                          {getExperienceLabel(val, locale)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="sm:col-span-2">
+                    <label htmlFor="prof-sal" className="block text-sm font-semibold text-[#102536]">
+                      {g.salaryOptionalLabel}
+                    </label>
+                    <input
+                      id="prof-sal"
+                      type="number"
+                      min={0}
+                      step={100}
+                      aria-invalid={Boolean(fieldErrors.expected_salary_rm) || undefined}
+                      aria-describedby={
+                        fieldErrors.expected_salary_rm ? 'prof-sal-error' : 'prof-sal-hint'
+                      }
+                      value={salaryInput}
+                      onChange={(e) => {
+                        const raw = e.target.value;
+                        setSalaryInput(raw);
+                        setSaveMainError('');
+                        setSaveMainSuccess('');
+                        setFieldErrors((prev) => {
+                          if (!prev.expected_salary_rm) return prev;
+                          const next = { ...prev };
+                          delete next.expected_salary_rm;
+                          return next;
+                        });
+                      }}
+                      className={`mt-1.5 min-h-11 w-full sm:max-w-xs rounded-lg border px-3.5 py-2.5 text-base tabular-nums ${
+                        fieldErrors.expected_salary_rm ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    {fieldErrors.expected_salary_rm ? (
+                      <InlineFieldError
+                        id="prof-sal-error"
+                        message={fieldErrors.expected_salary_rm}
+                      />
+                    ) : (
+                      <p id="prof-sal-hint" className="mt-1 text-xs text-[#607080]">
+                        {g.salaryHint}
+                      </p>
+                    )}
+                  </div>
+                </div>
+              </section>
+            </form>
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTION 4: WORK EXPERIENCE                                     */}
+          {/* ============================================================== */}
+          {activeSection === 'work' && (
+            <form onSubmit={handleSaveMain} noValidate className="space-y-5">
+              {/* Legacy Primary Internship Summary (Backward-Compatible) */}
+              <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-[#0D2942]">
+                    {pe.legacyInternshipCardTitle}
+                  </h3>
+                  <label className="inline-flex min-h-10 items-center gap-2.5 py-1 text-sm text-[#607080] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={coreDraft.internship_not_applicable}
+                      onChange={(e) => updateCore('internship_not_applicable', e.target.checked)}
+                      className="h-5 w-5 rounded border-[#CBD5E1]"
+                    />
+                    <span>{g.notApplicable}</span>
+                  </label>
+                </div>
+                <p className="text-xs leading-relaxed text-[#607080]">
+                  {pe.legacyInternshipCompatNote}
+                </p>
+
+                {!coreDraft.internship_not_applicable && (
+                  <div className="space-y-3">
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div>
+                        <input
+                          id="prof-int-org"
+                          type="text"
+                          aria-label={g.internshipCompanyAria}
+                          aria-invalid={Boolean(fieldErrors.internship_org) || undefined}
+                          aria-describedby={
+                            fieldErrors.internship_org ? 'prof-int-org-error' : undefined
+                          }
+                          value={coreDraft.internship_org}
+                          onChange={(e) => updateCore('internship_org', e.target.value)}
+                          placeholder={g.internshipOrgPlaceholder}
+                          className={`min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                            fieldErrors.internship_org ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                          }`}
+                        />
+                        <InlineFieldError
+                          id="prof-int-org-error"
+                          message={fieldErrors.internship_org}
+                        />
+                      </div>
+                      <div>
+                        <input
+                          id="prof-int-role"
+                          type="text"
+                          aria-label={g.internshipRoleAria}
+                          aria-invalid={Boolean(fieldErrors.internship_role) || undefined}
+                          aria-describedby={
+                            fieldErrors.internship_role ? 'prof-int-role-error' : undefined
+                          }
+                          value={coreDraft.internship_role}
+                          onChange={(e) => updateCore('internship_role', e.target.value)}
+                          placeholder={g.internshipRolePlaceholder}
+                          className={`min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                            fieldErrors.internship_role ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                          }`}
+                        />
+                        <InlineFieldError
+                          id="prof-int-role-error"
+                          message={fieldErrors.internship_role}
+                        />
+                      </div>
+                    </div>
+                    <div>
+                      <textarea
+                        id="prof-int-summary"
+                        rows={3}
+                        aria-label={g.internshipSummaryAria}
+                        aria-invalid={Boolean(fieldErrors.internship_summary) || undefined}
+                        aria-describedby={
+                          fieldErrors.internship_summary ? 'prof-int-summary-error' : undefined
+                        }
+                        value={coreDraft.internship_summary}
+                        onChange={(e) => updateCore('internship_summary', e.target.value)}
+                        placeholder={g.internshipSummaryPlaceholder}
+                        className={`w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                          fieldErrors.internship_summary ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                        }`}
+                      />
+                      <InlineFieldError
+                        id="prof-int-summary-error"
+                        message={fieldErrors.internship_summary}
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Structured Work Experiences */}
+              {extLoaded && (
+                <WorkExperienceEditor
+                  entries={extDraft.work_experiences}
+                  onChange={(next) => updateExt('work_experiences', next)}
+                  locale={locale}
+                />
+              )}
+            </form>
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTION 5: PROJECTS                                            */}
+          {/* ============================================================== */}
+          {activeSection === 'projects' && (
+            <form onSubmit={handleSaveMain} noValidate className="space-y-5">
+              {/* Legacy FYP Summary (Backward-Compatible) */}
+              <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h3 className="text-base font-bold text-[#0D2942]">{pe.legacyFypCardTitle}</h3>
+                  <label className="inline-flex min-h-10 items-center gap-2.5 py-1 text-sm text-[#607080] cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={coreDraft.fyp_not_applicable}
+                      onChange={(e) => updateCore('fyp_not_applicable', e.target.checked)}
+                      className="h-5 w-5 rounded border-[#CBD5E1]"
+                    />
+                    <span>{g.notApplicable}</span>
+                  </label>
+                </div>
+                <p className="text-xs leading-relaxed text-[#607080]">{pe.legacyFypCompatNote}</p>
+
+                {!coreDraft.fyp_not_applicable && (
+                  <div className="space-y-3">
+                    <div>
+                      <input
+                        id="prof-fyp-title"
+                        type="text"
+                        aria-label={g.projectTitleAria}
+                        aria-invalid={Boolean(fieldErrors.fyp_title) || undefined}
+                        aria-describedby={fieldErrors.fyp_title ? 'prof-fyp-title-error' : undefined}
+                        value={coreDraft.fyp_title}
+                        onChange={(e) => updateCore('fyp_title', e.target.value)}
+                        placeholder={g.projectTitlePlaceholder}
+                        className={`min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                          fieldErrors.fyp_title ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                        }`}
+                      />
+                      <InlineFieldError id="prof-fyp-title-error" message={fieldErrors.fyp_title} />
+                    </div>
+                    <div>
+                      <textarea
+                        id="prof-fyp-summary"
+                        rows={3}
+                        aria-label={g.projectDescAria}
+                        aria-invalid={Boolean(fieldErrors.fyp_summary) || undefined}
+                        aria-describedby={
+                          fieldErrors.fyp_summary ? 'prof-fyp-summary-error' : undefined
+                        }
+                        value={coreDraft.fyp_summary}
+                        onChange={(e) => updateCore('fyp_summary', e.target.value)}
+                        placeholder={g.projectDescPlaceholder}
+                        className={`w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                          fieldErrors.fyp_summary ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                        }`}
+                      />
+                      <InlineFieldError
+                        id="prof-fyp-summary-error"
+                        message={fieldErrors.fyp_summary}
+                      />
+                    </div>
+                  </div>
+                )}
+              </section>
+
+              {/* Structured Projects */}
+              {extLoaded && (
+                <ProjectsEditor
+                  entries={extDraft.projects}
+                  onChange={(next) => updateExt('projects', next)}
+                  locale={locale}
+                />
+              )}
+            </form>
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTION 6: ACTIVITIES & AWARDS                                 */}
+          {/* ============================================================== */}
+          {activeSection === 'activities' && (
+            <form onSubmit={handleSaveMain} noValidate className="space-y-5">
+              {extLoaded && (
+                <ActivitiesAwardsEditor
+                  entries={extDraft.activities_awards}
+                  onChange={(next) => updateExt('activities_awards', next)}
+                  locale={locale}
+                />
+              )}
+            </form>
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTION 7: SKILLS & CERTIFICATIONS (Tour Target preserved)     */}
+          {/* ============================================================== */}
+          {activeSection === 'skills' && (
+            <form onSubmit={handleSaveMain} noValidate className="space-y-5">
+              <section
+                data-tour="grad-profile-skills"
+                className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5"
+              >
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <h3 className="text-base font-bold text-[#0D2942]">{pe.coreSkillsCardTitle}</h3>
+                    <p className="mt-0.5 text-xs text-[#607080]">{g.sec2Hint}</p>
+                  </div>
+                  <select
+                    aria-label={g.disciplineExamplesAria}
+                    value={disciplinePreset}
+                    onChange={(e) => setDisciplinePreset(e.target.value)}
+                    className="min-h-11 w-full sm:w-auto rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-base sm:text-sm"
+                  >
+                    {Object.keys(DISCIPLINE_SKILL_SUGGESTIONS).map((d) => (
+                      <option key={d} value={d}>
+                        {interpolate(g.examplesPrefix, {
+                          discipline: getDisciplineLabel(d, locale),
+                        })}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <SkillTagInput
+                  id="prof-tech-skills"
+                  label={w.techSkillsLabel}
+                  tags={coreDraft.technical_skills}
+                  onChange={(tags) => updateCore('technical_skills', tags)}
+                  suggestions={DISCIPLINE_SKILL_SUGGESTIONS[disciplinePreset] || []}
+                  locale={locale}
+                />
+                <SkillTagInput
+                  id="prof-prac-skills"
+                  label={w.practicalSkillsLabel}
+                  tags={coreDraft.practical_skills}
+                  onChange={(tags) => updateCore('practical_skills', tags)}
+                  suggestions={PRACTICAL_SKILL_SUGGESTIONS}
+                  locale={locale}
+                />
+                <SkillTagInput
+                  id="prof-soft-skills"
+                  label={g.softSkillsLabel}
+                  tags={coreDraft.soft_skills}
+                  onChange={(tags) => updateCore('soft_skills', tags)}
+                  suggestions={SOFT_SKILL_SUGGESTIONS}
+                  locale={locale}
+                />
+
+                <div>
+                  <span className="block text-sm font-semibold text-[#102536]">
+                    {w.languagesLabel}
+                  </span>
+                  <div className="mt-2 flex flex-wrap gap-2">
+                    {LANGUAGE_OPTIONS.map((lang) => {
+                      const active = coreDraft.languages.includes(lang);
+                      return (
+                        <button
+                          key={lang}
+                          type="button"
+                          onClick={() =>
+                            updateCore(
+                              'languages',
+                              active
+                                ? coreDraft.languages.filter((l) => l !== lang)
+                                : [...coreDraft.languages, lang]
+                            )
+                          }
+                          aria-pressed={active}
+                          className={`inline-flex min-h-11 items-center gap-1.5 rounded-lg border px-3.5 py-2 text-sm font-medium cursor-pointer ${
+                            active
+                              ? 'border-[#0D2942] bg-[#E6F7F5] text-[#0D2942]'
+                              : 'border-[#CBD5E1] bg-white text-[#607080]'
+                          }`}
+                        >
+                          {active && <Check className="h-3.5 w-3.5" aria-hidden="true" />}
+                          <span>{lang}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <SkillTagInput
+                  id="prof-certs"
+                  label={g.certificationsLabel}
+                  tags={coreDraft.certifications}
+                  onChange={(tags) => updateCore('certifications', tags)}
+                  placeholder={g.certificationsPlaceholder}
+                  locale={locale}
+                />
+              </section>
+
+              {/* Detailed Structured Certifications */}
+              {extLoaded && (
+                <DetailedCertificationsEditor
+                  entries={extDraft.detailed_certifications}
+                  onChange={(next) => updateExt('detailed_certifications', next)}
+                  locale={locale}
+                />
+              )}
+            </form>
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTION 8: PROFESSIONAL LINKS                                  */}
+          {/* ============================================================== */}
+          {activeSection === 'links' && (
+            <form onSubmit={handleSaveMain} noValidate className="space-y-5">
+              <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4">
+                <div>
+                  <h3 className="text-base font-bold text-[#0D2942]">{pe.linksCardTitle}</h3>
+                  <p className="mt-1 flex items-start gap-2 text-xs leading-relaxed text-[#607080]">
+                    <ShieldCheck
+                      className="mt-0.5 h-4 w-4 shrink-0 text-[#008278]"
+                      aria-hidden="true"
+                    />
+                    <span>{pe.linksPrivacyNote}</span>
+                  </p>
+                </div>
+
+                <div className="space-y-4">
+                  <div>
+                    <label htmlFor="prof-url" className="block text-sm font-semibold text-[#102536]">
+                      {g.portfolioOptionalLabel}
+                    </label>
+                    <input
+                      id="prof-url"
+                      type="url"
+                      aria-invalid={Boolean(fieldErrors.portfolio_url) || undefined}
+                      aria-describedby={fieldErrors.portfolio_url ? 'prof-url-error' : undefined}
+                      value={coreDraft.portfolio_url}
+                      onChange={(e) => updateCore('portfolio_url', e.target.value)}
+                      placeholder="https://example.com/your-portfolio"
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base ${
+                        fieldErrors.portfolio_url ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError id="prof-url-error" message={fieldErrors.portfolio_url} />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prof-linkedin"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {pe.linkedinUrlLabel}
+                    </label>
+                    <input
+                      id="prof-linkedin"
+                      type="url"
+                      disabled={!extLoaded}
+                      aria-invalid={Boolean(fieldErrors.linkedin_url) || undefined}
+                      aria-describedby={
+                        fieldErrors.linkedin_url ? 'prof-linkedin-error' : undefined
+                      }
+                      value={extDraft.linkedin_url}
+                      onChange={(e) => updateExt('linkedin_url', e.target.value)}
+                      placeholder={pe.linkedinUrlPlaceholder}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base disabled:bg-[#F5F7FA] disabled:text-[#607080] ${
+                        fieldErrors.linkedin_url ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError id="prof-linkedin-error" message={fieldErrors.linkedin_url} />
+                  </div>
+
+                  <div>
+                    <label
+                      htmlFor="prof-github"
+                      className="block text-sm font-semibold text-[#102536]"
+                    >
+                      {pe.githubUrlLabel}
+                    </label>
+                    <input
+                      id="prof-github"
+                      type="url"
+                      disabled={!extLoaded}
+                      aria-invalid={Boolean(fieldErrors.github_url) || undefined}
+                      aria-describedby={fieldErrors.github_url ? 'prof-github-error' : undefined}
+                      value={extDraft.github_url}
+                      onChange={(e) => updateExt('github_url', e.target.value)}
+                      placeholder={pe.githubUrlPlaceholder}
+                      className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2.5 text-base disabled:bg-[#F5F7FA] disabled:text-[#607080] ${
+                        fieldErrors.github_url ? 'border-[#C24141]' : 'border-[#CBD5E1]'
+                      }`}
+                    />
+                    <InlineFieldError id="prof-github-error" message={fieldErrors.github_url} />
+                  </div>
+                </div>
+              </section>
+
+              {/* Additional Professional Links (max 3) */}
+              {extLoaded && (
+                <OtherLinksEditor
+                  entries={extDraft.other_links}
+                  onChange={(next) => updateExt('other_links', next)}
+                  locale={locale}
+                />
+              )}
+            </form>
+          )}
+
+          {/* ============================================================== */}
+          {/* SECTION 9: PRIVATE PROFESSIONAL REFERENCES (Dedicated Save)    */}
+          {/* ============================================================== */}
+          {activeSection === 'references' && (
+            <PrivateReferencesEditor
+              entries={refsDraft}
+              savedEntries={savedRefs}
+              loading={refsLoading}
+              loadError={refsLoadError}
+              saving={refsSaving}
+              dirty={refsDirty}
+              saveError={refsSaveError}
+              saveSuccess={refsSaveSuccess}
+              onRetryLoad={() => {
+                const seq = ++loadSeqRef.current;
+                void loadReferences(profile.id, seq);
+              }}
+              onChange={(next) => {
+                setRefsDraft(next);
+                setRefsSaveError('');
+                setRefsSaveSuccess('');
+              }}
+              onSave={handleSaveReferences}
+              onDiscard={handleDiscardReferences}
+              onClearAlerts={() => {
+                setRefsSaveError('');
+                setRefsSaveSuccess('');
+              }}
+              locale={locale}
+            />
+          )}
+
+          {/* Bottom Navigation & Save Bar */}
+          <div className="flex flex-col gap-3 rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              {!isReferencesSection && (
+                <button
+                  type="button"
+                  onClick={() => handleSaveMain()}
+                  disabled={savingMain}
+                  className="inline-flex min-h-11 flex-1 sm:flex-none items-center justify-center gap-2 rounded-xl bg-[#008278] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-60 cursor-pointer"
+                >
+                  {savingMain && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                  <span>{savingMain ? pe.savingSectionBtn : pe.saveSectionBtn}</span>
+                </button>
+              )}
+              {!isReferencesSection && (coreDirty || extDirty) && (
+                <button
+                  type="button"
+                  onClick={handleDiscardMain}
+                  disabled={savingMain}
+                  className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2.5 text-sm font-semibold text-[#475569] hover:bg-[#F5F7FA] disabled:opacity-60 cursor-pointer"
+                >
+                  <RotateCcw className="h-4 w-4" aria-hidden="true" />
+                  <span>{pe.cancelSectionBtn}</span>
+                </button>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {currentIdx > 0 && (
+                <button
+                  type="button"
+                  onClick={() => goToSection(PROFILE_EDITOR_SECTION_ORDER[currentIdx - 1])}
+                  className="inline-flex min-h-11 flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#102536] hover:bg-[#F5F7FA] cursor-pointer"
+                >
+                  <ArrowLeft className="h-4 w-4" aria-hidden="true" />
+                  <span>{pe.prevSectionBtn}</span>
+                </button>
+              )}
+              {currentIdx < PROFILE_EDITOR_SECTION_ORDER.length - 1 ? (
+                <button
+                  type="button"
+                  onClick={() => goToSection(PROFILE_EDITOR_SECTION_ORDER[currentIdx + 1])}
+                  className="inline-flex min-h-11 flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#102536] hover:bg-[#F5F7FA] cursor-pointer"
+                >
+                  <span>{pe.nextSectionBtn}</span>
+                  <ArrowRight className="h-4 w-4" aria-hidden="true" />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onOpenResume}
+                  className="inline-flex min-h-11 flex-1 sm:flex-none items-center justify-center gap-1.5 rounded-xl border border-[#008278]/40 bg-[#E6F7F5] px-4 py-2 text-sm font-semibold text-[#0D2942] hover:bg-[#BEECE8] cursor-pointer"
+                >
+                  <span>{g.previewResumeArrow}</span>
+                </button>
+              )}
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

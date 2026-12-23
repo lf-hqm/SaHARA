@@ -37,9 +37,21 @@ import {
   runWithDemoWorkspace,
 } from './db.ts';
 import {
+  MAX_EXTENDED_PROFILE_PAYLOAD_BYTES,
+  MAX_PRIVATE_PROFILE_PAYLOAD_BYTES,
+  type ExtendedGraduateProfileFields,
+} from '../shared/profileContracts.ts';
+import {
+  measureJsonByteLength,
+  validateExtendedProfileFieldsPayload,
+  validateProfessionalReferences,
+} from '../shared/profileFoundation.ts';
+import {
   parseProfileUpdateConsents,
   parseRegistrationConsents,
+  reconcileRefereeConsentAttestations,
   sanitizeServerLogMessage,
+  sanitizeTrustedValidationError,
   serializeCedecAnalytics,
   serializeCedecGraduateProfile,
   serializeCedecReferralSummary,
@@ -49,11 +61,15 @@ import {
   serializeEmployerMaskedPreview,
   serializeEmployerReferralSummary,
   serializeEmployerReferredGraduate,
+  serializeGraduateExtendedForOwner,
   serializeGraduateForCsvExport,
   serializeGraduateOwnProfile,
   serializeGraduateReferralSummary,
+  serializePrivateReferencesForOwner,
   serializePublicUser,
+  validateExtendedPatchBodyKeys,
   validateGraduateUpdateBodyKeys,
+  validatePrivateReferencesPatchBodyKeys,
   validateRegistrationBodyKeys,
 } from './privacySerializers.ts';
 import type { StoredUser } from './seedData.ts';
@@ -1213,6 +1229,328 @@ export function createApiRouter(): express.Router {
 
   router.put('/graduates/:id', requireAuth(['graduate']), handleGraduateUpdate);
   router.patch('/graduates/:id', requireAuth(['graduate']), handleGraduateUpdate);
+
+  // ---- GRADUATES: OWNER-ONLY EXTENDED PROFILE (15 EXTENDED FIELDS) ----
+  router.get(
+    '/graduates/:id/extended',
+    requireAuth(['graduate']),
+    async (req: AuthedRequest, res) => {
+      try {
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
+        if (authUser.role !== 'graduate') {
+          res.status(403).json({
+            error: 'Only the profile owner can view extended personal profile fields.',
+          });
+          return;
+        }
+
+        const existing = await db.findGraduateById(req.params.id);
+        if (!existing) {
+          res.status(404).json({ error: 'Graduate profile could not be found.' });
+          return;
+        }
+        if (existing.user_id !== authUser.id) {
+          res.status(403).json({
+            error: 'You do not have permission to view another user’s profile.',
+          });
+          return;
+        }
+
+        const extended = await db.findGraduateExtendedByOwner(existing.id, authUser.id);
+        if (!extended) {
+          res.status(404).json({ error: 'Graduate profile could not be found.' });
+          return;
+        }
+
+        res.json({ extended: serializeGraduateExtendedForOwner(extended) });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/graduates/:id/extended',
+    requireAuth(['graduate']),
+    async (req: AuthedRequest, res) => {
+      try {
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
+        if (authUser.role !== 'graduate') {
+          res.status(403).json({
+            error: 'Only the profile owner can edit personal graduate/student profiles.',
+          });
+          return;
+        }
+
+        const existing = await db.findGraduateById(req.params.id);
+        if (!existing) {
+          res.status(404).json({ error: 'Graduate profile could not be found.' });
+          return;
+        }
+        if (existing.user_id !== authUser.id) {
+          res.status(403).json({
+            error: 'You do not have permission to edit another user’s profile.',
+          });
+          return;
+        }
+
+        const body = req.body;
+        if (measureJsonByteLength(body) > MAX_EXTENDED_PROFILE_PAYLOAD_BYTES) {
+          res.status(400).json({
+            error: `Extended profile data exceeds the maximum allowed payload size (${Math.round(
+              MAX_EXTENDED_PROFILE_PAYLOAD_BYTES / 1024
+            )} KB).`,
+          });
+          return;
+        }
+
+        const keyCheck = validateExtendedPatchBodyKeys(body);
+        if (!keyCheck.valid) {
+          res.status(400).json({
+            error: keyCheck.error || 'Invalid extended profile update payload.',
+          });
+          return;
+        }
+
+        const pdpaCheck = containsSensitiveIdData(body);
+        if (pdpaCheck.blocked) {
+          res.status(400).json({ error: pdpaCheck.reason });
+          return;
+        }
+
+        const currentExtended = await db.findGraduateExtendedByOwner(existing.id, authUser.id);
+        if (!currentExtended) {
+          res.status(404).json({ error: 'Graduate profile could not be found.' });
+          return;
+        }
+
+        const rawRecord = body as Record<string, unknown>;
+        const validationInput: Record<string, unknown> = {};
+        for (const [k, v] of Object.entries(rawRecord)) {
+          if (v !== undefined) {
+            validationInput[k] = v;
+          }
+        }
+
+        // Preserve unchanged CGPA pair member during partial PATCH so updating only one
+        // member validates the complete resulting pair without erasing the other.
+        const hasCgpa = Object.prototype.hasOwnProperty.call(validationInput, 'cgpa');
+        const hasScale = Object.prototype.hasOwnProperty.call(validationInput, 'cgpa_scale');
+        if (hasCgpa && !hasScale) {
+          validationInput.cgpa_scale = currentExtended.cgpa_scale;
+        } else if (!hasCgpa && hasScale) {
+          validationInput.cgpa = currentExtended.cgpa;
+        }
+
+        const validated = validateExtendedProfileFieldsPayload(validationInput);
+        if (!validated.valid || !validated.value) {
+          res.status(400).json(
+            sanitizeTrustedValidationError(validated.error, validated.field, 'extended')
+          );
+          return;
+        }
+
+        // Build targeted PATCH containing only fields actually submitted by the caller
+        const dbPatch: Partial<ExtendedGraduateProfileFields> = {};
+        for (const key of Object.keys(rawRecord)) {
+          if (rawRecord[key] === undefined) continue;
+          const typedKey = key as keyof ExtendedGraduateProfileFields;
+          if (validated.value[typedKey] !== undefined) {
+            (dbPatch as Record<string, unknown>)[typedKey] = validated.value[typedKey];
+          }
+        }
+
+        if (Object.keys(dbPatch).length === 0) {
+          res.json({ extended: serializeGraduateExtendedForOwner(currentExtended) });
+          return;
+        }
+
+        // Enforce 160 KB aggregate limit on the resulting saved extended state (not just delta)
+        const currentSerialized = serializeGraduateExtendedForOwner(currentExtended);
+        const { updated_at: _ignoredUpdatedAt, ...currentFieldsOnly } = currentSerialized;
+        const resultingExtended: Required<ExtendedGraduateProfileFields> = {
+          ...currentFieldsOnly,
+          ...dbPatch,
+        };
+        if (measureJsonByteLength(resultingExtended) > MAX_EXTENDED_PROFILE_PAYLOAD_BYTES) {
+          res.status(400).json({
+            error: `Extended profile data exceeds the maximum allowed saved size (${Math.round(
+              MAX_EXTENDED_PROFILE_PAYLOAD_BYTES / 1024
+            )} KB).`,
+          });
+          return;
+        }
+
+        const now = new Date().toISOString();
+        const saved = await db.updateGraduateExtendedByOwner(existing.id, authUser.id, {
+          ...dbPatch,
+          updated_at: now,
+        });
+        if (!saved) {
+          res.status(404).json({ error: 'Graduate profile could not be updated.' });
+          return;
+        }
+
+        res.json({ extended: serializeGraduateExtendedForOwner(saved) });
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  // ---- GRADUATES: OWNER-ONLY PRIVATE PROFESSIONAL REFERENCES ----
+  router.get(
+    '/graduates/:id/references',
+    requireAuth(['graduate']),
+    async (req: AuthedRequest, res) => {
+      try {
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
+        if (authUser.role !== 'graduate') {
+          res.status(403).json({
+            error: 'Only the profile owner can access private professional references.',
+          });
+          return;
+        }
+
+        const existing = await db.findGraduateById(req.params.id);
+        if (!existing) {
+          res.status(404).json({ error: 'Graduate profile could not be found.' });
+          return;
+        }
+        if (existing.user_id !== authUser.id) {
+          res.status(403).json({
+            error: 'You do not have permission to view another user’s private references.',
+          });
+          return;
+        }
+
+        // Never auto-create a private profile row on read
+        const privateRecord = await db.findPrivateProfileByOwner(existing.id, authUser.id);
+        res.json(serializePrivateReferencesForOwner(privateRecord));
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/graduates/:id/references',
+    requireAuth(['graduate']),
+    async (req: AuthedRequest, res) => {
+      try {
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
+        if (authUser.role !== 'graduate') {
+          res.status(403).json({
+            error: 'Only the profile owner can update private professional references.',
+          });
+          return;
+        }
+
+        const existing = await db.findGraduateById(req.params.id);
+        if (!existing) {
+          res.status(404).json({ error: 'Graduate profile could not be found.' });
+          return;
+        }
+        if (existing.user_id !== authUser.id) {
+          res.status(403).json({
+            error: 'You do not have permission to edit another user’s private references.',
+          });
+          return;
+        }
+
+        const body = req.body;
+        if (measureJsonByteLength(body) > MAX_PRIVATE_PROFILE_PAYLOAD_BYTES) {
+          res.status(400).json({
+            error: `Professional references payload exceeds the maximum allowed size (${Math.round(
+              MAX_PRIVATE_PROFILE_PAYLOAD_BYTES / 1024
+            )} KB).`,
+          });
+          return;
+        }
+
+        const keyCheck = validatePrivateReferencesPatchBodyKeys(body);
+        if (!keyCheck.valid) {
+          const payload: { error: string; field?: string } = {
+            error: keyCheck.error || 'Invalid professional references payload.',
+          };
+          if (keyCheck.field) payload.field = keyCheck.field;
+          res.status(400).json(payload);
+          return;
+        }
+
+        const pdpaCheck = containsSensitiveIdData(body);
+        if (pdpaCheck.blocked) {
+          res.status(400).json({ error: pdpaCheck.reason });
+          return;
+        }
+
+        const validated = validateProfessionalReferences(
+          (body as Record<string, unknown>).professional_references
+        );
+        if (!validated.valid || !validated.value) {
+          res.status(400).json(
+            sanitizeTrustedValidationError(validated.error, validated.field, 'references')
+          );
+          return;
+        }
+
+        const existingPrivate = await db.findPrivateProfileByOwner(existing.id, authUser.id);
+        const now = new Date().toISOString();
+        const reconciled = reconcileRefereeConsentAttestations(
+          validated.value,
+          existingPrivate?.professional_references || [],
+          now
+        );
+        if (!reconciled.valid || !reconciled.references) {
+          res.status(400).json(
+            sanitizeTrustedValidationError(reconciled.error, reconciled.field, 'references')
+          );
+          return;
+        }
+
+        if (
+          measureJsonByteLength({ professional_references: reconciled.references }) >
+          MAX_PRIVATE_PROFILE_PAYLOAD_BYTES
+        ) {
+          res.status(400).json({
+            error: `Professional references exceed the maximum allowed size (${Math.round(
+              MAX_PRIVATE_PROFILE_PAYLOAD_BYTES / 1024
+            )} KB).`,
+          });
+          return;
+        }
+
+        // Do not create an empty private record when none exists and the user submits an empty list
+        if (reconciled.references.length === 0 && !existingPrivate) {
+          res.json({ references: [], updated_at: null });
+          return;
+        }
+
+        const savedPrivate = await db.savePrivateReferencesByOwner(
+          existing.id,
+          authUser.id,
+          reconciled.references,
+          now
+        );
+        if (!savedPrivate) {
+          res.status(404).json({ error: 'Private references could not be updated.' });
+          return;
+        }
+
+        res.json(serializePrivateReferencesForOwner(savedPrivate));
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
 
   // ---- COMPANIES: LIST / CREATE / VERIFY OR REVOKE ----
   router.get(

@@ -872,6 +872,7 @@ interface MockPostgrestState {
   rpcEnabled: boolean;
   failProfileInsert: boolean;
   failUserInsert: boolean;
+  simulatePrivateInsertConflictOnce: boolean;
   missingTables: Set<string>;
   rejectAuth: boolean;
   denyPermissions42501: boolean;
@@ -896,6 +897,7 @@ async function startMockPostgrestServer(): Promise<{
     rpcEnabled: true,
     failProfileInsert: false,
     failUserInsert: false,
+    simulatePrivateInsertConflictOnce: false,
     missingTables: new Set<string>(),
     rejectAuth: false,
     denyPermissions42501: false,
@@ -1003,6 +1005,23 @@ async function startMockPostgrestServer(): Promise<{
       if (path === 'users' && rows.some((u) => u.email.toLowerCase() === String(body.email).toLowerCase())) {
         res.writeHead(409, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ code: '23505', message: 'duplicate key' }));
+        return;
+      }
+      if (path === 'graduate_private_profiles' && state.simulatePrivateInsertConflictOnce) {
+        state.simulatePrivateInsertConflictOnce = false;
+        // Simulate a concurrent writer creating the private row with photo & resume_preferences first
+        if (!rows.some((r) => r.graduate_id === body.graduate_id)) {
+          rows.push({
+            graduate_id: body.graduate_id,
+            user_id: body.user_id,
+            professional_references: [],
+            profile_photo_path: `graduates/${body.graduate_id}/concurrent-photo.webp`,
+            resume_preferences: { schema_version: 1, template_id: 'modern' },
+            updated_at: '2026-12-20T00:00:00.000Z',
+          });
+        }
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ code: '23505', message: 'duplicate key value violates unique constraint' }));
         return;
       }
       if (path === 'graduate_profiles') {
@@ -3725,6 +3744,1314 @@ test('21. Step 5C.1a (SEC-5C-004): Consistent 4-combination consent matrix and c
     await mock.close();
   }
 });
+
+test('23. Step 5C.2 (26A): Extended profile API enforces strict owner-only access, rejects protected/legacy/unknown keys without echoing names, and preserves partial updates', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevSecret = process.env.SUPABASE_SECRET_KEY;
+  const prevLegacy = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const mock = await startMockPostgrestServer();
+  process.env.SUPABASE_URL = mock.url;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_5c2_authz_test_12345';
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    const now = new Date().toISOString();
+    const pwHash = hashPassword('OwnerPass2026!');
+
+    // Seed: Owner Grad, Other Grad, CEDeC Officer, Verified Employer
+    mock.state.tables.users.push(
+      {
+        id: 'user-5c2-owner',
+        email: 'owner.5c2@example.invalid',
+        password_hash: pwHash,
+        full_name: 'Owner Student',
+        role: 'graduate',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-5c2-other',
+        email: 'other.5c2@example.invalid',
+        password_hash: pwHash,
+        full_name: 'Other Graduate',
+        role: 'graduate',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-5c2-cedec',
+        email: 'officer.5c2@ums.edu.my',
+        password_hash: pwHash,
+        full_name: 'CEDeC Officer',
+        role: 'cedec_admin',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-5c2-emp',
+        email: 'hr.5c2@example.invalid',
+        password_hash: pwHash,
+        full_name: 'Employer HR',
+        role: 'employer',
+        company_id: 'comp-5c2-1',
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      }
+    );
+
+    mock.state.tables.companies.push({
+      id: 'comp-5c2-1',
+      name: 'Borneo Verified Tech',
+      industry_sector: 'Engineering',
+      location: 'Kota Kinabalu',
+      contact_person: 'Employer HR',
+      contact_email: 'hr.5c2@example.invalid',
+      contact_phone: '088-0000101',
+      verification_status: 'verified',
+      background_checked: true,
+      loi_reference: 'UMS-LOI-5C2-01',
+      safety_scope_notes: 'Verified',
+      reviewed_by: 'CEDeC Officer',
+      reviewed_at: now,
+      revocation_reason: '',
+      created_at: now,
+    });
+
+    mock.state.tables.graduate_profiles.push({
+      id: 'grad-5c2-owner',
+      user_id: 'user-5c2-owner',
+      full_name: 'Owner Student',
+      email: 'owner.5c2@example.invalid',
+      phone: '013-0000101',
+      institution: 'Universiti Malaysia Sabah (UMS)',
+      faculty: 'Faculty of Computing and Informatics',
+      qualification_level: 'Bachelor Degree',
+      programme: 'Software Engineering',
+      graduation_year: 2026,
+      transcript_status: 'Official Transcript Available',
+      technical_skills: ['TypeScript'],
+      practical_skills: [],
+      soft_skills: [],
+      fyp_title: 'Legacy FYP Title',
+      fyp_summary: 'Legacy FYP Summary',
+      fyp_not_applicable: false,
+      internship_org: 'Legacy Internship Org',
+      internship_role: 'Intern',
+      internship_summary: 'Legacy Internship Summary',
+      internship_not_applicable: false,
+      certifications: ['Legacy Cert'],
+      employment_status: 'Looking for STEM/TVET Job',
+      employment_status_updated_at: now,
+      preferred_field: 'Software',
+      preferred_location: 'Kota Kinabalu',
+      availability: 'Immediate',
+      experience_years: 'Fresh Graduate (No work experience yet)',
+      expected_salary_rm: 3200,
+      languages: ['English', 'Bahasa Melayu'],
+      portfolio_url: 'https://portfolio.example.invalid',
+      career_summary: 'Legacy career summary.',
+      account_consent: true,
+      employer_preview_consent: true,
+      completion_score: 90,
+      updated_at: now,
+      academic_stage: null,
+      opportunity_preference: null,
+      expected_graduation_month: null,
+      cgpa: null,
+      cgpa_scale: null,
+      headline: '',
+      current_location: '',
+      linkedin_url: '',
+      github_url: '',
+      other_links: [],
+      additional_education: [],
+      work_experiences: [],
+      projects: [],
+      activities_awards: [],
+      detailed_certifications: [],
+    });
+
+    const loginToken = async (email: string) =>
+      (
+        await apiRequest('/api/auth/login', {
+          method: 'POST',
+          body: { email, password: 'OwnerPass2026!' },
+        })
+      ).json.token as string;
+
+    const ownerToken = await loginToken('owner.5c2@example.invalid');
+    const otherToken = await loginToken('other.5c2@example.invalid');
+    const cedecToken = await loginToken('officer.5c2@ums.edu.my');
+    const empToken = await loginToken('hr.5c2@example.invalid');
+
+    // Unauthenticated rejected (401)
+    assert.equal((await apiRequest('/api/graduates/grad-5c2-owner/extended')).status, 401);
+    assert.equal(
+      (
+        await apiRequest('/api/graduates/grad-5c2-owner/extended', {
+          method: 'PATCH',
+          body: { headline: 'No Auth' },
+        })
+      ).status,
+      401
+    );
+
+    // Other graduate, CEDeC officer, and Employer rejected (403) on GET and PATCH
+    for (const token of [otherToken, cedecToken, empToken]) {
+      assert.equal((await apiRequest('/api/graduates/grad-5c2-owner/extended', { token })).status, 403);
+      assert.equal(
+        (
+          await apiRequest('/api/graduates/grad-5c2-owner/extended', {
+            method: 'PATCH',
+            token,
+            body: { headline: 'Unauthorized Edit' },
+          })
+        ).status,
+        403
+      );
+    }
+
+    // Owner GET succeeds with exact allowlisted extended fields only
+    const getOwn = await apiRequest('/api/graduates/grad-5c2-owner/extended', { token: ownerToken });
+    assert.equal(getOwn.status, 200);
+    assert.ok(getOwn.json.extended);
+    assert.equal(getOwn.json.extended.headline, '');
+    assert.equal('email' in getOwn.json.extended, false);
+    assert.equal('user_id' in getOwn.json.extended, false);
+    assert.equal('password_hash' in getOwn.json.extended, false);
+
+    // Owner PATCH rejects protected, legacy, private, and unknown keys without echoing untrusted key names
+    for (const badBody of [
+      { role: 'cedec_admin' },
+      { user_id: 'user-5c2-other' },
+      { full_name: 'Legacy Name Via Extended' },
+      { professional_references: [] },
+      { profile_photo_path: 'graduates/grad-5c2-owner/p.webp' },
+      { untrusted_secret_probe_xyz: 'evil' },
+    ]) {
+      const rejected = await apiRequest('/api/graduates/grad-5c2-owner/extended', {
+        method: 'PATCH',
+        token: ownerToken,
+        body: badBody,
+      });
+      assert.equal(rejected.status, 400);
+      assert.equal(
+        JSON.stringify(rejected.json).includes('untrusted_secret_probe_xyz'),
+        false,
+        'Error response must never echo untrusted client property names'
+      );
+    }
+
+    // Legacy PATCH /api/graduates/:id MUST still reject extended fields (Step 5C.1a guard preserved)
+    const legacyRejectExt = await apiRequest('/api/graduates/grad-5c2-owner', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { headline: 'Blocked on legacy route' },
+    });
+    assert.equal(legacyRejectExt.status, 400);
+
+    // Owner valid PATCH updates extended fields while preserving untouched legacy & extended fields
+    const patch1 = await apiRequest('/api/graduates/grad-5c2-owner/extended', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: {
+        academic_stage: 'final_year_student',
+        opportunity_preference: 'internship',
+        expected_graduation_month: '2026-10',
+        cgpa: 3.72,
+        cgpa_scale: 4.0,
+        headline: 'Final-Year Software Engineering Student | Sabah',
+        current_location: 'Kota Kinabalu, Sabah',
+      },
+    });
+    assert.equal(patch1.status, 200);
+    assert.equal(patch1.json.extended.academic_stage, 'final_year_student');
+    assert.equal(patch1.json.extended.cgpa, 3.72);
+    assert.equal(patch1.json.extended.cgpa_scale, 4.0);
+
+    // Partial CGPA update preserves unchanged cgpa_scale (4.0) and validates the merged pair
+    const patchCgpaOnly = await apiRequest('/api/graduates/grad-5c2-owner/extended', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { cgpa: 3.85 },
+    });
+    assert.equal(patchCgpaOnly.status, 200);
+    assert.equal(patchCgpaOnly.json.extended.cgpa, 3.85);
+    assert.equal(patchCgpaOnly.json.extended.cgpa_scale, 4.0);
+    assert.equal(patchCgpaOnly.json.extended.headline, 'Final-Year Software Engineering Student | Sabah');
+
+    // Invalid partial CGPA (> existing scale 4.0) fails with 400 and causes ZERO DB mutation
+    const patchInvalidCgpa = await apiRequest('/api/graduates/grad-5c2-owner/extended', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { cgpa: 4.5, headline: 'Should Not Persist' },
+    });
+    assert.equal(patchInvalidCgpa.status, 400);
+    assert.equal(mock.state.tables.graduate_profiles[0].cgpa, 3.85);
+    assert.equal(
+      mock.state.tables.graduate_profiles[0].headline,
+      'Final-Year Software Engineering Student | Sabah'
+    );
+    // Untouched legacy fields remain completely intact
+    assert.equal(mock.state.tables.graduate_profiles[0].fyp_title, 'Legacy FYP Title');
+    assert.equal(mock.state.tables.graduate_profiles[0].employment_status, 'Looking for STEM/TVET Job');
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevSecret;
+    if (prevLegacy === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevLegacy;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('24. Step 5C.2 (26B & 26C): Extended field validation, NUMERIC(5,2) CGPA, 160 KB merged budget, and full structured CRUD across all 6 arrays', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const demo = await apiRequest('/api/auth/demo', {
+    method: 'POST',
+    body: { role: 'graduate', fresh: true },
+  });
+  assert.equal(demo.status, 200);
+  const token = demo.json.token as string;
+  const gradId = demo.json.profile.id as string;
+
+  // All 5 academic_stage values & null accepted
+  for (const stage of [
+    'active_student',
+    'final_year_student',
+    'fresh_graduate',
+    'experienced_alumni',
+    'continuing_studies',
+    null,
+  ]) {
+    const res = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: { academic_stage: stage },
+    });
+    assert.equal(res.status, 200, `academic_stage=${stage} must succeed`);
+    assert.equal(res.json.extended.academic_stage, stage);
+  }
+
+  // All 5 opportunity_preference values & null accepted
+  for (const pref of [
+    'internship',
+    'full_time',
+    'part_time',
+    'open_to_multiple',
+    'not_currently_seeking',
+    null,
+  ]) {
+    const res = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: { opportunity_preference: pref },
+    });
+    assert.equal(res.status, 200, `opportunity_preference=${pref} must succeed`);
+    assert.equal(res.json.extended.opportunity_preference, pref);
+  }
+
+  // Invalid academic_stage, opportunity_preference, expected_graduation_month, CGPA >2 decimals, unsafe URLs, MyKad rejected
+  for (const invalidBody of [
+    { academic_stage: 'invalid_stage' },
+    { opportunity_preference: 'invalid_pref' },
+    { expected_graduation_month: '2026-13' },
+    { expected_graduation_month: '2026/06' },
+    { cgpa: 3.756, cgpa_scale: 4.0 },
+    { cgpa: 3.7, cgpa_scale: 4.125 },
+    { cgpa: 4.2, cgpa_scale: 4.0 },
+    { headline: 'H'.repeat(121) },
+    { current_location: 'L'.repeat(121) },
+    { headline: 'Candidate 990101-12-5432 Sabah' },
+    { linkedin_url: 'javascript:alert(1)' },
+    { github_url: 'data:text/html,<script>' },
+    { other_links: [{ id: 'l1', label: 'Bad', url: 'vbscript:msgbox(1)' }] },
+    {
+      projects: [
+        { id: 'dup', title: 'P1', category: 'academic' },
+        { id: 'dup', title: 'P2', category: 'personal' },
+      ],
+    },
+    {
+      projects: [
+        { id: 'p1', title: 'P1', category: 'academic', unexpected_nested: 'bad' },
+      ],
+    },
+    {
+      work_experiences: [
+        {
+          id: 'w1',
+          organisation: 'Org',
+          position: 'Role',
+          experience_type: 'internship',
+          start_month: '2026-06',
+          end_month: '2025-12',
+          is_current: false,
+        },
+      ],
+    },
+    {
+      other_links: Array.from({ length: 4 }, (_, i) => ({
+        id: `ol-${i}`,
+        label: `Link ${i}`,
+        url: `https://example.invalid/${i}`,
+      })),
+    },
+    {
+      additional_education: Array.from({ length: 6 }, (_, i) => ({
+        id: `ed-${i}`,
+        institution: 'UMS',
+        qualification: 'Diploma',
+        programme: 'IT',
+        start_month: '2020-01',
+        end_month: '2022-01',
+        is_current: false,
+      })),
+    },
+  ]) {
+    const bad = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: invalidBody,
+    });
+    assert.equal(bad.status, 400, `Expected 400 for invalid body: ${JSON.stringify(invalidBody)}`);
+  }
+
+  // Full structured CRUD create across all 6 arrays + persistence on GET reload
+  const createAll = await apiRequest(`/api/graduates/${gradId}/extended`, {
+    method: 'PATCH',
+    token,
+    body: {
+      additional_education: [
+        {
+          id: 'edu-5c2-1',
+          institution: 'Politeknik Kota Kinabalu',
+          qualification: 'Diploma in Electronic Engineering',
+          programme: 'Electronic Engineering',
+          start_month: '2020-07',
+          end_month: '2023-06',
+          is_current: false,
+          cgpa: 3.81,
+          cgpa_scale: 4.0,
+          relevant_coursework: ['Digital Systems', 'Embedded C'],
+          academic_honours: 'Dean List',
+        },
+      ],
+      work_experiences: [
+        {
+          id: 'work-5c2-1',
+          organisation: 'Sabah Solar Works',
+          position: 'Engineering Intern',
+          experience_type: 'internship',
+          location: 'Kota Kinabalu',
+          start_month: '2025-06',
+          end_month: '2025-11',
+          is_current: false,
+          description: 'Supported solar inverter diagnostics.',
+          highlights: ['Automated daily sensor logs'],
+        },
+      ],
+      projects: [
+        {
+          id: 'proj-5c2-1',
+          title: 'Grid Telemetry Monitor',
+          role: 'Full-Stack Developer',
+          category: 'industry',
+          start_month: '2025-09',
+          end_month: null,
+          is_ongoing: true,
+          description: 'Tracks solar voltage drift.',
+          technologies: ['TypeScript', 'React'],
+          url: 'https://github.com/example-student/grid-monitor',
+          highlights: ['Reduced alert latency by 40%'],
+        },
+      ],
+      activities_awards: [
+        {
+          id: 'act-5c2-1',
+          title: 'UMS Robotics Society',
+          category: 'leadership',
+          organisation: 'Universiti Malaysia Sabah',
+          role: 'Treasurer',
+          start_month: '2024-01',
+          end_month: '2025-01',
+          is_ongoing: false,
+          description: 'Managed competition workshop budget.',
+          achievement: 'Gold Award 2024',
+        },
+      ],
+      detailed_certifications: [
+        {
+          id: 'cert-5c2-1',
+          name: 'AWS Cloud Practitioner',
+          issuer: 'Amazon Web Services',
+          issue_month: '2025-10',
+          expiry_month: '2028-10',
+          credential_id: 'AWS-5C2-001',
+          credential_url: 'https://credly.example.invalid/badges/1',
+        },
+      ],
+      other_links: [
+        {
+          id: 'link-5c2-1',
+          label: 'Research Portfolio',
+          url: 'https://research.example.invalid/student',
+        },
+      ],
+    },
+  });
+  assert.equal(createAll.status, 200);
+
+  const reload = await apiRequest(`/api/graduates/${gradId}/extended`, { token });
+  assert.equal(reload.status, 200);
+  assert.equal(reload.json.extended.additional_education.length, 1);
+  assert.equal(reload.json.extended.work_experiences.length, 1);
+  assert.equal(reload.json.extended.projects.length, 1);
+  assert.equal(reload.json.extended.activities_awards.length, 1);
+  assert.equal(reload.json.extended.detailed_certifications.length, 1);
+  assert.equal(reload.json.extended.other_links.length, 1);
+
+  // Edit & clear selected arrays while preserving untouched arrays
+  const clearLinks = await apiRequest(`/api/graduates/${gradId}/extended`, {
+    method: 'PATCH',
+    token,
+    body: { other_links: [] },
+  });
+  assert.equal(clearLinks.status, 200);
+  assert.deepEqual(clearLinks.json.extended.other_links, []);
+  assert.equal(clearLinks.json.extended.work_experiences.length, 1);
+
+  // 160 KB aggregate UTF-8 byte budget enforced on merged saved extended record across sequential PATCHes
+  const bigChunkProjects = Array.from({ length: 15 }, (_, i) => ({
+    id: `big-p-${i}`,
+    title: `Project ${i}`,
+    category: 'academic',
+    description: '—'.repeat(980), // 2,940 UTF-8 bytes each (~44 KB for descriptions alone)
+    highlights: Array.from({ length: 8 }, (_, j) => `H${j}_` + '—'.repeat(200)),
+    technologies: Array.from({ length: 15 }, (_, j) => `Tech${j}_` + 'T'.repeat(40)),
+  }));
+  const bigChunkWork = Array.from({ length: 15 }, (_, i) => ({
+    id: `big-w-${i}`,
+    organisation: 'O'.repeat(150),
+    position: 'P'.repeat(110),
+    experience_type: 'full_time',
+    location: 'L'.repeat(110),
+    start_month: '2024-01',
+    end_month: '2024-12',
+    is_current: false,
+    description: '—'.repeat(980),
+    highlights: Array.from({ length: 8 }, (_, j) => `WH${j}_` + '—'.repeat(200)),
+  }));
+  const bigChunkActivities = Array.from({ length: 15 }, (_, i) => ({
+    id: `big-a-${i}`,
+    title: 'A'.repeat(150),
+    category: 'leadership',
+    organisation: 'O'.repeat(150),
+    role: 'R'.repeat(90),
+    description: '—'.repeat(980),
+    achievement: '—'.repeat(200),
+  }));
+
+  // First patch (~128 KB) fits under 160 KB; second patch (~120 KB) pushes MERGED saved record well over 160 KB -> rejected (400)
+  const pA = await apiRequest(`/api/graduates/${gradId}/extended`, {
+    method: 'PATCH',
+    token,
+    body: { projects: bigChunkProjects },
+  });
+  assert.equal(pA.status, 200);
+  const pB = await apiRequest(`/api/graduates/${gradId}/extended`, {
+    method: 'PATCH',
+    token,
+    body: { work_experiences: bigChunkWork },
+  });
+  if (pB.status === 200) {
+    const pC = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: { activities_awards: bigChunkActivities },
+    });
+    assert.equal(pC.status, 400, 'Merged extended record exceeding 160 KB must be rejected');
+  } else {
+    assert.equal(pB.status, 400, 'Merged extended record exceeding 160 KB must be rejected');
+  }
+  clearAllDemoWorkspaces();
+});
+
+test('25. Step 5C.2 (26D): Private professional references API, consent attestation timestamps, non-creation on empty read, preservation of photo/resume_preferences, and 23505 conflict retry', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevSecret = process.env.SUPABASE_SECRET_KEY;
+  const prevLegacy = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const mock = await startMockPostgrestServer();
+  process.env.SUPABASE_URL = mock.url;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_5c2_refs_test_12345';
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    const now = new Date().toISOString();
+    const pwHash = hashPassword('RefPass2026!');
+
+    mock.state.tables.users.push(
+      {
+        id: 'user-ref-owner',
+        email: 'ref.owner@example.invalid',
+        password_hash: pwHash,
+        full_name: 'Ref Owner',
+        role: 'graduate',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-ref-other',
+        email: 'ref.other@example.invalid',
+        password_hash: pwHash,
+        full_name: 'Ref Other',
+        role: 'graduate',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-ref-cedec',
+        email: 'ref.cedec@ums.edu.my',
+        password_hash: pwHash,
+        full_name: 'Ref CEDeC',
+        role: 'cedec_admin',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-ref-emp',
+        email: 'ref.emp@example.invalid',
+        password_hash: pwHash,
+        full_name: 'Ref Employer',
+        role: 'employer',
+        company_id: 'comp-ref-1',
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      }
+    );
+
+    mock.state.tables.graduate_profiles.push({
+      id: 'grad-ref-owner',
+      user_id: 'user-ref-owner',
+      full_name: 'Ref Owner',
+      email: 'ref.owner@example.invalid',
+      phone: '',
+      institution: 'UMS',
+      faculty: 'Engineering',
+      qualification_level: 'Bachelor Degree',
+      programme: 'CS',
+      graduation_year: 2026,
+      transcript_status: 'Official Transcript Available',
+      technical_skills: [],
+      practical_skills: [],
+      soft_skills: [],
+      fyp_title: '',
+      fyp_summary: '',
+      fyp_not_applicable: false,
+      internship_org: '',
+      internship_role: '',
+      internship_summary: '',
+      internship_not_applicable: false,
+      certifications: [],
+      employment_status: 'Looking for STEM/TVET Job',
+      employment_status_updated_at: now,
+      preferred_field: '',
+      preferred_location: '',
+      availability: '',
+      experience_years: '',
+      expected_salary_rm: null,
+      languages: [],
+      portfolio_url: '',
+      career_summary: '',
+      account_consent: true,
+      employer_preview_consent: false,
+      completion_score: 50,
+      updated_at: now,
+    });
+
+    const login = async (email: string) =>
+      (
+        await apiRequest('/api/auth/login', {
+          method: 'POST',
+          body: { email, password: 'RefPass2026!' },
+        })
+      ).json.token as string;
+
+    const ownerToken = await login('ref.owner@example.invalid');
+    const otherToken = await login('ref.other@example.invalid');
+    const cedecToken = await login('ref.cedec@ums.edu.my');
+    const empToken = await login('ref.emp@example.invalid');
+
+    // Wrong owner, CEDeC, and employer rejected (403)
+    for (const token of [otherToken, cedecToken, empToken]) {
+      assert.equal((await apiRequest('/api/graduates/grad-ref-owner/references', { token })).status, 403);
+      assert.equal(
+        (
+          await apiRequest('/api/graduates/grad-ref-owner/references', {
+            method: 'PATCH',
+            token,
+            body: { professional_references: [] },
+          })
+        ).status,
+        403
+      );
+    }
+
+    // GET on empty account returns [] and updated_at: null WITHOUT creating a DB row
+    const emptyGet = await apiRequest('/api/graduates/grad-ref-owner/references', { token: ownerToken });
+    assert.equal(emptyGet.status, 200);
+    assert.deepEqual(emptyGet.json, { references: [], updated_at: null });
+    assert.equal(mock.state.tables.graduate_private_profiles.length, 0);
+
+    // Empty PATCH when no row exists also does NOT create an empty DB row
+    const emptyPatch = await apiRequest('/api/graduates/grad-ref-owner/references', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { professional_references: [] },
+    });
+    assert.equal(emptyPatch.status, 200);
+    assert.deepEqual(emptyPatch.json, { references: [], updated_at: null });
+    assert.equal(mock.state.tables.graduate_private_profiles.length, 0);
+
+    // Invalid consent states rejected: false, missing, string "true", and client-fabricated timestamp
+    for (const badRef of [
+      {
+        id: 'ref-bad-1',
+        name: 'Dr. Elena Lim',
+        position: 'Lecturer',
+        organisation: 'UMS',
+        relationship: 'Supervisor',
+        email: 'elena@example.invalid',
+        phone: '088-0000101',
+        consent_attested: false,
+      },
+      {
+        id: 'ref-bad-2',
+        name: 'Dr. Elena Lim',
+        position: 'Lecturer',
+        organisation: 'UMS',
+        relationship: 'Supervisor',
+        email: '',
+        phone: '',
+      },
+      {
+        id: 'ref-bad-3',
+        name: 'Dr. Elena Lim',
+        position: 'Lecturer',
+        organisation: 'UMS',
+        relationship: 'Supervisor',
+        email: '',
+        phone: '',
+        consent_attested: 'true',
+      },
+      {
+        id: 'ref-bad-4',
+        name: 'Dr. Elena Lim',
+        position: 'Lecturer',
+        organisation: 'UMS',
+        relationship: 'Supervisor',
+        email: '',
+        phone: '',
+        consent_attested: true,
+        consent_attested_at: '2020-01-01T00:00:00.000Z',
+      },
+    ]) {
+      const bad = await apiRequest('/api/graduates/grad-ref-owner/references', {
+        method: 'PATCH',
+        token: ownerToken,
+        body: { professional_references: [badRef] },
+      });
+      assert.equal(bad.status, 400);
+    }
+
+    // More than 3 references rejected
+    const tooMany = await apiRequest('/api/graduates/grad-ref-owner/references', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: {
+        professional_references: Array.from({ length: 4 }, (_, i) => ({
+          id: `ref-max-${i}`,
+          name: `Referee ${i}`,
+          position: 'Manager',
+          organisation: 'Org',
+          relationship: 'Supervisor',
+          email: '',
+          phone: '',
+          consent_attested: true,
+        })),
+      },
+    });
+    assert.equal(tooMany.status, 400);
+
+    // Simulate concurrent insert 23505 conflict on first save -> must safely retry PATCH and preserve concurrent photo & resume_preferences!
+    mock.state.simulatePrivateInsertConflictOnce = true;
+    const created = await apiRequest('/api/graduates/grad-ref-owner/references', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: {
+        professional_references: [
+          {
+            id: 'ref-1',
+            name: 'Dr. Elena Lim',
+            position: 'Senior Lecturer',
+            organisation: 'Universiti Malaysia Sabah',
+            relationship: 'Academic supervisor',
+            email: 'elena.lim@example.invalid',
+            phone: '088-0000101',
+            consent_attested: true,
+          },
+        ],
+      },
+    });
+    assert.equal(created.status, 200);
+    assert.equal(created.json.references.length, 1);
+    const firstAttestedAt = created.json.references[0].consent_attested_at as string;
+    assert.ok(firstAttestedAt && !Number.isNaN(Date.parse(firstAttestedAt)));
+    // Response MUST NOT expose profile_photo_path, resume_preferences, or user_id
+    assert.equal('profile_photo_path' in created.json, false);
+    assert.equal('resume_preferences' in created.json, false);
+    assert.equal('user_id' in created.json, false);
+    // Underlying private row MUST have preserved the concurrently inserted photo path and resume_preferences!
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].profile_photo_path,
+      'graduates/grad-ref-owner/concurrent-photo.webp'
+    );
+    assert.deepEqual(mock.state.tables.graduate_private_profiles[0].resume_preferences, {
+      schema_version: 1,
+      template_id: 'modern',
+    });
+
+    // Resubmitting unchanged entry preserves exact server-generated consent_attested_at
+    const unchanged = await apiRequest('/api/graduates/grad-ref-owner/references', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: {
+        professional_references: [
+          {
+            ...created.json.references[0],
+          },
+        ],
+      },
+    });
+    assert.equal(unchanged.status, 200);
+    assert.equal(unchanged.json.references[0].consent_attested_at, firstAttestedAt);
+
+    // Material change (new email) while carrying old consent_attested_at MUST be rejected (requires fresh attestation)
+    const materialNoReconfirm = await apiRequest('/api/graduates/grad-ref-owner/references', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: {
+        professional_references: [
+          {
+            ...created.json.references[0],
+            email: 'elena.new@example.invalid',
+          },
+        ],
+      },
+    });
+    assert.equal(materialNoReconfirm.status, 400);
+
+    // Material change with cleared consent_attested_at and consent_attested: true succeeds with fresh server timestamp
+    await new Promise((r) => setTimeout(r, 15));
+    const materialReconfirmed = await apiRequest('/api/graduates/grad-ref-owner/references', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: {
+        professional_references: [
+          {
+            ...created.json.references[0],
+            email: 'elena.new@example.invalid',
+            consent_attested: true,
+            consent_attested_at: null,
+          },
+        ],
+      },
+    });
+    assert.equal(materialReconfirmed.status, 200);
+    assert.notEqual(materialReconfirmed.json.references[0].consent_attested_at, firstAttestedAt);
+
+    // Removing all references succeeds AND still preserves profile_photo_path & resume_preferences
+    const cleared = await apiRequest('/api/graduates/grad-ref-owner/references', {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { professional_references: [] },
+    });
+    assert.equal(cleared.status, 200);
+    assert.deepEqual(cleared.json.references, []);
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].profile_photo_path,
+      'graduates/grad-ref-owner/concurrent-photo.webp'
+    );
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevSecret;
+    if (prevLegacy === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevLegacy;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('26. Step 5C.2 (26E): Zero leakage of all 15 extended fields and private references across employer, CEDeC, referral, CSV, analytics, auth, and inactive endpoints', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevSecret = process.env.SUPABASE_SECRET_KEY;
+  const prevLegacy = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const mock = await startMockPostgrestServer();
+  process.env.SUPABASE_URL = mock.url;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_5c2_privacy_test_12345';
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    const now = new Date().toISOString();
+    const pwHash = hashPassword('PrivacyPass2026!');
+
+    mock.state.tables.users.push(
+      {
+        id: 'user-priv-grad',
+        email: 'priv.grad@example.invalid',
+        password_hash: pwHash,
+        full_name: 'Sentinel Graduate',
+        role: 'graduate',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-priv-cedec',
+        email: 'priv.cedec@ums.edu.my',
+        password_hash: pwHash,
+        full_name: 'CEDeC Officer',
+        role: 'cedec_admin',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-priv-emp',
+        email: 'priv.emp@example.invalid',
+        password_hash: pwHash,
+        full_name: 'Verified HR',
+        role: 'employer',
+        company_id: 'comp-priv-1',
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      }
+    );
+
+    mock.state.tables.companies.push({
+      id: 'comp-priv-1',
+      name: 'Verified Sabah Corp',
+      industry_sector: 'Manufacturing',
+      location: 'Kota Kinabalu',
+      contact_person: 'Verified HR',
+      contact_email: 'priv.emp@example.invalid',
+      contact_phone: '088-0000102',
+      verification_status: 'verified',
+      background_checked: true,
+      loi_reference: 'UMS-LOI-PRIV-01',
+      safety_scope_notes: 'Checked',
+      reviewed_by: 'CEDeC Officer',
+      reviewed_at: now,
+      revocation_reason: '',
+      created_at: now,
+    });
+
+    mock.state.tables.graduate_profiles.push({
+      id: 'grad-priv-1',
+      user_id: 'user-priv-grad',
+      full_name: 'Sentinel Graduate',
+      email: 'priv.grad@example.invalid',
+      phone: '013-0000109',
+      institution: 'UMS',
+      faculty: 'Engineering',
+      qualification_level: 'Bachelor Degree',
+      programme: 'Software Engineering',
+      graduation_year: 2026,
+      transcript_status: 'Official Transcript Available',
+      technical_skills: ['TypeScript'],
+      practical_skills: [],
+      soft_skills: [],
+      fyp_title: 'Clean FYP',
+      fyp_summary: 'Clean summary',
+      fyp_not_applicable: false,
+      internship_org: 'Clean Org',
+      internship_role: 'Intern',
+      internship_summary: '',
+      internship_not_applicable: false,
+      certifications: [],
+      employment_status: 'Looking for STEM/TVET Job',
+      employment_status_updated_at: now,
+      preferred_field: 'Software',
+      preferred_location: 'Kota Kinabalu',
+      availability: 'Immediate',
+      experience_years: 'Fresh Graduate (No work experience yet)',
+      expected_salary_rm: 3000,
+      languages: ['English'],
+      portfolio_url: '',
+      career_summary: 'Clean career summary.',
+      account_consent: true,
+      employer_preview_consent: true,
+      completion_score: 90,
+      updated_at: now,
+    });
+
+    const login = async (email: string) =>
+      (
+        await apiRequest('/api/auth/login', {
+          method: 'POST',
+          body: { email, password: 'PrivacyPass2026!' },
+        })
+      ).json.token as string;
+
+    const gradToken = await login('priv.grad@example.invalid');
+    const cedecToken = await login('priv.cedec@ums.edu.my');
+    const empToken = await login('priv.emp@example.invalid');
+
+    // Populate unique sentinel tokens across ALL 15 extended fields + private references
+    const sentinels = [
+      'SENTINEL_HEADLINE_5C2',
+      'SENTINEL_CURLOC_5C2',
+      'SENTINEL_LINKEDIN_5C2',
+      'SENTINEL_GITHUB_5C2',
+      'SENTINEL_OTHERLINK_5C2',
+      'SENTINEL_ADDEDU_5C2',
+      'SENTINEL_WORKEXP_5C2',
+      'SENTINEL_PROJECT_5C2',
+      'SENTINEL_ACTIVITY_5C2',
+      'SENTINEL_CERT_5C2',
+      'SENTINEL_REFNAME_5C2',
+      'sentinel.ref@example.invalid',
+      '088-0000999',
+    ];
+
+    const extSave = await apiRequest('/api/graduates/grad-priv-1/extended', {
+      method: 'PATCH',
+      token: gradToken,
+      body: {
+        academic_stage: 'final_year_student',
+        opportunity_preference: 'internship',
+        expected_graduation_month: '2026-11',
+        cgpa: 3.91,
+        cgpa_scale: 4.0,
+        headline: 'SENTINEL_HEADLINE_5C2',
+        current_location: 'SENTINEL_CURLOC_5C2',
+        linkedin_url: 'https://linkedin.com/in/SENTINEL_LINKEDIN_5C2',
+        github_url: 'https://github.com/SENTINEL_GITHUB_5C2',
+        other_links: [{ id: 'ol-s', label: 'SENTINEL_OTHERLINK_5C2', url: 'https://example.invalid/s' }],
+        additional_education: [
+          {
+            id: 'ed-s',
+            institution: 'SENTINEL_ADDEDU_5C2',
+            qualification: 'Diploma',
+            programme: 'IT',
+            start_month: '2020-01',
+            end_month: '2023-01',
+            is_current: false,
+          },
+        ],
+        work_experiences: [
+          {
+            id: 'wk-s',
+            organisation: 'SENTINEL_WORKEXP_5C2',
+            position: 'Intern',
+            experience_type: 'internship',
+            start_month: '2025-01',
+            end_month: '2025-06',
+            is_current: false,
+          },
+        ],
+        projects: [{ id: 'pr-s', title: 'SENTINEL_PROJECT_5C2', category: 'academic' }],
+        activities_awards: [{ id: 'ac-s', title: 'SENTINEL_ACTIVITY_5C2', category: 'award' }],
+        detailed_certifications: [
+          {
+            id: 'ct-s',
+            name: 'SENTINEL_CERT_5C2',
+            issuer: 'Issuer',
+            issue_month: '2025-01',
+          },
+        ],
+      },
+    });
+    assert.equal(extSave.status, 200);
+
+    const refSave = await apiRequest('/api/graduates/grad-priv-1/references', {
+      method: 'PATCH',
+      token: gradToken,
+      body: {
+        professional_references: [
+          {
+            id: 'rf-s',
+            name: 'SENTINEL_REFNAME_5C2',
+            position: 'Professor',
+            organisation: 'UMS',
+            relationship: 'Lecturer',
+            email: 'sentinel.ref@example.invalid',
+            phone: '088-0000999',
+            consent_attested: true,
+          },
+        ],
+      },
+    });
+    assert.equal(refSave.status, 200);
+
+    const assertNoLeak = (label: string, payloadText: string) => {
+      for (const s of sentinels) {
+        assert.equal(payloadText.includes(s), false, `Sentinel ${s} leaked in ${label}`);
+      }
+      for (const field of INACTIVE_EXTENDED_PROFILE_FIELDS) {
+        assert.equal(
+          payloadText.includes(`"${field}"`),
+          false,
+          `Extended field key "${field}" leaked in ${label}`
+        );
+      }
+      assert.equal(payloadText.includes('professional_references'), false, `professional_references leaked in ${label}`);
+    };
+
+    // 1. Employer masked discovery & masked detail (pre-referral)
+    const empList = await apiRequest('/api/graduates', { token: empToken });
+    assert.equal(empList.status, 200);
+    assertNoLeak('employer discovery list', empList.text);
+
+    const empMaskedDetail = await apiRequest('/api/graduates/grad-priv-1', { token: empToken });
+    assert.equal(empMaskedDetail.status, 200);
+    assertNoLeak('employer masked detail', empMaskedDetail.text);
+
+    // 2. Create referral, then check employer referred detail & referral list
+    const refCreate = await apiRequest('/api/referrals', {
+      method: 'POST',
+      token: cedecToken,
+      body: {
+        graduate_id: 'grad-priv-1',
+        company_id: 'comp-priv-1',
+        recommended_position: 'Software Engineer',
+      },
+    });
+    assert.equal(refCreate.status, 201);
+
+    const empReferredDetail = await apiRequest('/api/graduates/grad-priv-1', { token: empToken });
+    assert.equal(empReferredDetail.status, 200);
+    assertNoLeak('employer referred detail', empReferredDetail.text);
+
+    const empReferrals = await apiRequest('/api/referrals', { token: empToken });
+    assert.equal(empReferrals.status, 200);
+    assertNoLeak('employer referrals', empReferrals.text);
+
+    // 3. CEDeC list, detail, CSV export, analytics
+    const cedecList = await apiRequest('/api/graduates', { token: cedecToken });
+    assert.equal(cedecList.status, 200);
+    assertNoLeak('cedec list', cedecList.text);
+
+    const cedecDetail = await apiRequest('/api/graduates/grad-priv-1', { token: cedecToken });
+    assert.equal(cedecDetail.status, 200);
+    assertNoLeak('cedec detail', cedecDetail.text);
+
+    const cedecCsv = await apiRequest('/api/export/csv', { token: cedecToken });
+    assert.equal(cedecCsv.status, 200);
+    assertNoLeak('cedec CSV export', cedecCsv.text);
+
+    const analytics = await apiRequest('/api/analytics', { token: cedecToken });
+    assert.equal(analytics.status, 200);
+    assertNoLeak('analytics', analytics.text);
+
+    // 4. Auth /me & /login responses
+    const meRes = await apiRequest('/api/auth/me', { token: gradToken });
+    assert.equal(meRes.status, 200);
+    assertNoLeak('auth /me', meRes.text);
+
+    // 5. Inactive legacy private routes MUST still return 404
+    assert.equal((await apiRequest('/api/graduates/grad-priv-1/private', { token: gradToken })).status, 404);
+    assert.equal((await apiRequest('/api/private-profile', { token: gradToken })).status, 404);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevSecret;
+    if (prevLegacy === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevLegacy;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('27. Step 5C.2 (26F): Demo workspace isolation for extended profile and private references, reset/exit/expiry cleanup, role ownership, and zero PostgREST calls', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevSecret = process.env.SUPABASE_SECRET_KEY;
+  const prevLegacy = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const mock = await startMockPostgrestServer();
+  process.env.SUPABASE_URL = mock.url;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_5c2_demo_iso_12345';
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    const reqsBefore = mock.state.requestLog.length;
+
+    // Visitor A & Visitor B launch fresh Graduate demos
+    const visA = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    const visB = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(visA.status, 200);
+    assert.equal(visB.status, 200);
+    const tokenA = visA.json.token as string;
+    const tokenB = visB.json.token as string;
+    const gradId = visA.json.profile.id as string;
+
+    // Visitor A saves extended headline + private reference
+    const patchExtA = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { headline: 'Visitor A Isolated Headline' },
+    });
+    assert.equal(patchExtA.status, 200);
+
+    const patchRefA = await apiRequest(`/api/graduates/${gradId}/references`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        professional_references: [
+          {
+            id: 'demo-ref-a',
+            name: 'Dr. Visitor A Referee',
+            position: 'Lecturer',
+            organisation: 'UMS',
+            relationship: 'Lecturer',
+            email: 'ref.a@example.invalid',
+            phone: '088-0000111',
+            consent_attested: true,
+          },
+        ],
+      },
+    });
+    assert.equal(patchRefA.status, 200);
+
+    // Visitor B MUST NOT see Visitor A's extended headline or private reference
+    const getExtB = await apiRequest(`/api/graduates/${gradId}/extended`, { token: tokenB });
+    assert.equal(getExtB.status, 200);
+    assert.notEqual(getExtB.json.extended.headline, 'Visitor A Isolated Headline');
+
+    const getRefB = await apiRequest(`/api/graduates/${gradId}/references`, { token: tokenB });
+    assert.equal(getRefB.status, 200);
+    assert.deepEqual(getRefB.json.references, []);
+
+    // Demo CEDeC and Demo Employer inside Visitor A's workspace MUST still be blocked (403) from /extended and /references
+    const visACedec = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      token: tokenA,
+      body: { role: 'cedec_admin', fresh: false },
+    });
+    const visAEmp = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      token: tokenA,
+      body: { role: 'employer', fresh: false },
+    });
+    for (const roleToken of [visACedec.json.token as string, visAEmp.json.token as string]) {
+      assert.equal((await apiRequest(`/api/graduates/${gradId}/extended`, { token: roleToken })).status, 403);
+      assert.equal((await apiRequest(`/api/graduates/${gradId}/references`, { token: roleToken })).status, 403);
+    }
+
+    // Switch back to Graduate in Workspace A and reset demo -> restores seeded extended profile & clears private references
+    const visAGradAgain = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      token: visAEmp.json.token as string,
+      body: { role: 'graduate', fresh: false },
+    });
+    const tokenA2 = visAGradAgain.json.token as string;
+    const resetRes = await apiRequest('/api/auth/demo/reset', { method: 'POST', token: tokenA2 });
+    assert.equal(resetRes.status, 200);
+
+    const extAfterReset = await apiRequest(`/api/graduates/${gradId}/extended`, { token: tokenA2 });
+    assert.equal(extAfterReset.status, 200);
+    assert.notEqual(extAfterReset.json.extended.headline, 'Visitor A Isolated Headline');
+    const refAfterReset = await apiRequest(`/api/graduates/${gradId}/references`, { token: tokenA2 });
+    assert.equal(refAfterReset.status, 200);
+    assert.deepEqual(refAfterReset.json.references, []);
+
+    // Exit Demo invalidates Visitor A access immediately (401)
+    assert.equal((await apiRequest('/api/auth/logout', { method: 'POST', token: tokenA2 })).status, 200);
+    assert.equal((await apiRequest(`/api/graduates/${gradId}/extended`, { token: tokenA2 })).status, 401);
+    assert.equal((await apiRequest(`/api/graduates/${gradId}/references`, { token: tokenA2 })).status, 401);
+
+    // Zero PostgREST calls occurred throughout demo operations
+    assert.equal(mock.state.requestLog.length, reqsBefore);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevSecret;
+    if (prevLegacy === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevLegacy;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('28. Step 5C.2 (26G): Bilingual EN & BM profileEditor translation parity and non-empty copy', async () => {
+  const { PROFILE_EDITOR_EN, PROFILE_EDITOR_BM } = await import('../shared/profileEditorI18n.ts');
+  const enKeys = Object.keys(PROFILE_EDITOR_EN).sort();
+  const bmKeys = Object.keys(PROFILE_EDITOR_BM).sort();
+  assert.deepEqual(bmKeys, enKeys, 'EN and BM profileEditor translation keys must match 100%');
+  for (const key of enKeys) {
+    const enVal = (PROFILE_EDITOR_EN as Record<string, unknown>)[key];
+    const bmVal = (PROFILE_EDITOR_BM as Record<string, unknown>)[key];
+    if (Array.isArray(enVal)) {
+      assert.ok(Array.isArray(bmVal) && bmVal.length === enVal.length, `Array length mismatch for ${key}`);
+    } else {
+      assert.ok(typeof enVal === 'string' && enVal.trim().length > 0, `Empty EN string for ${key}`);
+      assert.ok(typeof bmVal === 'string' && bmVal.trim().length > 0, `Empty BM string for ${key}`);
+    }
+  }
+});
+
 
 
 

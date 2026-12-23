@@ -20,13 +20,28 @@ import {
   type EmployerMaskedGraduatePreview,
 } from '../shared/logic.ts';
 import type {
+  AcademicStage,
+  ActivityAwardEntry,
+  AdditionalEducationEntry,
+  DetailedCertificationEntry,
+  ExtendedGraduateProfileFields,
   GraduatePrivateProfile,
+  OpportunityPreference,
+  OtherProfessionalLink,
   ProfessionalReferenceEntry,
+  ProjectEntry,
   ResumePreferences,
+  WorkExperienceEntry,
 } from '../shared/profileContracts.ts';
 import {
   normalizeResumePreferences,
+  serializeActivityAwardItem,
+  serializeAdditionalEducationItem,
+  serializeDetailedCertificationItem,
+  serializeOtherLinkItem,
   serializeProfessionalReferenceItem,
+  serializeProjectItem,
+  serializeWorkExperienceItem,
 } from '../shared/profileFoundation.ts';
 import type {
   AnalyticsSummary,
@@ -968,4 +983,456 @@ export function serializePrivateProfileForOwnerClient(
     resume_preferences: normalizeResumePreferences(privateRecord.resume_preferences),
     updated_at: String(privateRecord.updated_at || ''),
   };
+}
+
+// ---------------------------------------------------------------------------
+// 10. Step 5C.2 Owner-Only Extended Profile & Private Reference Contracts
+// ---------------------------------------------------------------------------
+
+export const EXTENDED_PROFILE_ALLOWED_KEYS = [
+  'academic_stage',
+  'opportunity_preference',
+  'expected_graduation_month',
+  'cgpa',
+  'cgpa_scale',
+  'headline',
+  'current_location',
+  'linkedin_url',
+  'github_url',
+  'other_links',
+  'additional_education',
+  'work_experiences',
+  'projects',
+  'activities_awards',
+  'detailed_certifications',
+] as const;
+
+const EXTENDED_PROFILE_ALLOWED_SET = new Set<string>(EXTENDED_PROFILE_ALLOWED_KEYS);
+
+const TRUSTED_NESTED_KEYS_BY_ARRAY: Record<string, ReadonlySet<string>> = {
+  other_links: new Set(['id', 'label', 'url']),
+  additional_education: new Set([
+    'id',
+    'institution',
+    'qualification',
+    'programme',
+    'start_month',
+    'end_month',
+    'is_current',
+    'cgpa',
+    'cgpa_scale',
+    'relevant_coursework',
+    'academic_honours',
+  ]),
+  work_experiences: new Set([
+    'id',
+    'organisation',
+    'position',
+    'experience_type',
+    'location',
+    'start_month',
+    'end_month',
+    'is_current',
+    'description',
+    'highlights',
+  ]),
+  projects: new Set([
+    'id',
+    'title',
+    'role',
+    'category',
+    'start_month',
+    'end_month',
+    'is_ongoing',
+    'description',
+    'technologies',
+    'url',
+    'highlights',
+  ]),
+  activities_awards: new Set([
+    'id',
+    'title',
+    'category',
+    'organisation',
+    'role',
+    'start_month',
+    'end_month',
+    'is_ongoing',
+    'description',
+    'achievement',
+  ]),
+  detailed_certifications: new Set([
+    'id',
+    'name',
+    'issuer',
+    'issue_month',
+    'expiry_month',
+    'credential_id',
+    'credential_url',
+  ]),
+  professional_references: new Set([
+    'id',
+    'name',
+    'position',
+    'organisation',
+    'relationship',
+    'email',
+    'phone',
+    'consent_attested',
+    'consent_attested_at',
+  ]),
+};
+
+export interface GraduateExtendedOwnerDto extends Required<ExtendedGraduateProfileFields> {
+  updated_at: string;
+}
+
+/**
+ * Explicit owner-only serializer for the 15 extended profile fields.
+ * Zero object spreading; never includes user_id, legacy fields, private references,
+ * profile_photo_path, resume_preferences, or unknown DB columns.
+ */
+export function serializeGraduateExtendedForOwner(
+  row: Partial<ExtendedGraduateProfileFields> & { updated_at?: string | null }
+): GraduateExtendedOwnerDto {
+  return {
+    academic_stage: (row.academic_stage ?? null) as AcademicStage | null,
+    opportunity_preference: (row.opportunity_preference ?? null) as OpportunityPreference | null,
+    expected_graduation_month:
+      typeof row.expected_graduation_month === 'string' && row.expected_graduation_month.trim()
+        ? row.expected_graduation_month.trim()
+        : null,
+    cgpa: typeof row.cgpa === 'number' && Number.isFinite(row.cgpa) ? row.cgpa : null,
+    cgpa_scale:
+      typeof row.cgpa_scale === 'number' && Number.isFinite(row.cgpa_scale)
+        ? row.cgpa_scale
+        : null,
+    headline: String(row.headline || ''),
+    current_location: String(row.current_location || ''),
+    linkedin_url: String(row.linkedin_url || ''),
+    github_url: String(row.github_url || ''),
+    other_links: Array.isArray(row.other_links)
+      ? (row.other_links as OtherProfessionalLink[])
+          .filter((item) => item && typeof item === 'object')
+          .map(serializeOtherLinkItem)
+      : [],
+    additional_education: Array.isArray(row.additional_education)
+      ? (row.additional_education as AdditionalEducationEntry[])
+          .filter((item) => item && typeof item === 'object')
+          .map(serializeAdditionalEducationItem)
+      : [],
+    work_experiences: Array.isArray(row.work_experiences)
+      ? (row.work_experiences as WorkExperienceEntry[])
+          .filter((item) => item && typeof item === 'object')
+          .map(serializeWorkExperienceItem)
+      : [],
+    projects: Array.isArray(row.projects)
+      ? (row.projects as ProjectEntry[])
+          .filter((item) => item && typeof item === 'object')
+          .map(serializeProjectItem)
+      : [],
+    activities_awards: Array.isArray(row.activities_awards)
+      ? (row.activities_awards as ActivityAwardEntry[])
+          .filter((item) => item && typeof item === 'object')
+          .map(serializeActivityAwardItem)
+      : [],
+    detailed_certifications: Array.isArray(row.detailed_certifications)
+      ? (row.detailed_certifications as DetailedCertificationEntry[])
+          .filter((item) => item && typeof item === 'object')
+          .map(serializeDetailedCertificationItem)
+      : [],
+    updated_at: String(row.updated_at || ''),
+  };
+}
+
+export interface PrivateReferencesOwnerDto {
+  references: ProfessionalReferenceEntry[];
+  updated_at: string | null;
+}
+
+/**
+ * Explicit owner-only serializer for private professional references.
+ * Never exposes `profile_photo_path`, `resume_preferences`, `user_id`, or unknown columns.
+ */
+export function serializePrivateReferencesForOwner(
+  privateRecord: GraduatePrivateProfile | null | undefined
+): PrivateReferencesOwnerDto {
+  if (!privateRecord) {
+    return {
+      references: [],
+      updated_at: null,
+    };
+  }
+  return {
+    references: Array.isArray(privateRecord.professional_references)
+      ? privateRecord.professional_references
+          .filter((item) => item && typeof item === 'object')
+          .map(serializeProfessionalReferenceItem)
+      : [],
+    updated_at: privateRecord.updated_at ? String(privateRecord.updated_at) : null,
+  };
+}
+
+/**
+ * Validates top-level keys on `PATCH /api/graduates/:id/extended`.
+ * Rejects protected, private, legacy, and unknown properties without echoing untrusted key names.
+ */
+export function validateExtendedPatchBodyKeys(
+  body: unknown
+): PayloadKeyValidationResult {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { valid: false, error: 'Extended profile update payload must be a valid JSON object.' };
+  }
+
+  const record = body as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (record[key] === undefined) continue;
+    if (EXTENDED_PROFILE_ALLOWED_SET.has(key)) continue;
+
+    if (
+      PROTECTED_FORBIDDEN_MUTATION_KEYS.has(key) ||
+      PROTECTED_READONLY_PROFILE_ECHO_KEYS.has(key)
+    ) {
+      return {
+        valid: false,
+        error: 'One or more protected or private fields cannot be modified via this endpoint.',
+      };
+    }
+
+    if (GRADUATE_EDITABLE_LEGACY_SET.has(key)) {
+      return {
+        valid: false,
+        error: 'Core profile fields must be updated through the main profile endpoint.',
+      };
+    }
+
+    return {
+      valid: false,
+      error: 'One or more unsupported extended profile fields are not permitted.',
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Validates top-level keys on `PATCH /api/graduates/:id/references`.
+ * Accepts ONLY `{ professional_references: [...] }`; rejects `profile_photo_path`,
+ * `resume_preferences`, ownership fields, and unknown properties without echoing key names.
+ */
+export function validatePrivateReferencesPatchBodyKeys(
+  body: unknown
+): PayloadKeyValidationResult {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { valid: false, error: 'Professional references payload must be a valid JSON object.' };
+  }
+
+  const record = body as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (record[key] === undefined) continue;
+    if (key === 'professional_references') continue;
+
+    if (
+      key === 'profile_photo_path' ||
+      key === 'resume_preferences' ||
+      key === 'graduate_id' ||
+      key === 'user_id' ||
+      key === 'updated_at' ||
+      PROTECTED_FORBIDDEN_MUTATION_KEYS.has(key)
+    ) {
+      return {
+        valid: false,
+        error: 'Only professional references may be updated via this endpoint.',
+      };
+    }
+
+    return {
+      valid: false,
+      error: 'One or more unsupported fields are not permitted in the references payload.',
+    };
+  }
+
+  if (!Object.prototype.hasOwnProperty.call(record, 'professional_references')) {
+    return {
+      valid: false,
+      field: 'professional_references',
+      error: 'Professional references must be provided as a list.',
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Sanitises validation error payloads so untrusted property names or user-supplied
+ * identifiers are never echoed back in API responses, while preserving trusted field
+ * paths for frontend inline form error mapping.
+ */
+export function sanitizeTrustedValidationError(
+  error: string | undefined,
+  field: string | undefined,
+  scope: 'extended' | 'references'
+): { error: string; field?: string } {
+  let safeError = error || 'Please check the highlighted profile fields and try again.';
+
+  if (/Unexpected (extended profile )?field/i.test(safeError)) {
+    safeError = 'One or more unsupported fields are not permitted.';
+  } else if (/Duplicate .* ID/i.test(safeError)) {
+    safeError = 'Duplicate entry identifier detected. Each record must have a unique ID.';
+  }
+
+  let safeField: string | undefined;
+  if (typeof field === 'string' && field.trim()) {
+    const f = field.trim();
+    if (scope === 'extended' && EXTENDED_PROFILE_ALLOWED_SET.has(f)) {
+      safeField = f;
+    } else if (scope === 'references' && f === 'professional_references') {
+      safeField = f;
+    } else {
+      const match = /^([a-z_]+)\[(\d+)\](?:\.([a-z_]+))?$/.exec(f);
+      if (match) {
+        const [, rootKey, , nestedKey] = match;
+        const allowedRoot =
+          scope === 'references'
+            ? rootKey === 'professional_references'
+            : EXTENDED_PROFILE_ALLOWED_SET.has(rootKey) &&
+              Boolean(TRUSTED_NESTED_KEYS_BY_ARRAY[rootKey]);
+        if (allowedRoot) {
+          if (!nestedKey) {
+            safeField = f;
+          } else if (TRUSTED_NESTED_KEYS_BY_ARRAY[rootKey]?.has(nestedKey)) {
+            safeField = f;
+          }
+        }
+      }
+    }
+  }
+
+  return safeField ? { error: safeError, field: safeField } : { error: safeError };
+}
+
+export interface ReconcileRefereeConsentResult {
+  valid: boolean;
+  references?: ProfessionalReferenceEntry[];
+  error?: string;
+  field?: string;
+}
+
+function isSameRefereeMaterialIdentity(
+  a: ProfessionalReferenceEntry,
+  b: ProfessionalReferenceEntry
+): boolean {
+  return (
+    a.name.trim() === b.name.trim() &&
+    a.position.trim() === b.position.trim() &&
+    a.organisation.trim() === b.organisation.trim() &&
+    a.relationship.trim() === b.relationship.trim() &&
+    a.email.trim().toLowerCase() === b.email.trim().toLowerCase() &&
+    a.phone.trim() === b.phone.trim()
+  );
+}
+
+/**
+ * Enforces server-controlled referee consent attestation rules:
+ * - Only actual Boolean `true` is accepted for `consent_attested`.
+ * - Clients cannot fabricate or backdate `consent_attested_at` timestamps.
+ * - Unchanged existing references preserve valid existing server-generated timestamps.
+ * - New references or references with material identity/contact changes require fresh
+ *   confirmation (`consent_attested: true` with cleared/omitted `consent_attested_at`)
+ *   and receive a fresh server-generated timestamp.
+ */
+export function reconcileRefereeConsentAttestations(
+  incomingRefs: ProfessionalReferenceEntry[],
+  existingRefs: ProfessionalReferenceEntry[],
+  nowIso: string
+): ReconcileRefereeConsentResult {
+  const existingById = new Map<string, ProfessionalReferenceEntry>();
+  for (const item of existingRefs) {
+    if (item && typeof item.id === 'string') {
+      existingById.set(item.id, item);
+    }
+  }
+
+  const out: ProfessionalReferenceEntry[] = [];
+  for (let i = 0; i < incomingRefs.length; i++) {
+    const incoming = incomingRefs[i];
+    const prefix = `professional_references[${i}]`;
+
+    if (incoming.consent_attested !== true) {
+      return {
+        valid: false,
+        field: `${prefix}.consent_attested`,
+        error:
+          'You must confirm that this referee has given permission before storing their details.',
+      };
+    }
+
+    const existing = existingById.get(incoming.id);
+    const incomingTimestamp =
+      typeof incoming.consent_attested_at === 'string' && incoming.consent_attested_at.trim()
+        ? incoming.consent_attested_at.trim()
+        : null;
+
+    if (!existing) {
+      // New referee: reject any client-supplied timestamp to prevent fabrication
+      if (incomingTimestamp !== null) {
+        return {
+          valid: false,
+          field: `${prefix}.consent_attested_at`,
+          error:
+            'Consent attestation timestamps are generated automatically by the server and cannot be set manually.',
+        };
+      }
+      out.push({
+        ...serializeProfessionalReferenceItem(incoming),
+        consent_attested: true,
+        consent_attested_at: nowIso,
+      });
+      continue;
+    }
+
+    const unchanged = isSameRefereeMaterialIdentity(incoming, existing);
+    const existingTimestamp =
+      existing.consent_attested === true &&
+      typeof existing.consent_attested_at === 'string' &&
+      existing.consent_attested_at.trim().length > 0
+        ? existing.consent_attested_at.trim()
+        : null;
+
+    if (unchanged) {
+      if (incomingTimestamp !== null && incomingTimestamp !== existingTimestamp) {
+        return {
+          valid: false,
+          field: `${prefix}.consent_attested_at`,
+          error:
+            'Consent attestation timestamps are managed by the server and cannot be modified manually.',
+        };
+      }
+      out.push({
+        ...serializeProfessionalReferenceItem(incoming),
+        consent_attested: true,
+        consent_attested_at: existingTimestamp || nowIso,
+      });
+      continue;
+    }
+
+    // Material referee identity or contact details changed: require fresh confirmation
+    // (client must clear previous consent_attested_at after re-confirming consent)
+    if (incomingTimestamp !== null) {
+      return {
+        valid: false,
+        field: `${prefix}.consent_attested`,
+        error:
+          'Referee details have changed. Please re-confirm that this referee has given permission before saving.',
+      };
+    }
+
+    out.push({
+      ...serializeProfessionalReferenceItem(incoming),
+      consent_attested: true,
+      consent_attested_at: nowIso,
+    });
+  }
+
+  return { valid: true, references: out };
 }

@@ -10,6 +10,19 @@ import type {
   ReferralStatus,
   UserRole,
 } from '../shared/types';
+import type {
+  ExtendedGraduateProfileFields,
+  ProfessionalReferenceEntry,
+} from '../shared/profileContracts';
+
+export interface ExtendedProfileResponse extends Required<ExtendedGraduateProfileFields> {
+  updated_at: string;
+}
+
+export interface PrivateReferencesResponse {
+  references: ProfessionalReferenceEntry[];
+  updated_at: string | null;
+}
 
 // Keep auth token strictly in memory (never localStorage or sessionStorage)
 let inMemoryToken: string | null = null;
@@ -182,6 +195,46 @@ export const api = {
       body: JSON.stringify(payload),
     });
     return res.profile;
+  },
+
+  async getGraduateExtended(id: string): Promise<ExtendedProfileResponse> {
+    const res = await request<{ extended: ExtendedProfileResponse }>(
+      `/api/graduates/${encodeURIComponent(id)}/extended`
+    );
+    return res.extended;
+  },
+
+  async patchGraduateExtended(
+    id: string,
+    payload: Partial<ExtendedGraduateProfileFields>
+  ): Promise<ExtendedProfileResponse> {
+    const res = await request<{ extended: ExtendedProfileResponse }>(
+      `/api/graduates/${encodeURIComponent(id)}/extended`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(payload),
+      }
+    );
+    return res.extended;
+  },
+
+  async getGraduateReferences(id: string): Promise<PrivateReferencesResponse> {
+    return request<PrivateReferencesResponse>(
+      `/api/graduates/${encodeURIComponent(id)}/references`
+    );
+  },
+
+  async patchGraduateReferences(
+    id: string,
+    professional_references: ProfessionalReferenceEntry[]
+  ): Promise<PrivateReferencesResponse> {
+    return request<PrivateReferencesResponse>(
+      `/api/graduates/${encodeURIComponent(id)}/references`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ professional_references }),
+      }
+    );
   },
 
   async listCompanies(): Promise<Company[]> {
