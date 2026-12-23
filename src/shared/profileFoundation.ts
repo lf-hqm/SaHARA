@@ -2,9 +2,15 @@ import {
   containsSensitiveIdData,
   GRADUATION_YEAR_MAX,
   GRADUATION_YEAR_MIN,
+  isStandardAvailability,
+  isStandardExperienceYears,
   maskEmail,
   maskPhone,
   normalizeDisplayStringList,
+  sanitizeEmploymentStatusEnum,
+  sanitizeQualificationLevelEnum,
+  sanitizeTranscriptStatusEnum,
+  scrubContactInfoFromText,
   validatePortfolioUrl,
 } from './logic.ts';
 import {
@@ -2465,21 +2471,12 @@ function pickAllowedKeys<T extends Record<string, unknown>>(
   return projected;
 }
 
-const EMBEDDED_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const EMBEDDED_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()]+/gi;
-const EMBEDDED_PHONE_RE =
-  /(?:\+?6?0[\s-]?)?0?1[0-9][\s-]?\d{3,4}[\s-]?\d{4}\b|\b\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b/g;
-
 /**
  * Strips accidental embedded contact details (emails, phone numbers) and external
  * URLs from free-text fields before returning a masked employer preview.
  */
 export function redactNestedTextForEmployerMasked(raw: string): string {
-  if (!raw) return '';
-  return raw
-    .replace(EMBEDDED_EMAIL_RE, '[redacted-email]')
-    .replace(EMBEDDED_URL_RE, '[redacted-link]')
-    .replace(EMBEDDED_PHONE_RE, '[redacted-phone]');
+  return scrubContactInfoFromText(raw);
 }
 
 /**
@@ -2549,16 +2546,57 @@ export function redactStructuredFieldsForEmployerMasked(
   }
 
   for (const textKey of [
+    'full_name',
+    'institution',
+    'faculty',
+    'programme',
     'headline',
     'career_summary',
     'fyp_title',
     'fyp_summary',
     'internship_summary',
     'preferred_field',
+    'preferred_location',
   ] as const) {
     if (typeof out[textKey] === 'string') {
       out[textKey] = redactNestedTextForEmployerMasked(out[textKey] as string);
     }
+  }
+
+  for (const listKey of [
+    'technical_skills',
+    'practical_skills',
+    'soft_skills',
+    'certifications',
+    'languages',
+  ] as const) {
+    if (Array.isArray(out[listKey])) {
+      out[listKey] = normalizeDisplayStringList(out[listKey]).map(
+        redactNestedTextForEmployerMasked
+      );
+    }
+  }
+
+  if (typeof out.availability === 'string') {
+    const trimmed = out.availability.trim();
+    out.availability = isStandardAvailability(trimmed)
+      ? trimmed
+      : redactNestedTextForEmployerMasked(trimmed);
+  }
+  if (typeof out.experience_years === 'string') {
+    const trimmed = out.experience_years.trim();
+    out.experience_years = isStandardExperienceYears(trimmed)
+      ? trimmed
+      : redactNestedTextForEmployerMasked(trimmed);
+  }
+  if (out.qualification_level !== undefined) {
+    out.qualification_level = sanitizeQualificationLevelEnum(out.qualification_level);
+  }
+  if (out.transcript_status !== undefined) {
+    out.transcript_status = sanitizeTranscriptStatusEnum(out.transcript_status);
+  }
+  if (out.employment_status !== undefined) {
+    out.employment_status = sanitizeEmploymentStatusEnum(out.employment_status);
   }
 
   return out;
@@ -2568,10 +2606,11 @@ export function redactStructuredFieldsForEmployerMasked(
  * Projects a graduate profile using strict role-specific field allowlists at both
  * top-level and nested-object levels.
  * - Unauthenticated ('public') callers receive `null`.
- * - 'employer_masked' requires `employer_preview_consent === true`, excludes direct
- *   contact/social links/current_location, excludes CGPA/additional_education/
- *   work_experiences (which require additional consent or an authorised referral),
- *   applies explicit nested JSONB allowlisting & redaction, and masks email & phone.
+ * - 'employer_masked' requires BOTH `account_consent === true` AND
+ *   `employer_preview_consent === true`, excludes direct contact/social links/
+ *   current_location, excludes CGPA/additional_education/work_experiences (which
+ *   require additional consent or an authorised referral), applies explicit nested
+ *   JSONB allowlisting & redaction, and masks email & phone.
  * - Non-owner callers NEVER receive `professional_references`, `profile_photo_path`,
  *   or `resume_preferences`, even if accidentally attached to an input object.
  */
@@ -2603,8 +2642,8 @@ export function projectProfileForRole(
     return projected;
   }
 
-  // employer_masked
-  if (!profile.employer_preview_consent) {
+  // employer_masked: fail-closed unless BOTH account_consent and employer_preview_consent are strictly true
+  if (profile.account_consent !== true || profile.employer_preview_consent !== true) {
     return null;
   }
   const masked = redactStructuredFieldsForEmployerMasked(

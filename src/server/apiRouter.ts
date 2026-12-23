@@ -37,6 +37,9 @@ import {
   runWithDemoWorkspace,
 } from './db.ts';
 import {
+  parseProfileUpdateConsents,
+  parseRegistrationConsents,
+  sanitizeServerLogMessage,
   serializeCedecAnalytics,
   serializeCedecGraduateProfile,
   serializeCedecReferralSummary,
@@ -225,7 +228,7 @@ function handleRouteError(res: Response, err: unknown): void {
     err instanceof Error && err.message.includes('JWT_SECRET')
       ? 'Server sign-in settings are incomplete. Please contact the system administrator.'
       : 'Something went wrong while saving or loading your information. Please try again.';
-  console.error('[SaHARA API Error]', err instanceof Error ? err.message : 'Unexpected server error');
+  console.error('[SaHARA API Error]', sanitizeServerLogMessage(err));
   res.status(500).json({ error: message });
 }
 
@@ -308,17 +311,29 @@ export function createApiRouter(): express.Router {
       // Reject protected fields, inactive Step 5B.2 extended fields, private fields, and unknown keys
       const registrationKeyCheck = validateRegistrationBodyKeys(body);
       if (!registrationKeyCheck.valid) {
-        res.status(400).json({
-          error: registrationKeyCheck.error,
-          field: registrationKeyCheck.field,
-        });
+        const payload: { error: string; field?: string } = {
+          error: registrationKeyCheck.error || 'Invalid registration payload.',
+        };
+        if (registrationKeyCheck.field) {
+          payload.field = registrationKeyCheck.field;
+        }
+        res.status(400).json(payload);
         return;
       }
 
       const fullName = String(body.full_name || '').trim();
       const email = String(body.email || '').trim().toLowerCase();
       const password = String(body.password || '');
-      const accountConsent = Boolean(body.account_consent ?? body.pdpa_consent);
+
+      // Strict explicit Boolean consent validation (SEC-5C-003) before any DB lookup or write
+      const consentCheck = parseRegistrationConsents(body);
+      if (!consentCheck.valid) {
+        res.status(400).json({
+          error: consentCheck.error,
+          field: consentCheck.field,
+        });
+        return;
+      }
 
       if (fullName.length < 2) {
         res.status(400).json({ error: 'Please enter your full name.' });
@@ -331,12 +346,6 @@ export function createApiRouter(): express.Router {
       const pwCheck = validatePasswordStrength(password);
       if (!pwCheck.valid) {
         res.status(400).json({ error: pwCheck.error });
-        return;
-      }
-      if (!accountConsent) {
-        res.status(400).json({
-          error: 'Please review and agree to how your information will be used before creating an account.',
-        });
         return;
       }
 
@@ -423,9 +432,9 @@ export function createApiRouter(): express.Router {
         languages: payloadCheck.normalizedArrays.languages ?? [],
         portfolio_url: payloadCheck.normalizedPortfolioUrl ?? '',
         career_summary: String(body.career_summary || '').trim(),
-        account_consent: true,
-        // Never opt into employer preview by default unless explicitly checked
-        employer_preview_consent: Boolean(body.employer_preview_consent === true),
+        account_consent: consentCheck.accountConsent,
+        // Never opt into employer preview by default unless explicitly supplied as boolean true
+        employer_preview_consent: consentCheck.employerPreviewConsent,
         completion_score: 0,
         updated_at: now,
       };
@@ -897,7 +906,9 @@ export function createApiRouter(): express.Router {
           return;
         }
 
-        if (target.employer_preview_consent === true) {
+        // Fail-closed consent rule (SEC-5C-004): masked preview requires BOTH account_consent === true
+        // AND employer_preview_consent === true.
+        if (target.account_consent === true && target.employer_preview_consent === true) {
           const masked = serializeEmployerMaskedPreview(target);
           if (masked) {
             res.json({ profile: masked });
@@ -956,7 +967,23 @@ export function createApiRouter(): express.Router {
         req.method === 'PUT' ? 'PUT' : 'PATCH'
       );
       if (!keyCheck.valid) {
-        res.status(400).json({ error: keyCheck.error, field: keyCheck.field });
+        const payload: { error: string; field?: string } = {
+          error: keyCheck.error || 'Invalid profile update payload.',
+        };
+        if (keyCheck.field) {
+          payload.field = keyCheck.field;
+        }
+        res.status(400).json(payload);
+        return;
+      }
+
+      // Strict explicit Boolean consent validation (SEC-5C-003) before any DB write
+      const consentCheck = parseProfileUpdateConsents(body, existing);
+      if (!consentCheck.valid) {
+        res.status(400).json({
+          error: consentCheck.error,
+          field: consentCheck.field,
+        });
         return;
       }
 
@@ -1091,14 +1118,8 @@ export function createApiRouter(): express.Router {
         body.career_summary !== undefined
           ? String(body.career_summary).trim()
           : existing.career_summary;
-      const nextAccountConsent =
-        body.account_consent !== undefined
-          ? Boolean(body.account_consent === true)
-          : existing.account_consent;
-      const nextEmployerPreviewConsent =
-        body.employer_preview_consent !== undefined
-          ? Boolean(body.employer_preview_consent === true)
-          : existing.employer_preview_consent;
+      const nextAccountConsent = consentCheck.accountConsent;
+      const nextEmployerPreviewConsent = consentCheck.employerPreviewConsent;
 
       const completionCandidate: GraduateProfile = {
         id: existing.id,

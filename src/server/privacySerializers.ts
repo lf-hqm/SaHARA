@@ -15,6 +15,8 @@
 import {
   maskGraduateForEmployerPreview,
   normalizeDisplayStringList,
+  sanitizeQualificationLevelEnum,
+  scrubContactInfoFromText,
   type EmployerMaskedGraduatePreview,
 } from '../shared/logic.ts';
 import type {
@@ -177,7 +179,7 @@ export function validateRegistrationBodyKeys(
       return {
         valid: false,
         field: key,
-        error: `Extended profile field "${key}" is not enabled for editing yet.`,
+        error: 'One or more extended profile fields are not enabled for editing yet.',
       };
     }
 
@@ -185,14 +187,13 @@ export function validateRegistrationBodyKeys(
       return {
         valid: false,
         field: key,
-        error: `Protected field "${key}" cannot be supplied during registration.`,
+        error: 'One or more protected fields cannot be supplied during registration.',
       };
     }
 
     return {
       valid: false,
-      field: key,
-      error: `Unexpected registration field "${key}" is not permitted.`,
+      error: 'One or more unsupported registration fields are not permitted.',
     };
   }
 
@@ -220,7 +221,7 @@ export function validateGraduateUpdateBodyKeys(
       return {
         valid: false,
         field: key,
-        error: `Extended profile field "${key}" is not enabled for editing yet.`,
+        error: 'One or more extended profile fields are not enabled for editing yet.',
       };
     }
 
@@ -234,7 +235,7 @@ export function validateGraduateUpdateBodyKeys(
       return {
         valid: false,
         field: key,
-        error: `Protected field "${key}" cannot be modified.`,
+        error: 'One or more protected profile fields cannot be modified.',
       };
     }
 
@@ -242,18 +243,187 @@ export function validateGraduateUpdateBodyKeys(
       return {
         valid: false,
         field: key,
-        error: `Protected field "${key}" cannot be modified.`,
+        error: 'One or more protected profile fields cannot be modified.',
       };
     }
 
     return {
       valid: false,
-      field: key,
-      error: `Unexpected profile field "${key}" is not permitted.`,
+      error: 'One or more unsupported profile fields are not permitted.',
     };
   }
 
   return { valid: true };
+}
+
+// ---------------------------------------------------------------------------
+// 1b. Strict Explicit Boolean Consent Validation (SEC-5C-003) & Log Redaction
+// ---------------------------------------------------------------------------
+
+export interface RegistrationConsentValidationResult {
+  valid: boolean;
+  accountConsent: boolean;
+  employerPreviewConsent: boolean;
+  error?: string;
+  field?: 'account_consent' | 'employer_preview_consent';
+}
+
+/**
+ * Validates registration consent fields strictly using explicit Boolean checks.
+ * - Supports `account_consent` and legacy alias `pdpa_consent`.
+ * - Rejects missing, `false`, non-Boolean (`"true"`, `"false"`, `"0"`, `1`, `0`, `null`, `{}`, `[]`),
+ *   and conflicting `account_consent` vs `pdpa_consent` values.
+ * - `employer_preview_consent` defaults to `false` when omitted and MUST be an explicit Boolean
+ *   when supplied.
+ */
+export function parseRegistrationConsents(
+  body: Record<string, unknown>
+): RegistrationConsentValidationResult {
+  const hasAccountConsent = Object.prototype.hasOwnProperty.call(body, 'account_consent') && body.account_consent !== undefined;
+  const hasPdpaConsent = Object.prototype.hasOwnProperty.call(body, 'pdpa_consent') && body.pdpa_consent !== undefined;
+
+  if (!hasAccountConsent && !hasPdpaConsent) {
+    return {
+      valid: false,
+      accountConsent: false,
+      employerPreviewConsent: false,
+      field: 'account_consent',
+      error: 'Please review and agree to how your information will be used before creating an account.',
+    };
+  }
+
+  if (hasAccountConsent && typeof body.account_consent !== 'boolean') {
+    return {
+      valid: false,
+      accountConsent: false,
+      employerPreviewConsent: false,
+      field: 'account_consent',
+      error: 'Account consent must be explicitly confirmed as true.',
+    };
+  }
+
+  if (hasPdpaConsent && typeof body.pdpa_consent !== 'boolean') {
+    return {
+      valid: false,
+      accountConsent: false,
+      employerPreviewConsent: false,
+      field: 'account_consent',
+      error: 'Account consent must be explicitly confirmed as true.',
+    };
+  }
+
+  if (hasAccountConsent && hasPdpaConsent && body.account_consent !== body.pdpa_consent) {
+    return {
+      valid: false,
+      accountConsent: false,
+      employerPreviewConsent: false,
+      field: 'account_consent',
+      error: 'Conflicting consent values were submitted. Please review your consent selection and try again.',
+    };
+  }
+
+  const resolvedAccountConsent = hasAccountConsent
+    ? (body.account_consent as boolean)
+    : (body.pdpa_consent as boolean);
+
+  if (resolvedAccountConsent !== true) {
+    return {
+      valid: false,
+      accountConsent: false,
+      employerPreviewConsent: false,
+      field: 'account_consent',
+      error: 'Please review and agree to how your information will be used before creating an account.',
+    };
+  }
+
+  const hasPreviewConsent =
+    Object.prototype.hasOwnProperty.call(body, 'employer_preview_consent') &&
+    body.employer_preview_consent !== undefined;
+
+  if (hasPreviewConsent && typeof body.employer_preview_consent !== 'boolean') {
+    return {
+      valid: false,
+      accountConsent: true,
+      employerPreviewConsent: false,
+      field: 'employer_preview_consent',
+      error: 'Employer preview consent must be a boolean value.',
+    };
+  }
+
+  return {
+    valid: true,
+    accountConsent: true,
+    employerPreviewConsent: hasPreviewConsent ? (body.employer_preview_consent as boolean) : false,
+  };
+}
+
+export interface ProfileUpdateConsentValidationResult {
+  valid: boolean;
+  accountConsent: boolean;
+  employerPreviewConsent: boolean;
+  error?: string;
+  field?: 'account_consent' | 'employer_preview_consent';
+}
+
+/**
+ * Validates optional consent updates on PUT/PATCH /api/graduates/:id.
+ * - Preserves existing consent booleans when omitted.
+ * - Rejects any non-Boolean value supplied for `account_consent` or `employer_preview_consent`.
+ */
+export function parseProfileUpdateConsents(
+  body: Record<string, unknown>,
+  existing: Pick<GraduateProfile, 'account_consent' | 'employer_preview_consent'>
+): ProfileUpdateConsentValidationResult {
+  const hasAccountConsent =
+    Object.prototype.hasOwnProperty.call(body, 'account_consent') &&
+    body.account_consent !== undefined;
+  if (hasAccountConsent && typeof body.account_consent !== 'boolean') {
+    return {
+      valid: false,
+      accountConsent: existing.account_consent,
+      employerPreviewConsent: existing.employer_preview_consent,
+      field: 'account_consent',
+      error: 'Account consent must be a boolean value.',
+    };
+  }
+
+  const hasPreviewConsent =
+    Object.prototype.hasOwnProperty.call(body, 'employer_preview_consent') &&
+    body.employer_preview_consent !== undefined;
+  if (hasPreviewConsent && typeof body.employer_preview_consent !== 'boolean') {
+    return {
+      valid: false,
+      accountConsent: existing.account_consent,
+      employerPreviewConsent: existing.employer_preview_consent,
+      field: 'employer_preview_consent',
+      error: 'Employer preview consent must be a boolean value.',
+    };
+  }
+
+  return {
+    valid: true,
+    accountConsent: hasAccountConsent ? (body.account_consent as boolean) : existing.account_consent,
+    employerPreviewConsent: hasPreviewConsent
+      ? (body.employer_preview_consent as boolean)
+      : existing.employer_preview_consent,
+  };
+}
+
+const LOG_JWT_RE = /\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b/g;
+const LOG_SUPABASE_KEY_RE = /\bsb_(?:secret|publishable)_[A-Za-z0-9_-]{8,}\b/g;
+const LOG_BEARER_RE = /\bBearer\s+[A-Za-z0-9._~+/-]+=*/gi;
+
+/**
+ * Sanitises error messages before writing to server logs so emails, JWT tokens,
+ * Bearer headers, and Supabase secret keys are never leaked into stdout/stderr.
+ */
+export function sanitizeServerLogMessage(err: unknown): string {
+  const raw = err instanceof Error ? err.message : 'Unexpected server error';
+  return scrubContactInfoFromText(raw)
+    .replace(LOG_JWT_RE, '[redacted-jwt]')
+    .replace(LOG_SUPABASE_KEY_RE, '[redacted-key]')
+    .replace(LOG_BEARER_RE, 'Bearer [redacted-token]')
+    .slice(0, 300);
 }
 
 // ---------------------------------------------------------------------------
@@ -318,15 +488,12 @@ export function serializeCedecGraduateProfile(row: GraduateProfile): GraduatePro
 /**
  * Contract #3: Employer masked graduate preview DTO.
  * Delegates to explicit allowlist `maskGraduateForEmployerPreview` which returns null
- * if `employer_preview_consent !== true`, omits sensitive/private/nested/unknown columns,
- * masks email/phone, blanks portfolio_url, and scrubs free-text contact details.
+ * unless BOTH `account_consent === true` AND `employer_preview_consent === true`, omits
+ * sensitive/private/inactive-extended/unknown columns, masks email/phone, blanks
+ * portfolio_url, validates enums, and scrubs free-text contact details.
  */
 export function serializeEmployerMaskedPreview(
-  row: GraduateProfile & {
-    academic_stage?: string | null;
-    opportunity_preference?: string | null;
-    headline?: string;
-  }
+  row: GraduateProfile
 ): EmployerMaskedGraduatePreview | null {
   return maskGraduateForEmployerPreview(row);
 }
@@ -472,9 +639,54 @@ export function serializeGraduateReferralSummary(
 }
 
 /**
+ * Dedicated restricted employer referral projection (SEC-5C-002).
+ * Used whenever an employer company is ineligible (pending, revoked, missing background
+ * check, or invalid/placeholder LOI) OR when the referred graduate has withdrawn/lacks
+ * `account_consent === true`.
+ *
+ * Eliminates BOTH direct (`graduate_email`, `graduate_phone`) AND indirect free-text
+ * contact leakage (`cedec_notes`, `employer_notes`, `graduate_name`, `graduate_skills`,
+ * `graduate_fyp_title`, `graduate_internship_org`, `recommended_position`, `graduate_programme`).
+ */
+function buildRestrictedEmployerReferralSummary(
+  r: Referral,
+  grad: GraduateProfile | undefined,
+  comp: Company | undefined
+): Referral {
+  return {
+    id: String(r.id || ''),
+    graduate_id: String(r.graduate_id || ''),
+    company_id: String(r.company_id || ''),
+    recommended_position: scrubContactInfoFromText(String(r.recommended_position || '')),
+    status: r.status as ReferralStatus,
+    cedec_notes: '',
+    employer_notes: '',
+    referred_by: String(r.referred_by || ''),
+    referred_at: String(r.referred_at || ''),
+    updated_at: String(r.updated_at || ''),
+    graduate_name: 'Restricted Candidate Record',
+    graduate_programme: scrubContactInfoFromText(grad?.programme || ''),
+    graduate_qualification: sanitizeQualificationLevelEnum(grad?.qualification_level),
+    graduate_graduation_year:
+      typeof grad?.graduation_year === 'number' ? grad.graduation_year : null,
+    graduate_skills: [],
+    graduate_fyp_title: '',
+    graduate_internship_org: '',
+    company_name: comp?.name || 'Partner Company',
+    company_sector: comp?.industry_sector || '',
+    company_location: comp?.location || '',
+    company_verification_status: (comp?.verification_status ||
+      'pending') as CompanyVerificationStatus,
+    company_loi_reference: comp?.loi_reference || '',
+  };
+}
+
+/**
  * Contract #6: Employer referral summary DTO (explicit allowlist, zero row spread).
- * Graduate email/phone are disclosed ONLY when `employerCompanyEligible` is true
- * (currently verified + background_checked + valid LOI) AND `grad.account_consent === true`.
+ * Authorised referral details (including graduate contact info and notes) are disclosed
+ * ONLY when `employerCompanyEligible === true` (verified + background_checked + valid LOI)
+ * AND `grad.account_consent === true`. Otherwise returns the restricted projection with
+ * zero direct or indirect contact leakage.
  */
 export function serializeEmployerReferralSummary(
   r: Referral,
@@ -482,10 +694,13 @@ export function serializeEmployerReferralSummary(
   comp: Company | undefined,
   employerCompanyEligible: boolean
 ): Referral {
-  const canDiscloseContact = Boolean(
-    employerCompanyEligible && grad && grad.account_consent === true
+  const canDiscloseAuthorisedReferral = Boolean(
+    employerCompanyEligible === true && grad && grad.account_consent === true
   );
-  return buildBaseReferralSummary(r, grad, comp, canDiscloseContact);
+  if (!canDiscloseAuthorisedReferral) {
+    return buildRestrictedEmployerReferralSummary(r, grad, comp);
+  }
+  return buildBaseReferralSummary(r, grad, comp, true);
 }
 
 /** Contract #7: CEDeC referral summary DTO (explicit allowlist, zero row spread). */

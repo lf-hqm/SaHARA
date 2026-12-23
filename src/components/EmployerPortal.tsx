@@ -789,11 +789,21 @@ export function EmployerPortal({
                                 <p className="text-xs font-medium text-[#607080]">
                                   {ep.permittedContact}
                                 </p>
-                                <p className="mt-0.5 font-medium break-all sm:break-normal">
-                                  {ref.graduate_email}
-                                </p>
-                                {ref.graduate_phone && (
-                                  <p className="text-xs text-[#607080]">{ref.graduate_phone}</p>
+                                {ref.graduate_email ? (
+                                  <>
+                                    <p className="mt-0.5 font-medium break-all sm:break-normal">
+                                      {ref.graduate_email}
+                                    </p>
+                                    {ref.graduate_phone && (
+                                      <p className="text-xs text-[#607080]">{ref.graduate_phone}</p>
+                                    )}
+                                  </>
+                                ) : (
+                                  <p className="mt-0.5 text-xs font-medium text-[#607080]">
+                                    {locale === 'bm'
+                                      ? 'Maklumat perhubungan dihadkan'
+                                      : 'Contact details restricted'}
+                                  </p>
                                 )}
                               </div>
                             </div>

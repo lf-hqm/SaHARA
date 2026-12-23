@@ -596,30 +596,115 @@ export function canReceiveReferral(company: Pick<Company, 'verification_status' 
   );
 }
 
+const MASKED_CONTACT_FALLBACK = 'Hidden until career centre referral';
+
+const VALID_QUALIFICATION_LEVEL_SET = new Set<string>(QUALIFICATION_LEVEL_OPTIONS);
+const VALID_TRANSCRIPT_STATUS_SET = new Set<string>(TRANSCRIPT_STATUS_OPTIONS);
+const VALID_EMPLOYMENT_STATUS_SET = new Set<string>(
+  EMPLOYMENT_STATUS_OPTIONS.map((option) => option.value)
+);
+
+export function sanitizeQualificationLevelEnum(raw: unknown): QualificationLevel {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return VALID_QUALIFICATION_LEVEL_SET.has(trimmed) ? (trimmed as QualificationLevel) : '';
+}
+
+export function sanitizeTranscriptStatusEnum(raw: unknown): TranscriptStatus {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return VALID_TRANSCRIPT_STATUS_SET.has(trimmed) ? (trimmed as TranscriptStatus) : '';
+}
+
+export function sanitizeEmploymentStatusEnum(raw: unknown): EmploymentStatus {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  return VALID_EMPLOYMENT_STATUS_SET.has(trimmed) ? (trimmed as EmploymentStatus) : '';
+}
+
 export function maskEmail(email: string): string {
-  const [local, domain] = (email || '').split('@');
-  if (!local || !domain) return 'Hidden until career centre referral';
-  const visible = local.slice(0, 2);
-  return `${visible}***@${domain}`;
+  if (typeof email !== 'string') return MASKED_CONTACT_FALLBACK;
+  const trimmed = email.trim();
+  if (!trimmed || /\s/.test(trimmed)) return MASKED_CONTACT_FALLBACK;
+
+  const parts = trimmed.split('@');
+  if (parts.length !== 2) return MASKED_CONTACT_FALLBACK;
+
+  const [local, domain] = parts;
+  if (!local || !domain || !/^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}$/.test(domain)) {
+    return MASKED_CONTACT_FALLBACK;
+  }
+
+  if (local.length <= 1) {
+    return `***@${domain}`;
+  }
+  if (local.length === 2) {
+    return `${local[0]}***@${domain}`;
+  }
+  return `${local.slice(0, 2)}***@${domain}`;
 }
 
 export function maskPhone(phone: string): string {
-  const clean = (phone || '').trim();
-  if (!clean) return 'Hidden until career centre referral';
-  return `${clean.slice(0, 4)}-***-****`;
+  if (typeof phone !== 'string') return MASKED_CONTACT_FALLBACK;
+  const clean = phone.trim();
+  if (!clean) return MASKED_CONTACT_FALLBACK;
+
+  const digits = clean.replace(/\D/g, '');
+  if (digits.length < 7) return MASKED_CONTACT_FALLBACK;
+
+  const prefix = clean.startsWith('+') ? `+${digits.slice(0, 3)}` : digits.slice(0, 3);
+  return `${prefix}-***-****`;
 }
 
+const MASKED_TEXT_MAILTO_RE = /\bmailto:\s*[^\s<>(),;]+/gi;
+const MASKED_TEXT_TEL_RE = /\btel:\s*[+\d().\-\s]{5,}\d/gi;
 const MASKED_TEXT_EMAIL_RE = /\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b/g;
-const MASKED_TEXT_URL_RE = /\b(?:https?:\/\/|www\.)[^\s<>()]+/gi;
-const MASKED_TEXT_PHONE_RE =
-  /(?:\+?6?0[\s-]?)?0?1[0-9][\s-]?\d{3,4}[\s-]?\d{4}\b|\b\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b/g;
+const MASKED_TEXT_HTTP_URL_RE = /\bhttps?:\/\/[^\s<>(),;]*[^\s<>(),;.!?]/gi;
+const MASKED_TEXT_WWW_URL_RE = /\bwww\.[^\s<>(),;]*[^\s<>(),;.!?]/gi;
+const MASKED_TEXT_SOCIAL_URL_RE =
+  /\b(?:[A-Za-z0-9-]+\.)?(?:linkedin\.com|github\.com|gitlab\.com|bitbucket\.org|wa\.me|whatsapp\.com|t\.me|telegram\.me|instagram\.com|facebook\.com|fb\.com|x\.com|twitter\.com|tiktok\.com|youtube\.com|youtu\.be|behance\.net|dribbble\.com|linktr\.ee|bio\.link|medium\.com|notion\.site|vercel\.app|netlify\.app|github\.io)(?:\/[^\s<>(),;]*[^\s<>(),;.!?])?/gi;
+const MASKED_TEXT_BARE_DOMAIN_RE =
+  /\b(?:[A-Za-z0-9][A-Za-z0-9-]{1,61}\.)+(?:com|org|edu|gov|my|sg|uk|au|io|dev|co|me|app|site|info|biz|tech|xyz|online|invalid)(?:\/[^\s<>(),;]*[^\s<>(),;.!?])?(?=\b|[\s,;)!?\]]|$)/gi;
+const MASKED_TEXT_INTL_PHONE_RE = /(?<!\d)(?:\+|00)\s?\d{1,3}(?:[\s().-]*\d){6,12}\b/g;
+const MASKED_TEXT_PAREN_PHONE_RE = /\(\s*0?\d{2,4}\s*\)[\s.-]*\d(?:[\s.-]*\d){5,9}\b/g;
+const MASKED_TEXT_MY_PHONE_RE = /(?<![A-Za-z0-9])(?:60[\s().-]*|0)(?:1[0-9]|[3-9]\d?)(?:[\s().-]*\d){6,8}\b/g;
+
+function countAsciiDigits(value: string): number {
+  return value.replace(/\D/g, '').length;
+}
 
 export function scrubContactInfoFromText(raw: string | null | undefined): string {
   if (!raw || typeof raw !== 'string') return '';
   return raw
+    .replace(MASKED_TEXT_MAILTO_RE, '[redacted-email]')
+    .replace(MASKED_TEXT_TEL_RE, '[redacted-phone]')
     .replace(MASKED_TEXT_EMAIL_RE, '[redacted-email]')
-    .replace(MASKED_TEXT_URL_RE, '[redacted-link]')
-    .replace(MASKED_TEXT_PHONE_RE, '[redacted-phone]');
+    .replace(MASKED_TEXT_HTTP_URL_RE, '[redacted-link]')
+    .replace(MASKED_TEXT_WWW_URL_RE, '[redacted-link]')
+    .replace(MASKED_TEXT_SOCIAL_URL_RE, '[redacted-link]')
+    .replace(MASKED_TEXT_BARE_DOMAIN_RE, '[redacted-link]')
+    .replace(MASKED_TEXT_INTL_PHONE_RE, (match) => {
+      const digits = countAsciiDigits(match);
+      return digits >= 8 && digits <= 15 ? '[redacted-phone]' : match;
+    })
+    .replace(MASKED_TEXT_PAREN_PHONE_RE, (match) => {
+      const digits = countAsciiDigits(match);
+      return digits >= 8 && digits <= 15 ? '[redacted-phone]' : match;
+    })
+    .replace(MASKED_TEXT_MY_PHONE_RE, (match) => {
+      const digits = countAsciiDigits(match);
+      return digits >= 9 && digits <= 12 ? '[redacted-phone]' : match;
+    });
+}
+
+function sanitizeLegacyOptionOrText(
+  raw: string | null | undefined,
+  isStandardOption: (value: string | null | undefined) => boolean
+): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  return isStandardOption(trimmed) ? trimmed : scrubContactInfoFromText(trimmed);
 }
 
 export interface EmployerMaskedGraduatePreview {
@@ -648,38 +733,37 @@ export interface EmployerMaskedGraduatePreview {
   languages: string[];
   employer_preview_consent: true;
   is_masked_preview: true;
-  academic_stage?: string | null;
-  opportunity_preference?: string | null;
-  headline?: string;
 }
 
 /**
  * Constructs an employer masked discovery preview using an explicit allowlist ONLY.
- * Never spreads database rows, omits direct/private/unnecessary free-text and nested
- * fields, masks email/phone, blanks portfolio_url, and scrubs embedded contact info.
+ * - Fail-closed consent gate: requires BOTH `account_consent === true` AND
+ *   `employer_preview_consent === true` (strict Booleans).
+ * - Never spreads database rows, omits direct/private/inactive extended/unnecessary
+ *   fields, masks email/phone, blanks portfolio_url, validates enum fields conservatively,
+ *   and scrubs embedded contact details across ALL user-controlled free-text fields.
+ * - Never mutates the input profile record.
  */
 export function maskGraduateForEmployerPreview(
-  profile: GraduateProfile & {
-    academic_stage?: string | null;
-    opportunity_preference?: string | null;
-    headline?: string;
-  }
+  profile: GraduateProfile
 ): EmployerMaskedGraduatePreview | null {
-  if (!profile.employer_preview_consent) return null;
+  if (profile.account_consent !== true || profile.employer_preview_consent !== true) {
+    return null;
+  }
 
-  const preview: EmployerMaskedGraduatePreview = {
+  return {
     id: String(profile.id || ''),
-    full_name: String(profile.full_name || ''),
+    full_name: scrubContactInfoFromText(String(profile.full_name || '')),
     email: maskEmail(profile.email),
     phone: maskPhone(profile.phone),
     portfolio_url: '',
-    institution: String(profile.institution || ''),
-    faculty: String(profile.faculty || ''),
-    qualification_level: (profile.qualification_level || '') as QualificationLevel,
-    programme: String(profile.programme || ''),
+    institution: scrubContactInfoFromText(String(profile.institution || '')),
+    faculty: scrubContactInfoFromText(String(profile.faculty || '')),
+    qualification_level: sanitizeQualificationLevelEnum(profile.qualification_level),
+    programme: scrubContactInfoFromText(String(profile.programme || '')),
     graduation_year:
       typeof profile.graduation_year === 'number' ? profile.graduation_year : null,
-    transcript_status: (profile.transcript_status || '') as TranscriptStatus,
+    transcript_status: sanitizeTranscriptStatusEnum(profile.transcript_status),
     technical_skills: normalizeDisplayStringList(profile.technical_skills).map(
       scrubContactInfoFromText
     ),
@@ -691,32 +775,20 @@ export function maskGraduateForEmployerPreview(
     certifications: normalizeDisplayStringList(profile.certifications).map(
       scrubContactInfoFromText
     ),
-    employment_status: (profile.employment_status || '') as EmploymentStatus,
+    employment_status: sanitizeEmploymentStatusEnum(profile.employment_status),
     preferred_field: scrubContactInfoFromText(profile.preferred_field),
-    preferred_location: String(profile.preferred_location || ''),
-    availability: String(profile.availability || ''),
-    experience_years: String(profile.experience_years || ''),
+    preferred_location: scrubContactInfoFromText(profile.preferred_location),
+    availability: sanitizeLegacyOptionOrText(profile.availability, isStandardAvailability),
+    experience_years: sanitizeLegacyOptionOrText(
+      profile.experience_years,
+      isStandardExperienceYears
+    ),
     expected_salary_rm:
       typeof profile.expected_salary_rm === 'number' ? profile.expected_salary_rm : null,
-    languages: normalizeDisplayStringList(profile.languages),
+    languages: normalizeDisplayStringList(profile.languages).map(scrubContactInfoFromText),
     employer_preview_consent: true,
     is_masked_preview: true,
   };
-
-  if (typeof profile.academic_stage === 'string' && profile.academic_stage.trim()) {
-    preview.academic_stage = profile.academic_stage.trim();
-  }
-  if (
-    typeof profile.opportunity_preference === 'string' &&
-    profile.opportunity_preference.trim()
-  ) {
-    preview.opportunity_preference = profile.opportunity_preference.trim();
-  }
-  if (typeof profile.headline === 'string' && profile.headline.trim()) {
-    preview.headline = scrubContactInfoFromText(profile.headline.trim());
-  }
-
-  return preview;
 }
 
 export function isProfileRequiringUpdate(profile: GraduateProfile, nowMs = Date.now()): boolean {

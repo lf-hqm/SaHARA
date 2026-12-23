@@ -20,6 +20,7 @@ import {
 } from './db.ts';
 import {
   INACTIVE_EXTENDED_PROFILE_FIELDS,
+  sanitizeServerLogMessage,
   serializePrivateProfileForOwnerClient,
   verifyPrivateProfileOwnership,
 } from './privacySerializers.ts';
@@ -2925,6 +2926,806 @@ test('18. Step 5C.1 (Categories C, D, E, F): CEDeC compatibility, private-profil
     await mock.close();
   }
 });
+
+test('19. Step 5C.1a (SEC-5C-001 & SEC-5C-002): Employer preview & restricted referral projections eliminate direct and indirect contact leakage across GET /api/graduates, GET /api/graduates/:id, GET /api/referrals, and PATCH /api/referrals/:id', async () => {
+  const mock = await startMockPostgrestServer();
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevSecret = process.env.SUPABASE_SECRET_KEY;
+  const prevLegacy = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    process.env.SUPABASE_URL = mock.url;
+    process.env.SUPABASE_SECRET_KEY = 'sb_secret_5c1a_sec001_002';
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    const now = '2026-12-23T07:00:00.000Z';
+    const pwHash = hashPassword('EmployerPass2026!');
+
+    // Verified eligible company + ineligible company (pending/revoked/missing bg/placeholder LOI tested)
+    mock.state.tables.companies.push(
+      {
+        id: 'comp-5c1a-verified',
+        name: 'Verified Partner Sdn Bhd',
+        industry_sector: 'Renewable Energy',
+        location: 'Kota Kinabalu',
+        contact_person: 'HR Manager',
+        contact_email: 'hr@verified-partner.my',
+        contact_phone: '088-300100',
+        verification_status: 'verified',
+        loi_reference: 'LOI-UMS-2026-888',
+        background_checked: true,
+        safety_scope_notes: 'Verified partner.',
+        reviewed_by: 'CEDeC Officer',
+        reviewed_at: now,
+        revocation_reason: '',
+        created_at: now,
+      },
+      {
+        id: 'comp-5c1a-ineligible',
+        name: 'Pending Partner Sdn Bhd',
+        industry_sector: 'Manufacturing',
+        location: 'KKIP',
+        contact_person: 'HR Pending',
+        contact_email: 'hr@pending-partner.my',
+        contact_phone: '088-300200',
+        verification_status: 'pending',
+        loi_reference: 'LOI-PENDING-001',
+        background_checked: false,
+        safety_scope_notes: '',
+        reviewed_by: '',
+        reviewed_at: null,
+        revocation_reason: '',
+        created_at: now,
+      }
+    );
+
+    mock.state.tables.users.push(
+      {
+        id: 'user-emp-verified',
+        email: 'hr@verified-partner.my',
+        password_hash: pwHash,
+        full_name: 'Verified HR',
+        role: 'employer',
+        company_id: 'comp-5c1a-verified',
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-emp-ineligible',
+        email: 'hr@pending-partner.my',
+        password_hash: pwHash,
+        full_name: 'Pending HR',
+        role: 'employer',
+        company_id: 'comp-5c1a-ineligible',
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-grad-sentinel',
+        email: 'sentinel.grad@example.invalid',
+        password_hash: pwHash,
+        full_name: 'Sentinel Graduate',
+        role: 'graduate',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      },
+      {
+        id: 'user-cedec-5c1a',
+        email: 'officer5c1a@ums.edu.my',
+        password_hash: pwHash,
+        full_name: 'CEDeC Officer 5C1a',
+        role: 'cedec_admin',
+        company_id: null,
+        pdpa_consent: true,
+        pdpa_consent_at: now,
+        created_at: now,
+        is_demo: false,
+      }
+    );
+
+    // Graduate with sentinel contact strings placed inside EVERY free-text field
+    mock.state.tables.graduate_profiles.push({
+      id: 'grad-sentinel-1',
+      user_id: 'user-grad-sentinel',
+      full_name: 'Aisyah Sentinel (sentinel@example.invalid)',
+      email: 'sentinel.grad@example.invalid',
+      phone: '013-8824190',
+      institution: 'UMS — call 088-320000',
+      faculty: 'Engineering https://faculty-sentinel.example.invalid',
+      qualification_level: 'Bachelor Degree',
+      programme: 'Software Engineering (wa.me/60138824190)',
+      graduation_year: 2026,
+      transcript_status: 'Official Transcript Available',
+      technical_skills: ['Node.js', 'Call +60 13-882 4190'],
+      practical_skills: ['Lab Safety (088) 320-000'],
+      soft_skills: ['Communication linkedin.com/in/sentinel-grad'],
+      fyp_title: 'Smart Grid 2026 — sentinel@example.invalid',
+      fyp_summary: 'Internal summary with sentinel@example.invalid',
+      fyp_not_applicable: false,
+      internship_org: 'Sentinel Corp (088-320000 / https://intern-sentinel.example.invalid)',
+      internship_role: 'Intern',
+      internship_summary: 'Summary',
+      internship_not_applicable: false,
+      certifications: ['ISO 9001', 'Verify at mycv.my/sentinel'],
+      employment_status: 'Looking for STEM/TVET Job',
+      employment_status_updated_at: now,
+      preferred_field: 'Power Systems mailto:sentinel@example.invalid',
+      preferred_location: 'Contact sentinel@example.invalid in Kota Kinabalu',
+      availability: 'Call +65 9123 4567 after June',
+      experience_years: '1 year github.com/sentinel-grad',
+      expected_salary_rm: 3200,
+      languages: ['Bahasa Melayu', 'English, sentinel@example.invalid'],
+      portfolio_url: 'https://portfolio-sentinel.example.invalid',
+      career_summary: 'Private summary sentinel@example.invalid',
+      account_consent: true,
+      employer_preview_consent: true,
+      completion_score: 95,
+      updated_at: now,
+      academic_stage: 'fresh_graduate',
+      opportunity_preference: 'full_time',
+      headline: 'Engineer sentinel@example.invalid',
+    });
+
+    // Referrals carrying sentinel contact strings in cedec_notes, employer_notes, recommended_position
+    mock.state.tables.referrals.push(
+      {
+        id: 'ref-verified-1',
+        graduate_id: 'grad-sentinel-1',
+        company_id: 'comp-5c1a-verified',
+        recommended_position: 'Engineer (contact sentinel@example.invalid / 088-320000)',
+        status: 'Referred',
+        cedec_notes: 'Direct contact: sentinel@example.invalid, 013-8824190, https://cedec-sentinel.example.invalid',
+        employer_notes: 'HR called +60 13-882 4190 and emailed sentinel@example.invalid',
+        referred_by: 'CEDeC Officer 5C1a',
+        referred_at: now,
+        updated_at: now,
+      },
+      {
+        id: 'ref-ineligible-1',
+        graduate_id: 'grad-sentinel-1',
+        company_id: 'comp-5c1a-ineligible',
+        recommended_position: 'Technician (reach sentinel@example.invalid / 088-320000)',
+        status: 'Referred',
+        cedec_notes: 'Reach candidate at sentinel@example.invalid or (088) 320-000',
+        employer_notes: 'Follow up at https://emp-sentinel.example.invalid',
+        referred_by: 'CEDeC Officer 5C1a',
+        referred_at: now,
+        updated_at: now,
+      }
+    );
+
+    const empVerifiedToken = (
+      await apiRequest('/api/auth/login', {
+        method: 'POST',
+        body: { email: 'hr@verified-partner.my', password: 'EmployerPass2026!' },
+      })
+    ).json.token as string;
+
+    const empIneligibleToken = (
+      await apiRequest('/api/auth/login', {
+        method: 'POST',
+        body: { email: 'hr@pending-partner.my', password: 'EmployerPass2026!' },
+      })
+    ).json.token as string;
+
+    const gradToken = (
+      await apiRequest('/api/auth/login', {
+        method: 'POST',
+        body: { email: 'sentinel.grad@example.invalid', password: 'EmployerPass2026!' },
+      })
+    ).json.token as string;
+
+    const cedecToken = (
+      await apiRequest('/api/auth/login', {
+        method: 'POST',
+        body: { email: 'officer5c1a@ums.edu.my', password: 'EmployerPass2026!' },
+      })
+    ).json.token as string;
+
+    // 1. SEC-5C-001: Employer masked discovery (GET /api/graduates) strips EVERY sentinel & inactive extended field
+    const empDiscovery = await apiRequest('/api/graduates', { token: empVerifiedToken });
+    assert.equal(empDiscovery.status, 200);
+    assert.equal(empDiscovery.json.graduates.length, 1);
+    const discoveryJson = JSON.stringify(empDiscovery.json.graduates[0]);
+    for (const sentinel of [
+      'sentinel@example.invalid',
+      'sentinel.grad@example.invalid',
+      '013-8824190',
+      '882 4190',
+      '088-320000',
+      '320-000',
+      'faculty-sentinel.example.invalid',
+      'wa.me/60138824190',
+      'linkedin.com/in/sentinel-grad',
+      'mycv.my/sentinel',
+      '9123 4567',
+      'github.com/sentinel-grad',
+      'portfolio-sentinel.example.invalid',
+      'academic_stage',
+      'opportunity_preference',
+      'headline',
+    ]) {
+      assert.equal(discoveryJson.includes(sentinel), false, `Masked discovery leaked "${sentinel}": ${discoveryJson}`);
+    }
+    assert.equal(empDiscovery.json.graduates[0].preferred_location.includes('Kota Kinabalu'), true);
+    assert.equal(empDiscovery.json.graduates[0].technical_skills.includes('Node.js'), true);
+
+    // 2. SEC-5C-002 (Eligible + consented): Verified company receives full authorised referral workflow
+    const verifiedRefsBefore = await apiRequest('/api/referrals', { token: empVerifiedToken });
+    assert.equal(verifiedRefsBefore.status, 200);
+    assert.equal(verifiedRefsBefore.json.referrals[0].graduate_email, 'sentinel.grad@example.invalid');
+    assert.equal(verifiedRefsBefore.json.referrals[0].graduate_phone, '013-8824190');
+    assert.equal(verifiedRefsBefore.json.referrals[0].cedec_notes.includes('sentinel@example.invalid'), true);
+
+    // 3. SEC-5C-002 (Ineligible employer): pending, revoked, missing background_checked, placeholder LOI all get restricted projection with ZERO direct or indirect sentinel leakage
+    const ineligibleStates: Array<{
+      label: string;
+      verification_status: 'pending' | 'revoked' | 'verified';
+      background_checked: boolean;
+      loi_reference: string;
+    }> = [
+      { label: 'pending', verification_status: 'pending', background_checked: false, loi_reference: 'LOI-PENDING-001' },
+      { label: 'revoked', verification_status: 'revoked', background_checked: true, loi_reference: 'LOI-UMS-2026-002' },
+      { label: 'missing_background_check', verification_status: 'verified', background_checked: false, loi_reference: 'LOI-UMS-2026-003' },
+      { label: 'placeholder_loi', verification_status: 'verified', background_checked: true, loi_reference: 'TBD' },
+    ];
+
+    for (const state of ineligibleStates) {
+      mock.state.tables.companies[1].verification_status = state.verification_status;
+      mock.state.tables.companies[1].background_checked = state.background_checked;
+      mock.state.tables.companies[1].loi_reference = state.loi_reference;
+
+      const refsRes = await apiRequest('/api/referrals', { token: empIneligibleToken });
+      assert.equal(refsRes.status, 200, `Expected 200 restricted referral list for ${state.label}`);
+      assert.equal(refsRes.json.referrals.length, 1);
+      const restrictedRef = refsRes.json.referrals[0];
+      assert.equal('graduate_email' in restrictedRef, false, `graduate_email leaked in ${state.label}`);
+      assert.equal('graduate_phone' in restrictedRef, false, `graduate_phone leaked in ${state.label}`);
+      assert.equal(restrictedRef.graduate_name, 'Restricted Candidate Record');
+      assert.equal(restrictedRef.cedec_notes, '');
+      assert.equal(restrictedRef.employer_notes, '');
+      assert.deepEqual(restrictedRef.graduate_skills, []);
+      assert.equal(restrictedRef.graduate_fyp_title, '');
+      assert.equal(restrictedRef.graduate_internship_org, '');
+
+      const serialized = JSON.stringify(restrictedRef);
+      for (const sentinel of [
+        'sentinel@example.invalid',
+        'sentinel.grad@example.invalid',
+        '013-8824190',
+        '088-320000',
+        '320-000',
+        'emp-sentinel.example.invalid',
+        'intern-sentinel.example.invalid',
+        'wa.me/60138824190',
+      ]) {
+        assert.equal(serialized.includes(sentinel), false, `Restricted referral (${state.label}) leaked "${sentinel}": ${serialized}`);
+      }
+
+      // PATCH /api/referrals/:id is blocked (403) for ineligible employer
+      const patchBlocked = await apiRequest('/api/referrals/ref-ineligible-1', {
+        method: 'PATCH',
+        token: empIneligibleToken,
+        body: { status: 'Shortlisted' },
+      });
+      assert.equal(patchBlocked.status, 403, `Expected 403 PATCH for ${state.label}`);
+    }
+
+    // 4. SEC-5C-002 (Eligible employer AFTER graduate withdraws account_consent):
+    // Both GET /api/referrals AND PATCH /api/referrals/:id return restricted projection with ZERO sentinel leakage
+    const withdrawRes = await apiRequest('/api/graduates/grad-sentinel-1', {
+      method: 'PATCH',
+      token: gradToken,
+      body: { account_consent: false },
+    });
+    assert.equal(withdrawRes.status, 200);
+    assert.equal(withdrawRes.json.profile.account_consent, false);
+
+    const refsAfterWithdraw = await apiRequest('/api/referrals', { token: empVerifiedToken });
+    assert.equal(refsAfterWithdraw.status, 200);
+    const refAfterWithdraw = refsAfterWithdraw.json.referrals[0];
+    assert.equal('graduate_email' in refAfterWithdraw, false);
+    assert.equal('graduate_phone' in refAfterWithdraw, false);
+    assert.equal(refAfterWithdraw.graduate_name, 'Restricted Candidate Record');
+    assert.equal(refAfterWithdraw.cedec_notes, '');
+    assert.equal(refAfterWithdraw.employer_notes, '');
+    assert.deepEqual(refAfterWithdraw.graduate_skills, []);
+    assert.equal(refAfterWithdraw.graduate_fyp_title, '');
+    assert.equal(refAfterWithdraw.graduate_internship_org, '');
+    const getWithdrawnJson = JSON.stringify(refAfterWithdraw);
+    for (const sentinel of [
+      'sentinel@example.invalid',
+      'sentinel.grad@example.invalid',
+      '013-8824190',
+      '882 4190',
+      '088-320000',
+      'cedec-sentinel.example.invalid',
+      'intern-sentinel.example.invalid',
+      'wa.me/60138824190',
+    ]) {
+      assert.equal(getWithdrawnJson.includes(sentinel), false, `GET /api/referrals after consent withdrawal leaked "${sentinel}"`);
+    }
+
+    const patchAfterWithdraw = await apiRequest('/api/referrals/ref-verified-1', {
+      method: 'PATCH',
+      token: empVerifiedToken,
+      body: { status: 'Declined', employer_notes: 'Should not leak back sentinel@example.invalid' },
+    });
+    assert.equal(patchAfterWithdraw.status, 200);
+    const patchedRestricted = patchAfterWithdraw.json.referral;
+    assert.equal('graduate_email' in patchedRestricted, false);
+    assert.equal('graduate_phone' in patchedRestricted, false);
+    assert.equal(patchedRestricted.graduate_name, 'Restricted Candidate Record');
+    assert.equal(patchedRestricted.cedec_notes, '');
+    assert.equal(patchedRestricted.employer_notes, '');
+    assert.equal(JSON.stringify(patchedRestricted).includes('sentinel@example.invalid'), false);
+    assert.equal(JSON.stringify(patchedRestricted).includes('013-8824190'), false);
+    assert.equal(JSON.stringify(patchedRestricted).includes('088-320000'), false);
+
+    // 5. CEDeC officer and graduate own-referral workflows remain intact (no regression)
+    const cedecRefs = await apiRequest('/api/referrals', { token: cedecToken });
+    assert.equal(cedecRefs.status, 200);
+    assert.equal(cedecRefs.json.referrals.length, 2);
+    assert.equal(cedecRefs.json.referrals[0].graduate_email, 'sentinel.grad@example.invalid');
+
+    const gradRefs = await apiRequest('/api/referrals', { token: gradToken });
+    assert.equal(gradRefs.status, 200);
+    assert.equal(gradRefs.json.referrals.length, 2);
+    assert.equal(gradRefs.json.referrals[0].company_name, 'Verified Partner Sdn Bhd');
+
+    // Stored DB profile record was NOT mutated by employer preview scrubbing
+    assert.equal(
+      mock.state.tables.graduate_profiles[0].preferred_location,
+      'Contact sentinel@example.invalid in Kota Kinabalu'
+    );
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevSecret;
+    if (prevLegacy === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevLegacy;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('20. Step 5C.1a (SEC-5C-003 & Section 6): Strict explicit Boolean consent validation on registration and profile updates, zero DB mutation on rejection, non-reflecting errors, and log redaction', async () => {
+  const mock = await startMockPostgrestServer();
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevSecret = process.env.SUPABASE_SECRET_KEY;
+  const prevLegacy = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    process.env.SUPABASE_URL = mock.url;
+    process.env.SUPABASE_SECRET_KEY = 'sb_secret_5c1a_sec003';
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    const baseRegPayload = {
+      full_name: 'Consent Test Graduate',
+      password: 'ValidPassword2026!',
+      institution: 'Universiti Malaysia Sabah (UMS)',
+      qualification_level: 'Bachelor Degree',
+      programme: 'Computer Science',
+      graduation_year: 2026,
+    };
+
+    // All invalid consent payloads MUST be rejected with 400 and ZERO DB writes
+    const invalidConsentPayloads: Array<{ label: string; extra: Record<string, unknown> }> = [
+      { label: 'missing_both', extra: {} },
+      { label: 'account_consent_false', extra: { account_consent: false } },
+      { label: 'pdpa_consent_false', extra: { pdpa_consent: false } },
+      { label: 'account_consent_string_true', extra: { account_consent: 'true' } },
+      { label: 'account_consent_string_false', extra: { account_consent: 'false' } },
+      { label: 'account_consent_string_zero', extra: { account_consent: '0' } },
+      { label: 'account_consent_number_1', extra: { account_consent: 1 } },
+      { label: 'account_consent_number_0', extra: { account_consent: 0 } },
+      { label: 'account_consent_null', extra: { account_consent: null } },
+      { label: 'account_consent_object', extra: { account_consent: {} } },
+      { label: 'account_consent_array', extra: { account_consent: [] } },
+      { label: 'pdpa_consent_string_false', extra: { pdpa_consent: 'false' } },
+      { label: 'pdpa_consent_number_1', extra: { pdpa_consent: 1 } },
+      { label: 'conflicting_true_false', extra: { account_consent: true, pdpa_consent: false } },
+      { label: 'conflicting_false_true', extra: { account_consent: false, pdpa_consent: true } },
+      { label: 'malformed_preview_string', extra: { account_consent: true, employer_preview_consent: 'true' } },
+      { label: 'malformed_preview_number', extra: { account_consent: true, employer_preview_consent: 1 } },
+      { label: 'malformed_preview_null', extra: { account_consent: true, employer_preview_consent: null } },
+    ];
+
+    for (let i = 0; i < invalidConsentPayloads.length; i++) {
+      resetAllRateLimits();
+      const { label, extra } = invalidConsentPayloads[i];
+      const reqCountBefore = mock.state.requestLog.length;
+      const res = await apiRequest('/api/auth/register', {
+        method: 'POST',
+        body: {
+          ...baseRegPayload,
+          email: `invalid.consent.${i}@example.invalid`,
+          ...extra,
+        },
+      });
+      assert.equal(res.status, 400, `Expected 400 for registration consent case "${label}", got ${res.status}`);
+      assert.equal(mock.state.tables.users.length, 0, `DB users mutated on rejected case "${label}"`);
+      assert.equal(mock.state.tables.graduate_profiles.length, 0, `DB profiles mutated on rejected case "${label}"`);
+      assert.equal(mock.state.requestLog.length, reqCountBefore, `Unexpected DB request made on rejected case "${label}"`);
+    }
+
+    // Section 6: Unknown key rejection MUST NOT echo untrusted key name or value in error response
+    resetAllRateLimits();
+    const unknownKeyRes = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        ...baseRegPayload,
+        email: 'unknown.key@example.invalid',
+        account_consent: true,
+        UNTESTED_SENTINEL_KEY_XYZ: 'UNTRUSTED_SENTINEL_VALUE_999',
+      },
+    });
+    assert.equal(unknownKeyRes.status, 400);
+    const unknownKeyText = JSON.stringify(unknownKeyRes.json);
+    assert.equal(unknownKeyText.includes('UNTESTED_SENTINEL_KEY_XYZ'), false);
+    assert.equal(unknownKeyText.includes('UNTRUSTED_SENTINEL_VALUE_999'), false);
+
+    // Valid registrations: account_consent: true, legacy pdpa_consent: true, and matching both + explicit boolean employer_preview_consent
+    resetAllRateLimits();
+    const validAccountOnly = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        ...baseRegPayload,
+        email: 'valid.account@example.invalid',
+        account_consent: true,
+      },
+    });
+    assert.equal(validAccountOnly.status, 201);
+    assert.equal(validAccountOnly.json.profile.account_consent, true);
+    assert.equal(validAccountOnly.json.profile.employer_preview_consent, false);
+
+    resetAllRateLimits();
+    const validLegacyPdpa = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        ...baseRegPayload,
+        email: 'valid.pdpa@example.invalid',
+        pdpa_consent: true,
+        employer_preview_consent: true,
+      },
+    });
+    assert.equal(validLegacyPdpa.status, 201);
+    assert.equal(validLegacyPdpa.json.profile.account_consent, true);
+    assert.equal(validLegacyPdpa.json.profile.employer_preview_consent, true);
+
+    resetAllRateLimits();
+    const validBothMatching = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        ...baseRegPayload,
+        email: 'valid.both@example.invalid',
+        account_consent: true,
+        pdpa_consent: true,
+        employer_preview_consent: false,
+      },
+    });
+    assert.equal(validBothMatching.status, 201);
+    assert.equal(validBothMatching.json.profile.account_consent, true);
+    assert.equal(validBothMatching.json.profile.employer_preview_consent, false);
+
+    // Malformed consent updates on PUT and PATCH /api/graduates/:id MUST be rejected with 400 & zero DB mutation
+    const ownerToken = validAccountOnly.json.token as string;
+    const ownerGradId = validAccountOnly.json.profile.id as string;
+    const storedBefore = { ...mock.state.tables.graduate_profiles.find((g) => g.id === ownerGradId) };
+
+    for (const method of ['PATCH', 'PUT'] as const) {
+      for (const badBody of [
+        { account_consent: 'false' },
+        { account_consent: 'true' },
+        { account_consent: 0 },
+        { account_consent: 1 },
+        { account_consent: null },
+        { employer_preview_consent: 'true' },
+        { employer_preview_consent: 1 },
+        { employer_preview_consent: null },
+      ]) {
+        const badRes = await apiRequest(`/api/graduates/${ownerGradId}`, {
+          method,
+          token: ownerToken,
+          body: badBody,
+        });
+        assert.equal(badRes.status, 400, `Expected 400 for ${method} with ${JSON.stringify(badBody)}`);
+      }
+    }
+
+    // Unknown key on PATCH /api/graduates/:id must NOT reflect untrusted key/value
+    const badPatchKey = await apiRequest(`/api/graduates/${ownerGradId}`, {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { ATTACKER_KEY_SENTINEL: 'ATTACKER_VAL_SENTINEL' },
+    });
+    assert.equal(badPatchKey.status, 400);
+    assert.equal(JSON.stringify(badPatchKey.json).includes('ATTACKER_KEY_SENTINEL'), false);
+    assert.equal(JSON.stringify(badPatchKey.json).includes('ATTACKER_VAL_SENTINEL'), false);
+
+    // Confirm zero DB mutation occurred across all rejected profile updates
+    const storedAfter = mock.state.tables.graduate_profiles.find((g) => g.id === ownerGradId);
+    assert.equal(storedAfter.account_consent, storedBefore.account_consent);
+    assert.equal(storedAfter.employer_preview_consent, storedBefore.employer_preview_consent);
+    assert.equal(storedAfter.updated_at, storedBefore.updated_at);
+
+    // Omitting consent fields during valid PATCH preserves existing consent values
+    const preserveRes = await apiRequest(`/api/graduates/${ownerGradId}`, {
+      method: 'PATCH',
+      token: ownerToken,
+      body: { preferred_location: 'Sandakan' },
+    });
+    assert.equal(preserveRes.status, 200);
+    assert.equal(preserveRes.json.profile.account_consent, true);
+    assert.equal(preserveRes.json.profile.employer_preview_consent, false);
+
+    // Server log sanitizer strips emails, JWTs, Bearer tokens, and Supabase keys
+    const sanitizedLog = sanitizeServerLogMessage(
+      new Error(
+        'DB error for sentinel@example.invalid with Bearer secretToken123 eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ1MSJ9.sig12345678 and sb_secret_ABCDEF123456'
+      )
+    );
+    assert.equal(sanitizedLog.includes('sentinel@example.invalid'), false);
+    assert.equal(sanitizedLog.includes('secretToken123'), false);
+    assert.equal(sanitizedLog.includes('eyJhbGciOiJIUzI1NiJ9'), false);
+    assert.equal(sanitizedLog.includes('sb_secret_ABCDEF123456'), false);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevSecret;
+    if (prevLegacy === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevLegacy;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('21. Step 5C.1a (SEC-5C-004): Consistent 4-combination consent matrix and consent-withdrawal / company-revocation enforcement across mocked PostgREST and isolated demo workspaces', async () => {
+  const mock = await startMockPostgrestServer();
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevSecret = process.env.SUPABASE_SECRET_KEY;
+  const prevLegacy = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  try {
+    process.env.SUPABASE_URL = mock.url;
+    process.env.SUPABASE_SECRET_KEY = 'sb_secret_5c1a_sec004';
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    const now = '2026-12-23T07:00:00.000Z';
+    const pwHash = hashPassword('MatrixPass2026!');
+
+    mock.state.tables.companies.push({
+      id: 'comp-matrix-1',
+      name: 'Matrix Partner Sdn Bhd',
+      industry_sector: 'Engineering',
+      location: 'Kota Kinabalu',
+      contact_person: 'HR Matrix',
+      contact_email: 'hr@matrix.my',
+      contact_phone: '088-400100',
+      verification_status: 'verified',
+      loi_reference: 'LOI-MATRIX-2026',
+      background_checked: true,
+      safety_scope_notes: 'Approved partner.',
+      reviewed_by: 'CEDeC Officer',
+      reviewed_at: now,
+      revocation_reason: '',
+      created_at: now,
+    });
+
+    mock.state.tables.users.push({
+      id: 'user-matrix-emp',
+      email: 'hr@matrix.my',
+      password_hash: pwHash,
+      full_name: 'Matrix HR',
+      role: 'employer',
+      company_id: 'comp-matrix-1',
+      pdpa_consent: true,
+      pdpa_consent_at: now,
+      created_at: now,
+      is_demo: false,
+    });
+
+    const combos: Array<{ id: string; account_consent: boolean; employer_preview_consent: boolean }> = [
+      { id: 'grad-tt', account_consent: true, employer_preview_consent: true },
+      { id: 'grad-tf', account_consent: true, employer_preview_consent: false },
+      { id: 'grad-ft', account_consent: false, employer_preview_consent: true },
+      { id: 'grad-ff', account_consent: false, employer_preview_consent: false },
+    ];
+
+    for (const c of combos) {
+      mock.state.tables.graduate_profiles.push({
+        id: c.id,
+        user_id: `user-${c.id}`,
+        full_name: `Graduate ${c.id}`,
+        email: `${c.id}@example.invalid`,
+        phone: '013-8824190',
+        institution: 'UMS',
+        faculty: 'Engineering',
+        qualification_level: 'Bachelor Degree',
+        programme: 'Software Engineering',
+        graduation_year: 2026,
+        transcript_status: 'Official Transcript Available',
+        technical_skills: ['TypeScript'],
+        practical_skills: [],
+        soft_skills: [],
+        fyp_title: `Project ${c.id}`,
+        fyp_summary: '',
+        fyp_not_applicable: false,
+        internship_org: 'Tech Co',
+        internship_role: 'Intern',
+        internship_summary: '',
+        internship_not_applicable: false,
+        certifications: [],
+        employment_status: 'Looking for STEM/TVET Job',
+        employment_status_updated_at: now,
+        preferred_field: 'Software',
+        preferred_location: 'Kota Kinabalu',
+        availability: 'Immediate',
+        experience_years: 'Fresh Graduate (No work experience yet)',
+        expected_salary_rm: 3000,
+        languages: ['English'],
+        portfolio_url: '',
+        career_summary: 'Summary',
+        account_consent: c.account_consent,
+        employer_preview_consent: c.employer_preview_consent,
+        completion_score: 90,
+        updated_at: now,
+      });
+    }
+
+    const empToken = (
+      await apiRequest('/api/auth/login', {
+        method: 'POST',
+        body: { email: 'hr@matrix.my', password: 'MatrixPass2026!' },
+      })
+    ).json.token as string;
+
+    // 1. Unreferred discovery (GET /api/graduates): ONLY (true, true) is visible
+    const listRes = await apiRequest('/api/graduates', { token: empToken });
+    assert.equal(listRes.status, 200);
+    assert.deepEqual(
+      listRes.json.graduates.map((g: any) => g.id),
+      ['grad-tt'],
+      'Only account_consent=true AND employer_preview_consent=true may appear in masked discovery'
+    );
+
+    // 2. Direct detail (GET /api/graduates/:id) without referral: ONLY (true, true) returns 200 masked; all other 3 combos return 403
+    const ttDetail = await apiRequest('/api/graduates/grad-tt', { token: empToken });
+    assert.equal(ttDetail.status, 200);
+    assert.equal(ttDetail.json.profile.is_masked_preview, true);
+
+    for (const deniedId of ['grad-tf', 'grad-ft', 'grad-ff']) {
+      const deniedRes = await apiRequest(`/api/graduates/${deniedId}`, { token: empToken });
+      assert.equal(deniedRes.status, 403, `Expected 403 for unreferred ${deniedId}`);
+    }
+
+    // 3. Add referrals for all 4 combos: ONLY account_consent=true (grad-tt, grad-tf) get authorised referral detail & contact;
+    // (false, true) and (false, false) get 403 on GET /api/graduates/:id and restricted projection on GET/PATCH /api/referrals
+    for (const c of combos) {
+      mock.state.tables.referrals.push({
+        id: `ref-${c.id}`,
+        graduate_id: c.id,
+        company_id: 'comp-matrix-1',
+        recommended_position: 'Engineer',
+        status: 'Referred',
+        cedec_notes: `Notes for ${c.id}: ${c.id}@example.invalid`,
+        employer_notes: '',
+        referred_by: 'CEDeC Officer',
+        referred_at: now,
+        updated_at: now,
+      });
+    }
+
+    for (const allowedId of ['grad-tt', 'grad-tf']) {
+      const refDetail = await apiRequest(`/api/graduates/${allowedId}`, { token: empToken });
+      assert.equal(refDetail.status, 200);
+      assert.equal(refDetail.json.profile.is_masked_preview, false);
+      assert.equal(refDetail.json.profile.email, `${allowedId}@example.invalid`);
+    }
+    for (const blockedId of ['grad-ft', 'grad-ff']) {
+      const refDetail = await apiRequest(`/api/graduates/${blockedId}`, { token: empToken });
+      assert.equal(refDetail.status, 403, `Referred ${blockedId} with account_consent=false must return 403`);
+    }
+
+    const allRefs = await apiRequest('/api/referrals', { token: empToken });
+    assert.equal(allRefs.status, 200);
+    const byGrad = new Map<string, any>(allRefs.json.referrals.map((r: any) => [r.graduate_id, r]));
+    assert.equal(byGrad.get('grad-tt').graduate_email, 'grad-tt@example.invalid');
+    assert.equal(byGrad.get('grad-tf').graduate_email, 'grad-tf@example.invalid');
+    assert.equal('graduate_email' in byGrad.get('grad-ft'), false);
+    assert.equal(byGrad.get('grad-ft').cedec_notes, '');
+    assert.equal(byGrad.get('grad-ft').graduate_name, 'Restricted Candidate Record');
+    assert.equal('graduate_email' in byGrad.get('grad-ff'), false);
+    assert.equal(byGrad.get('grad-ff').cedec_notes, '');
+
+    // 4. Company revocation immediately revokes BOTH discovery, referred profile detail, and referral contact/notes
+    mock.state.tables.companies[0].verification_status = 'revoked';
+    const revokedList = await apiRequest('/api/graduates', { token: empToken });
+    assert.equal(revokedList.status, 200);
+    assert.deepEqual(revokedList.json.graduates, []);
+    assert.equal((await apiRequest('/api/graduates/grad-tt', { token: empToken })).status, 403);
+    const revokedRefs = await apiRequest('/api/referrals', { token: empToken });
+    assert.equal(revokedRefs.status, 200);
+    for (const r of revokedRefs.json.referrals) {
+      assert.equal('graduate_email' in r, false);
+      assert.equal(r.cedec_notes, '');
+      assert.equal(r.graduate_name, 'Restricted Candidate Record');
+    }
+
+    // 5. Demo workspace parity: graduate withdraws account_consent while keeping employer_preview_consent=true ->
+    // demo employer immediately loses masked discovery, loses GET /api/graduates/:id, and gets restricted referral summary
+    const reqCountBeforeDemo = mock.state.requestLog.length;
+    const demoGrad = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(demoGrad.status, 200);
+    const demoGradToken = demoGrad.json.token as string;
+    const demoGradId = demoGrad.json.profile.id as string;
+
+    // Set account_consent=false, employer_preview_consent=true in isolated demo workspace
+    const demoToggle = await apiRequest(`/api/graduates/${demoGradId}`, {
+      method: 'PATCH',
+      token: demoGradToken,
+      body: { account_consent: false, employer_preview_consent: true },
+    });
+    assert.equal(demoToggle.status, 200);
+    assert.equal(demoToggle.json.profile.account_consent, false);
+    assert.equal(demoToggle.json.profile.employer_preview_consent, true);
+
+    const demoEmp = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      token: demoGradToken,
+      body: { role: 'employer', fresh: false },
+    });
+    assert.equal(demoEmp.status, 200);
+    const demoEmpToken = demoEmp.json.token as string;
+
+    // Aisyah (account_consent=false, employer_preview_consent=true) MUST NOT appear in demo employer discovery
+    const demoDiscovery = await apiRequest('/api/graduates', { token: demoEmpToken });
+    assert.equal(demoDiscovery.status, 200);
+    assert.equal(
+      demoDiscovery.json.graduates.some((g: any) => g.id === demoGradId),
+      false,
+      'Demo graduate with account_consent=false must not appear in masked discovery even if employer_preview_consent=true'
+    );
+    // Direct detail MUST return 403
+    assert.equal((await apiRequest(`/api/graduates/${demoGradId}`, { token: demoEmpToken })).status, 403);
+    // Referred record in demo workspace MUST return restricted projection
+    const demoRefs = await apiRequest('/api/referrals', { token: demoEmpToken });
+    assert.equal(demoRefs.status, 200);
+    const aisyahDemoRef = demoRefs.json.referrals.find((r: any) => r.graduate_id === demoGradId);
+    assert.ok(aisyahDemoRef);
+    assert.equal('graduate_email' in aisyahDemoRef, false);
+    assert.equal(aisyahDemoRef.graduate_name, 'Restricted Candidate Record');
+    assert.equal(aisyahDemoRef.cedec_notes, '');
+
+    // Zero PostgREST calls occurred during demo checks
+    assert.equal(mock.state.requestLog.length, reqCountBeforeDemo);
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevSecret;
+    if (prevLegacy === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevLegacy;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
 
 
 

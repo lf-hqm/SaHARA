@@ -27,9 +27,12 @@ import {
   isValidEmailAddress,
   isValidGraduationYear,
   isValidRegistrationPassword,
+  maskEmail,
   maskGraduateForEmployerPreview,
+  maskPhone,
   parseGraduationYear,
   sanitizeCsvCell,
+  scrubContactInfoFromText,
   validateCompanyVerificationFields,
   validateCompanyVerificationInput,
   validateEmployerDemandInput,
@@ -1021,6 +1024,190 @@ test('Step 5C.1: sanitizeCsvCell neutralizes leading =, +, -, @, tab, CR, and wh
   assert.equal(csv.includes(`"'=IMPORTXML(""http://evil"")"`), true);
   assert.equal(csv.includes(`"CS, ""Honours"""`), true);
 });
+
+test('Step 5C.1a (SEC-5C-001): scrubContactInfoFromText, maskEmail, and maskPhone redact realistic contact patterns without corrupting legitimate academic/technical text', () => {
+  // maskEmail edge cases (short local parts, malformed inputs, subdomains)
+  assert.equal(maskEmail('a@example.invalid'), '***@example.invalid');
+  assert.equal(maskEmail('ab@example.invalid'), 'a***@example.invalid');
+  assert.equal(maskEmail('aisyah.stem@student.ums.edu.my'), 'ai***@student.ums.edu.my');
+  assert.equal(maskEmail('not-an-email'), 'Hidden until career centre referral');
+  assert.equal(maskEmail('a@b@c.com'), 'Hidden until career centre referral');
+  assert.equal(maskEmail('bad@nodot'), 'Hidden until career centre referral');
+  assert.equal(maskEmail('bad@foo..bar'), 'Hidden until career centre referral');
+  assert.equal(maskEmail(''), 'Hidden until career centre referral');
+
+  // maskPhone edge cases (short/malformed numbers never leak; valid mobile/landline/intl mask cleanly)
+  assert.equal(maskPhone(''), 'Hidden until career centre referral');
+  assert.equal(maskPhone('0123'), 'Hidden until career centre referral');
+  assert.equal(maskPhone('123456'), 'Hidden until career centre referral');
+  assert.equal(maskPhone('013-8824190'), '013-***-****');
+  assert.equal(maskPhone('(088) 320-000'), '088-***-****');
+  assert.equal(maskPhone('+60 13-882 4190'), '+601-***-****');
+
+  // scrubContactInfoFromText covers emails, mailto, tel, Malaysian mobile/landline, international, parenthesised, and web/social links
+  const contactSamples = [
+    'Email sentinel@example.invalid now',
+    'Reach mailto:sentinel@example.invalid directly',
+    'Call tel:+60138824190 asap',
+    'Mobile 013-8824190 or 011 1234 5678',
+    'Office 088-320000 or (088) 320-000 or +60 3-2145 6789',
+    'Intl +65 9123 4567 and +1 (415) 555-0199 and 0060 19 876 5432',
+    'Links https://sentinel.example.invalid/cv and www.sentinel-cv.my',
+    'Social linkedin.com/in/sentinel-user github.com/sentinel wa.me/60138824190 mycv.my',
+  ];
+  for (const sample of contactSamples) {
+    const scrubbed = scrubContactInfoFromText(sample);
+    assert.equal(scrubbed.includes('sentinel@example.invalid'), false, `Email leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('013-8824190'), false, `MY mobile leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('011 1234 5678'), false, `MY 011 mobile leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('088-320000'), false, `MY landline leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('320-000'), false, `Parenthesised landline leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('2145 6789'), false, `KL landline leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('9123 4567'), false, `SG phone leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('555-0199'), false, `US phone leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('876 5432'), false, `0060 phone leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('sentinel.example.invalid'), false, `HTTP URL leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('sentinel-cv.my'), false, `WWW URL leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('linkedin.com'), false, `LinkedIn URL leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('github.com'), false, `GitHub URL leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('wa.me'), false, `WhatsApp link leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('mycv.my'), false, `Bare domain leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('mailto:'), false, `mailto leaked in: ${scrubbed}`);
+    assert.equal(scrubbed.includes('tel:'), false, `tel leaked in: ${scrubbed}`);
+  }
+
+  // Legitimate graduate values MUST remain intact without false-positive redaction
+  const legitimateValues = [
+    'Aisyah Binti Rahman',
+    'Universiti Malaysia Sabah (UMS)',
+    'Faculty of Engineering',
+    'Software Engineering',
+    'Node.js',
+    'ASP.NET',
+    'Next.js',
+    'B.Com',
+    '2026',
+    '2025-2026',
+    'ISO 9001:2015',
+    'RM 3000',
+    'CGPA 3.85',
+    'Kota Kinabalu',
+    'KKIP (Kota Kinabalu Industrial Park)',
+    'Bahasa Melayu',
+    'English',
+    '01/05/2026',
+  ];
+  for (const val of legitimateValues) {
+    assert.equal(scrubContactInfoFromText(val), val, `Legitimate text was corrupted: ${val}`);
+  }
+});
+
+test('Step 5C.1a (SEC-5C-001 & SEC-5C-004): maskGraduateForEmployerPreview sanitises EVERY user-controlled field, validates enums, omits inactive extended fields, enforces fail-closed consent, and preserves stored object', () => {
+  const sentinelProfile = {
+    ...makeSampleGraduate({
+      full_name: 'Aisyah Binti Rahman (sentinel@example.invalid)',
+      institution: 'UMS — call 088-320000',
+      faculty: 'Engineering https://faculty.example.invalid',
+      programme: 'Software Engineering (wa.me/60138824190)',
+      qualification_level: 'InvalidInjectedQualification sentinel@example.invalid' as any,
+      transcript_status: 'InvalidTranscript 013-8824190' as any,
+      employment_status: 'InvalidStatus www.evil.example.invalid' as any,
+      technical_skills: ['Node.js', 'ASP.NET', 'Contact mailto:sentinel@example.invalid'],
+      practical_skills: ['Calibration (088) 320-000'],
+      soft_skills: ['Leadership linkedin.com/in/sentinel'],
+      fyp_title: 'Solar IoT 2026 tel:+60138824190',
+      certifications: ['ISO 9001', 'Cert mycv.my'],
+      preferred_field: 'Power Systems +65 9123 4567',
+      preferred_location: 'Contact sentinel@example.invalid in Kota Kinabalu',
+      availability: 'Call +1 (415) 555-0199 after June',
+      experience_years: '2 years github.com/sentinel-dev',
+      languages: ['Bahasa Melayu', 'English, sentinel@example.invalid'],
+      account_consent: true,
+      employer_preview_consent: true,
+    }),
+    academic_stage: 'fresh_graduate',
+    opportunity_preference: 'full_time',
+    headline: 'Engineer sentinel@example.invalid',
+  } as GraduateProfile & Record<string, unknown>;
+
+  const originalLocation = sentinelProfile.preferred_location;
+  const originalLanguages = [...sentinelProfile.languages];
+
+  const masked = maskGraduateForEmployerPreview(sentinelProfile);
+  assert.ok(masked);
+
+  // Original DB object must NEVER be mutated
+  assert.equal(sentinelProfile.preferred_location, originalLocation);
+  assert.deepEqual(sentinelProfile.languages, originalLanguages);
+
+  // Zero sentinel contact details anywhere in serialized preview
+  const json = JSON.stringify(masked);
+  for (const leaked of [
+    'sentinel@example.invalid',
+    '088-320000',
+    '320-000',
+    'faculty.example.invalid',
+    'wa.me/60138824190',
+    '013-8824190',
+    'evil.example.invalid',
+    'linkedin.com/in/sentinel',
+    'tel:+60138824190',
+    'mycv.my',
+    '9123 4567',
+    '555-0199',
+    'github.com/sentinel-dev',
+  ]) {
+    assert.equal(json.includes(leaked), false, `Sentinel "${leaked}" leaked in masked preview: ${json}`);
+  }
+
+  // Invalid enums become conservative empty string
+  assert.equal(masked.qualification_level, '');
+  assert.equal(masked.transcript_status, '');
+  assert.equal(masked.employment_status, '');
+
+  // Inactive extended fields MUST NOT be exposed on masked previews in Step 5C.1a
+  assert.equal('academic_stage' in (masked as unknown as Record<string, unknown>), false);
+  assert.equal('opportunity_preference' in (masked as unknown as Record<string, unknown>), false);
+  assert.equal('headline' in (masked as unknown as Record<string, unknown>), false);
+
+  // Legitimate values remain readable
+  assert.equal(masked.full_name.includes('Aisyah Binti Rahman'), true);
+  assert.equal(masked.preferred_location.includes('Kota Kinabalu'), true);
+  assert.equal(masked.technical_skills.includes('Node.js'), true);
+  assert.equal(masked.technical_skills.includes('ASP.NET'), true);
+  assert.equal(masked.fyp_title.includes('2026'), true);
+  assert.equal(masked.certifications.includes('ISO 9001'), true);
+  assert.equal(masked.languages.includes('Bahasa Melayu'), true);
+
+  // SEC-5C-004: fail-closed consent enforcement (all 4 combinations + non-Boolean)
+  assert.equal(
+    maskGraduateForEmployerPreview(makeSampleGraduate({ account_consent: false, employer_preview_consent: true })),
+    null
+  );
+  assert.equal(
+    maskGraduateForEmployerPreview(makeSampleGraduate({ account_consent: true, employer_preview_consent: false })),
+    null
+  );
+  assert.equal(
+    maskGraduateForEmployerPreview(makeSampleGraduate({ account_consent: false, employer_preview_consent: false })),
+    null
+  );
+  assert.equal(
+    maskGraduateForEmployerPreview({
+      ...makeSampleGraduate({ account_consent: true }),
+      employer_preview_consent: 'true' as unknown as boolean,
+    }),
+    null
+  );
+  assert.equal(
+    maskGraduateForEmployerPreview({
+      ...makeSampleGraduate({ employer_preview_consent: true }),
+      account_consent: 'true' as unknown as boolean,
+    }),
+    null
+  );
+});
+
 
 
 

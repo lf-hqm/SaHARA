@@ -1072,3 +1072,39 @@ test('Step 5C.1: Zero-spread nested serializers strip unknown future properties 
   assert.equal(privJson.includes('future_private_col'), false);
 });
 
+test('Step 5C.1a (SEC-5C-001 & SEC-5C-004): projectProfileForRole employer_masked enforces account_consent === true and scrubs preferred_location, languages, and all user-controlled text', () => {
+  const base = createLegacySampleProfile({
+    account_consent: true,
+    employer_preview_consent: true,
+    full_name: 'Aisyah Binti Rahman sentinel@example.invalid',
+    preferred_location: 'Contact sentinel@example.invalid — Kota Kinabalu',
+    languages: ['Bahasa Melayu', 'English, 088-320000'],
+    availability: 'Reach https://sentinel.example.invalid after June',
+    programme: 'Software Engineering (linkedin.com/in/sentinel)',
+  });
+
+  // Fail-closed when account_consent is false or non-Boolean even if employer_preview_consent is true
+  assert.equal(
+    projectProfileForRole({ ...base, account_consent: false, employer_preview_consent: true }, 'employer_masked'),
+    null
+  );
+  assert.equal(
+    projectProfileForRole(
+      { ...base, account_consent: 'true' as unknown as boolean, employer_preview_consent: true },
+      'employer_masked'
+    ),
+    null
+  );
+
+  const masked = projectProfileForRole(base, 'employer_masked');
+  assert.ok(masked);
+  const serialized = JSON.stringify(masked);
+  assert.equal(serialized.includes('sentinel@example.invalid'), false);
+  assert.equal(serialized.includes('088-320000'), false);
+  assert.equal(serialized.includes('sentinel.example.invalid'), false);
+  assert.equal(serialized.includes('linkedin.com/in/sentinel'), false);
+  assert.equal(String(masked.preferred_location).includes('Kota Kinabalu'), true);
+  assert.equal(Array.isArray(masked.languages) && masked.languages.includes('Bahasa Melayu'), true);
+});
+
+
