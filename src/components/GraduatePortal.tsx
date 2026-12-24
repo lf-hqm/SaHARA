@@ -1,6 +1,7 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
+  AlertCircle,
   Briefcase,
   Check,
   Compass,
@@ -61,6 +62,7 @@ import {
 } from './SharedUI';
 import {
   GraduateProfileEditor,
+  type GraduateProfileEditorHandle,
   type ProfileEditorSectionId,
 } from './GraduateProfileEditor';
 
@@ -97,6 +99,7 @@ interface GraduatePortalProps {
   onLogout: () => void;
   onSwitchDemoRole?: (role: UserRole) => void;
   onResetDemo?: () => void;
+  demoVersion?: number;
   demoBusy?: boolean;
   demoNotice?: string;
   onDismissDemoNotice?: () => void;
@@ -113,6 +116,7 @@ export function GraduatePortal({
   onLogout,
   onSwitchDemoRole,
   onResetDemo,
+  demoVersion = 0,
   demoBusy = false,
   demoNotice = '',
   onDismissDemoNotice,
@@ -121,6 +125,7 @@ export function GraduatePortal({
   const t = TRANSLATIONS[locale];
   const g = t.gradPortal;
   const w = t.wizard;
+  const pe = t.profileEditor;
 
   const [activeTab, setActiveTab] = useState<GradTab>('home');
   const [profile, setProfile] = useState<GraduateProfile | null>(initialProfile);
@@ -128,10 +133,16 @@ export function GraduatePortal({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  // Profile editor navigation & dirty tracking
+  // Profile editor navigation, imperative handle & dirty tracking (UX-5C-002)
   const [profileDirty, setProfileDirty] = useState(false);
+  const [profileHasUnfinishedEntry, setProfileHasUnfinishedEntry] = useState(false);
   const [profileSection, setProfileSection] = useState<ProfileEditorSectionId>('personal');
   const [showWelcomeGuide, setShowWelcomeGuide] = useState(true);
+  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
+  const [navGuardSaving, setNavGuardSaving] = useState(false);
+
+  const editorHandleRef = useRef<GraduateProfileEditorHandle | null>(null);
+  const loadGenRef = useRef<number>(0);
 
   // Employment status state
   const [selectedStatus, setSelectedStatus] = useState<EmploymentStatus>(
@@ -147,59 +158,143 @@ export function GraduatePortal({
   const [sharingMessage, setSharingMessage] = useState('');
   const [sharingError, setSharingError] = useState('');
 
-  const loadData = async () => {
+  const loadData = useCallback(async () => {
+    const gen = ++loadGenRef.current;
     setLoading(true);
     setLoadError('');
     try {
       const [grads, refs] = await Promise.all([api.listGraduates(), api.listReferrals()]);
+      if (loadGenRef.current !== gen) return;
       const own = grads[0] || initialProfile;
       setProfile(own);
       setSelectedStatus(own?.employment_status || '');
       setStatusSelectionError(false);
       setReferrals(refs);
     } catch (err) {
+      if (loadGenRef.current !== gen) return;
       setLoadError(
         err instanceof ApiError ? localizeErrorMessage(err.message, locale) : g.loadError
       );
     } finally {
-      setLoading(false);
+      if (loadGenRef.current === gen) {
+        setLoading(false);
+      }
     }
-  };
+  }, [initialProfile, locale, g.loadError]);
 
   useEffect(() => {
-    loadData();
+    void loadData();
+    return () => {
+      loadGenRef.current += 1;
+    };
+    // Run on mount / portal key remount only so locale switches never reload or discard edits
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const handleTourNavigate = useCallback((req: TourNavigationRequest) => {
-    if (
-      req.tab === 'home' ||
-      req.tab === 'profile' ||
-      req.tab === 'status' ||
-      req.tab === 'referrals' ||
-      req.tab === 'resume' ||
-      req.tab === 'help'
-    ) {
-      setActiveTab(req.tab);
+  const statusDirty = Boolean(profile && selectedStatus !== (profile.employment_status || ''));
+  const hasUnsavedGradChanges = profileDirty || statusDirty;
+
+  const activeTabRef = useRef<GradTab>(activeTab);
+  activeTabRef.current = activeTab;
+  const hasUnsavedRef = useRef<boolean>(hasUnsavedGradChanges);
+  hasUnsavedRef.current = hasUnsavedGradChanges;
+
+  const requestGuardedAction = useCallback((action: () => void) => {
+    if (hasUnsavedRef.current) {
+      setPendingNavAction(() => action);
+      return;
     }
-    const mapped = mapLegacySubTabToSection(req.subTab);
-    if (mapped) {
-      setProfileSection(mapped);
-    }
+    action();
   }, []);
 
-  const hasUnsavedGradChanges =
-    profileDirty || Boolean(profile && selectedStatus !== (profile.employment_status || ''));
+  const navigateToTab = useCallback(
+    (nextTab: GradTab, nextSection?: ProfileEditorSectionId) => {
+      const perform = () => {
+        if (nextSection) setProfileSection(nextSection);
+        setActiveTab(nextTab);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+      };
+      if (nextTab === activeTabRef.current && !nextSection) {
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+      if (nextTab === activeTabRef.current && nextTab === 'profile') {
+        perform();
+        return;
+      }
+      requestGuardedAction(perform);
+    },
+    [requestGuardedAction]
+  );
+
+  // Protect browser refresh / tab close when unsaved changes exist (UX-5C-002)
+  useEffect(() => {
+    if (!hasUnsavedGradChanges) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [hasUnsavedGradChanges]);
+
+  // Allow Escape key to close the unsaved-changes dialog (Stay & Continue Editing)
+  useEffect(() => {
+    if (!pendingNavAction || navGuardSaving) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setPendingNavAction(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [pendingNavAction, navGuardSaving]);
+
+  const handleTourNavigate = useCallback(
+    (req: TourNavigationRequest) => {
+      const targetTab: GradTab | null =
+        req.tab === 'home' ||
+        req.tab === 'profile' ||
+        req.tab === 'status' ||
+        req.tab === 'referrals' ||
+        req.tab === 'resume' ||
+        req.tab === 'help'
+          ? req.tab
+          : null;
+      const mapped = mapLegacySubTabToSection(req.subTab);
+
+      const perform = () => {
+        if (targetTab) setActiveTab(targetTab);
+        if (mapped) setProfileSection(mapped);
+      };
+
+      if (targetTab && targetTab !== activeTabRef.current && hasUnsavedRef.current) {
+        requestGuardedAction(perform);
+        return;
+      }
+      perform();
+    },
+    [requestGuardedAction]
+  );
 
   useEffect(() => {
     onTourStateChange?.({
       role: 'graduate',
       ready: !loading && Boolean(profile),
       activeTab,
-      hasActiveModal: false,
+      hasActiveModal: Boolean(pendingNavAction),
       hasUnsavedChanges: hasUnsavedGradChanges,
       navigate: handleTourNavigate,
     });
-  }, [onTourStateChange, loading, profile, activeTab, hasUnsavedGradChanges, handleTourNavigate]);
+  }, [
+    onTourStateChange,
+    loading,
+    profile,
+    activeTab,
+    pendingNavAction,
+    hasUnsavedGradChanges,
+    handleTourNavigate,
+  ]);
 
   const firstName = getFirstName(profile?.full_name || user.full_name);
   const checklist = getProfileChecklist(profile || {});
@@ -215,15 +310,13 @@ export function GraduatePortal({
 
   const navigateFromChecklist = (target: string) => {
     if (target === 'employment') {
-      setActiveTab('status');
+      navigateToTab('status');
     } else if (target === 'settings') {
-      setActiveTab('help');
+      navigateToTab('help');
     } else {
       const mapped = mapLegacySubTabToSection(target);
-      setProfileSection(mapped || 'preferences');
-      setActiveTab('profile');
+      navigateToTab('profile', mapped || 'preferences');
     }
-    window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleProfileUpdatedFromEditor = useCallback((saved: GraduateProfile) => {
@@ -231,14 +324,14 @@ export function GraduatePortal({
     setSelectedStatus(saved.employment_status || '');
   }, []);
 
-  const handleSaveEmploymentStatus = async () => {
-    if (!profile) return;
+  const handleSaveEmploymentStatus = async (): Promise<boolean> => {
+    if (!profile) return false;
     setStatusError('');
     setStatusSuccess('');
     if (!selectedStatus) {
       setStatusSelectionError(true);
       focusFieldById('grad-status-radiogroup');
-      return;
+      return false;
     }
 
     setStatusSelectionError(false);
@@ -249,13 +342,54 @@ export function GraduatePortal({
       });
       setProfile(saved);
       setStatusSuccess(g.statusSavedMsg);
+      return true;
     } catch (err) {
       setStatusError(
         err instanceof ApiError ? localizeErrorMessage(err.message, locale) : g.statusSaveErr
       );
+      return false;
     } finally {
       setStatusSaving(false);
     }
+  };
+
+  const handleNavGuardSaveAndContinue = async () => {
+    if (!pendingNavAction || navGuardSaving) return;
+    if (activeTab === 'profile' && editorHandleRef.current?.hasUnfinishedEntry()) {
+      return;
+    }
+
+    const actionToRun = pendingNavAction;
+    setNavGuardSaving(true);
+    try {
+      let ok = true;
+      if (profileDirty && editorHandleRef.current) {
+        ok = await editorHandleRef.current.saveAllDirty();
+      }
+      if (ok && statusDirty) {
+        ok = await handleSaveEmploymentStatus();
+      }
+      setPendingNavAction(null);
+      if (ok) {
+        setProfileDirty(false);
+        setProfileHasUnfinishedEntry(false);
+        actionToRun();
+      }
+    } finally {
+      setNavGuardSaving(false);
+    }
+  };
+
+  const handleNavGuardDiscardAndContinue = () => {
+    if (!pendingNavAction || navGuardSaving) return;
+    const actionToRun = pendingNavAction;
+    editorHandleRef.current?.discardAllDirty();
+    setProfileDirty(false);
+    setProfileHasUnfinishedEntry(false);
+    setSelectedStatus(profile?.employment_status || '');
+    setStatusSelectionError(false);
+    setPendingNavAction(null);
+    actionToRun();
   };
 
   const handleToggleEmployerPreview = async (nextVal: boolean) => {
@@ -305,9 +439,15 @@ export function GraduatePortal({
         <DemoModeBanner
           locale={locale}
           currentRole={user.role}
-          onSwitchDemoRole={onSwitchDemoRole}
-          onResetDemo={onResetDemo}
-          onExitDemo={onLogout}
+          onSwitchDemoRole={
+            onSwitchDemoRole
+              ? (role) => requestGuardedAction(() => onSwitchDemoRole(role))
+              : undefined
+          }
+          onResetDemo={
+            onResetDemo ? () => requestGuardedAction(() => onResetDemo()) : undefined
+          }
+          onExitDemo={() => requestGuardedAction(onLogout)}
           demoBusy={demoBusy}
           demoNotice={demoNotice}
           onDismissDemoNotice={onDismissDemoNotice}
@@ -318,7 +458,7 @@ export function GraduatePortal({
         {/* Desktop Sidebar */}
         <aside className="no-print hidden w-64 shrink-0 flex-col justify-between border-r border-[#DFE5EB] bg-white p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
           <div className="space-y-6">
-            <SaharaBrandMark locale={locale} showSubtitle onClick={() => setActiveTab('home')} />
+            <SaharaBrandMark locale={locale} showSubtitle onClick={() => navigateToTab('home')} />
 
             <div className="rounded-xl bg-[#F5F7FA] p-3.5 border border-[#DFE5EB]/80">
               <p className="text-xs font-medium text-[#607080]">{g.portalLabel}</p>
@@ -336,7 +476,7 @@ export function GraduatePortal({
                   <button
                     key={item.id}
                     type="button"
-                    onClick={() => setActiveTab(item.id)}
+                    onClick={() => navigateToTab(item.id)}
                     aria-current={active ? 'page' : undefined}
                     className={`flex w-full min-h-11 items-center justify-between gap-3 rounded-xl px-3.5 py-2.5 text-sm font-semibold transition-colors cursor-pointer ${
                       active
@@ -379,7 +519,7 @@ export function GraduatePortal({
             </button>
             <button
               type="button"
-              onClick={onLogout}
+              onClick={() => requestGuardedAction(onLogout)}
               className="flex w-full min-h-10 items-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-[#607080] hover:bg-red-50 hover:text-[#C24141] cursor-pointer"
             >
               <LogOut className="h-4 w-4" aria-hidden="true" />
@@ -392,15 +532,12 @@ export function GraduatePortal({
         <div className="flex flex-1 flex-col min-w-0">
           {/* Mobile Top Header */}
           <header className="no-print sticky top-0 z-30 flex items-center justify-between gap-2 border-b border-[#DFE5EB] bg-white/95 px-3 py-2.5 backdrop-blur-sm sm:px-4 lg:hidden">
-            <SaharaBrandMark locale={locale} size="sm" onClick={() => setActiveTab('home')} />
+            <SaharaBrandMark locale={locale} size="sm" onClick={() => navigateToTab('home')} />
             <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
               <LanguageToggle locale={locale} onLocaleChange={onLocaleChange} compact />
               <button
                 type="button"
-                onClick={() => {
-                  setActiveTab('help');
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onClick={() => navigateToTab('help')}
                 aria-current={activeTab === 'help' ? 'page' : undefined}
                 aria-label={t.gradNav.help}
                 className={`inline-flex h-10 sm:min-h-11 items-center gap-1.5 rounded-lg border px-2.5 sm:px-3 py-2 text-xs font-semibold cursor-pointer ${
@@ -414,7 +551,7 @@ export function GraduatePortal({
               </button>
               <button
                 type="button"
-                onClick={onLogout}
+                onClick={() => requestGuardedAction(onLogout)}
                 aria-label={t.common.signOut}
                 className="inline-flex h-10 sm:min-h-11 items-center gap-1.5 rounded-lg border border-[#DFE5EB] bg-white px-2.5 sm:px-3 py-2 text-xs font-semibold text-[#102536] cursor-pointer"
               >
@@ -447,14 +584,14 @@ export function GraduatePortal({
                       <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:gap-3">
                         <button
                           type="button"
-                          onClick={() => setActiveTab('profile')}
+                          onClick={() => navigateToTab('profile')}
                           className="sahara-btn-interactive inline-flex min-h-11 w-full sm:w-auto items-center justify-center rounded-[10px] bg-[#008278] px-5 py-2.5 text-sm font-semibold text-white shadow-2xs hover:bg-[#006B63] transition-colors whitespace-nowrap cursor-pointer"
                         >
                           {g.completeProfileBtn}
                         </button>
                         <button
                           type="button"
-                          onClick={() => setActiveTab('status')}
+                          onClick={() => navigateToTab('status')}
                           className="sahara-btn-interactive inline-flex min-h-11 w-full sm:w-auto items-center justify-center rounded-[10px] border border-[#008278]/40 bg-white px-5 py-2.5 text-sm font-semibold text-[#0D2942] hover:bg-[#E6F7F5] transition-colors whitespace-nowrap cursor-pointer"
                         >
                           {g.updateStatusBtn}
@@ -559,7 +696,7 @@ export function GraduatePortal({
                         </p>
                         <button
                           type="button"
-                          onClick={() => setActiveTab('referrals')}
+                          onClick={() => navigateToTab('referrals')}
                           className="mt-1 inline-flex min-h-10 items-center text-xs font-semibold text-[#008278] hover:text-[#0D2942] hover:underline cursor-pointer"
                         >
                           {g.kpiViewReferrals}
@@ -644,7 +781,7 @@ export function GraduatePortal({
                           ) : (
                             <button
                               type="button"
-                              onClick={() => setActiveTab('resume')}
+                              onClick={() => navigateToTab('resume')}
                               className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center rounded-xl bg-[#008278] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#006B63] cursor-pointer"
                             >
                               {g.previewResumeBtn}
@@ -656,7 +793,7 @@ export function GraduatePortal({
                   </div>
                 )}
 
-                {/* TAB 2: MY PROFILE (Step 5C.2 Comprehensive 9-Section Editor) */}
+                {/* TAB 2: MY PROFILE (Step 5C.2 / 5C.3 Comprehensive 9-Section Editor) */}
                 {activeTab === 'profile' && profile && (
                   <GraduateProfileEditor
                     profile={profile}
@@ -664,10 +801,12 @@ export function GraduatePortal({
                     activeSection={profileSection}
                     onSectionChange={setProfileSection}
                     onProfileUpdated={handleProfileUpdatedFromEditor}
-                    onOpenResume={() => setActiveTab('resume')}
+                    onOpenResume={() => navigateToTab('resume')}
                     onDirtyChange={setProfileDirty}
+                    onUnfinishedEntryChange={setProfileHasUnfinishedEntry}
+                    editorHandleRef={editorHandleRef}
                     locale={locale}
-                    sessionResetKey={`${user.id}:${isDemoSession ? 'demo' : 'live'}`}
+                    sessionResetKey={`${user.id}:${isDemoSession ? 'demo' : 'live'}:${demoVersion}`}
                   />
                 )}
 
@@ -797,7 +936,7 @@ export function GraduatePortal({
                         title={g.referralsEmptyTitle}
                         description={g.referralsEmptyDesc}
                         actionLabel={g.completeProfileBtn}
-                        onAction={() => setActiveTab('profile')}
+                        onAction={() => navigateToTab('profile')}
                       />
                     ) : (
                       <div className="space-y-5">
@@ -883,7 +1022,7 @@ export function GraduatePortal({
                       <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:gap-3">
                         <button
                           type="button"
-                          onClick={() => setActiveTab('profile')}
+                          onClick={() => navigateToTab('profile')}
                           className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#102536] hover:bg-[#F5F7FA] cursor-pointer"
                         >
                           {g.editProfileBtn}
@@ -1174,10 +1313,7 @@ export function GraduatePortal({
               <button
                 key={item.id}
                 type="button"
-                onClick={() => {
-                  setActiveTab(item.id);
-                  window.scrollTo({ top: 0, behavior: 'smooth' });
-                }}
+                onClick={() => navigateToTab(item.id)}
                 aria-current={active ? 'page' : undefined}
                 className={`relative flex min-h-14 flex-col items-center justify-center gap-1 px-1 py-2 text-[11px] font-semibold transition-colors cursor-pointer ${
                   active ? 'text-[#0D2942]' : 'text-[#607080]'
@@ -1208,6 +1344,78 @@ export function GraduatePortal({
           })}
         </div>
       </nav>
+
+      {/* Accessible 3-Choice Unsaved Changes Navigation Guard Dialog (UX-5C-002) */}
+      {pendingNavAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2942]/50 p-4 backdrop-blur-xs"
+          role="presentation"
+          onClick={() => {
+            if (!navGuardSaving) setPendingNavAction(null);
+          }}
+        >
+          <div
+            role="alertdialog"
+            aria-modal="true"
+            aria-labelledby="nav-guard-dialog-title"
+            aria-describedby="nav-guard-dialog-desc"
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-2xl border border-[#DFE5EB] bg-white p-6 shadow-xl space-y-4"
+          >
+            <div className="flex items-start gap-3">
+              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#B45309]" aria-hidden="true" />
+              <div className="min-w-0">
+                <h2 id="nav-guard-dialog-title" className="text-base font-bold text-[#0D2942]">
+                  {pe.navGuardTitle}
+                </h2>
+                <p
+                  id="nav-guard-dialog-desc"
+                  className="mt-1.5 text-sm leading-relaxed text-[#475569]"
+                >
+                  {pe.navGuardBody}
+                </p>
+                {activeTab === 'profile' && profileHasUnfinishedEntry && (
+                  <p className="mt-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#92400E]">
+                    {pe.navGuardFinishEntryFirst}
+                  </p>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-col gap-2 pt-2">
+              <button
+                type="button"
+                disabled={navGuardSaving}
+                onClick={() => setPendingNavAction(null)}
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#0D2942] hover:bg-[#F5F7FA] disabled:opacity-60 cursor-pointer"
+              >
+                {pe.navGuardStayBtn}
+              </button>
+              <button
+                type="button"
+                disabled={
+                  navGuardSaving || (activeTab === 'profile' && profileHasUnfinishedEntry)
+                }
+                onClick={handleNavGuardSaveAndContinue}
+                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#008278] px-4 py-2 text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-50 cursor-pointer"
+              >
+                {navGuardSaving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
+                <span>
+                  {navGuardSaving ? pe.navGuardSavingBtn : pe.navGuardSaveContinueBtn}
+                </span>
+              </button>
+              <button
+                type="button"
+                disabled={navGuardSaving}
+                onClick={handleNavGuardDiscardAndContinue}
+                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#FCA5A5] bg-white px-4 py-2 text-sm font-semibold text-[#C24141] hover:bg-[#FEF2F2] disabled:opacity-60 cursor-pointer"
+              >
+                {pe.navGuardDiscardContinueBtn}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

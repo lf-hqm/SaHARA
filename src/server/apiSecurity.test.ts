@@ -5052,6 +5052,268 @@ test('28. Step 5C.2 (26G): Bilingual EN & BM profileEditor translation parity an
   }
 });
 
+test('29. Step 5C.3 (VAL-5C-001 & VAL-5C-002): Strict CGPA JSON validation rejects coerced/malformed payloads with zero DB mutation and returns exact structured field paths', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+
+  try {
+    const demo = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(demo.status, 200);
+    const token = demo.json.token as string;
+    const gradId = demo.json.profile.id as string;
+
+    // 1. Seed a known valid CGPA pair first (3.75 / 4.00)
+    const validSave = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: { cgpa: 3.75, cgpa_scale: 4 },
+    });
+    assert.equal(validSave.status, 200);
+    assert.equal(validSave.json.extended.cgpa, 3.75);
+    assert.equal(validSave.json.extended.cgpa_scale, 4);
+
+    // 2. Every malformed/coerced CGPA payload MUST return 400 + exact field + ZERO DB mutation
+    const badCgpaPayloads: Array<{ label: string; body: Record<string, unknown>; expectedField: string }> = [
+      { label: 'empty array cgpa', body: { cgpa: [], cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'single-element array cgpa', body: { cgpa: [3.5], cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'object cgpa', body: { cgpa: {}, cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'boolean cgpa', body: { cgpa: true, cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'whitespace string cgpa', body: { cgpa: '   ', cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'hex string cgpa', body: { cgpa: '0x3', cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'binary string cgpa', body: { cgpa: '0b11', cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'octal string cgpa', body: { cgpa: '0o3', cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'scientific string cgpa', body: { cgpa: '1e1', cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'numeric string cgpa rejected on strict JSON API', body: { cgpa: '3.65', cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'more than 2 decimals cgpa', body: { cgpa: 3.655, cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'cgpa exceeding scale', body: { cgpa: 4.2, cgpa_scale: 4 }, expectedField: 'cgpa' },
+      { label: 'partial cgpa_scale array', body: { cgpa_scale: [] }, expectedField: 'cgpa_scale' },
+      { label: 'partial cgpa_scale numeric string', body: { cgpa_scale: '4.0' }, expectedField: 'cgpa_scale' },
+      { label: 'single-member malformed cgpa with null scale', body: { cgpa: [], cgpa_scale: null }, expectedField: 'cgpa' },
+    ];
+
+    for (const tc of badCgpaPayloads) {
+      const res = await apiRequest(`/api/graduates/${gradId}/extended`, {
+        method: 'PATCH',
+        token,
+        body: tc.body,
+      });
+      assert.equal(res.status, 400, `Expected 400 for ${tc.label}, got ${res.status}`);
+      assert.equal(
+        res.json.field,
+        tc.expectedField,
+        `Expected field=${tc.expectedField} for ${tc.label}, got ${String(res.json.field)}`
+      );
+    }
+
+    // Verify ZERO mutation occurred after all rejected requests
+    const afterBad = await apiRequest(`/api/graduates/${gradId}/extended`, { token });
+    assert.equal(afterBad.status, 200);
+    assert.equal(afterBad.json.extended.cgpa, 3.75);
+    assert.equal(afterBad.json.extended.cgpa_scale, 4);
+
+    // 3. Valid zero CGPA (0 / 4.00) and explicit clearing (null / null) succeed
+    const zeroCgpa = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: { cgpa: 0, cgpa_scale: 4 },
+    });
+    assert.equal(zeroCgpa.status, 200);
+    assert.equal(zeroCgpa.json.extended.cgpa, 0);
+    assert.equal(zeroCgpa.json.extended.cgpa_scale, 4);
+
+    const clearCgpa = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: { cgpa: null, cgpa_scale: null },
+    });
+    assert.equal(clearCgpa.status, 200);
+    assert.equal(clearCgpa.json.extended.cgpa, null);
+    assert.equal(clearCgpa.json.extended.cgpa_scale, null);
+
+    // 4. Structured entry validation returns exact indexed `field` paths (VAL-5C-002)
+    const badAddEdu = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: {
+        additional_education: [
+          {
+            id: 'edu-bad-cgpa',
+            institution: 'Politeknik Kota Kinabalu',
+            qualification: 'Diploma',
+            programme: 'IT',
+            start_month: '2021-01',
+            end_month: '2023-06',
+            is_current: false,
+            cgpa: '0x3',
+            cgpa_scale: 4,
+          },
+        ],
+      },
+    });
+    assert.equal(badAddEdu.status, 400);
+    assert.equal(badAddEdu.json.field, 'additional_education[0].cgpa');
+
+    const badWorkDate = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: {
+        work_experiences: [
+          {
+            id: 'w-bad-1',
+            organisation: 'Sabah Energy Lab',
+            position: 'Intern',
+            experience_type: 'internship',
+            start_month: '2025-08',
+            end_month: '2025-01',
+            is_current: false,
+          },
+        ],
+      },
+    });
+    assert.equal(badWorkDate.status, 400);
+    assert.equal(badWorkDate.json.field, 'work_experiences[0].end_month');
+
+    const badProjectUrl = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: {
+        projects: [
+          {
+            id: 'p-bad-1',
+            title: 'Telemetry App',
+            category: 'academic',
+            url: 'javascript:alert(1)',
+          },
+        ],
+      },
+    });
+    assert.equal(badProjectUrl.status, 400);
+    assert.equal(badProjectUrl.json.field, 'projects[0].url');
+
+    const badRefConsent = await apiRequest(`/api/graduates/${gradId}/references`, {
+      method: 'PATCH',
+      token,
+      body: {
+        professional_references: [
+          {
+            id: 'ref-bad-1',
+            name: 'Dr. Test Referee',
+            position: 'Lecturer',
+            organisation: 'UMS',
+            relationship: 'Supervisor',
+            email: 'ref.test@example.invalid',
+            phone: '088-0000101',
+            consent_attested: false,
+          },
+        ],
+      },
+    });
+    assert.equal(badRefConsent.status, 400);
+    assert.equal(badRefConsent.json.field, 'professional_references[0].consent_attested');
+  } finally {
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+  }
+});
+
+test('30. Step 5C.3 (QA-5C-002): Reconciled contract invariants for array limits, consent field names, and exact API response envelopes', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const { STRUCTURED_ARRAY_LIMITS } = await import('../shared/profileContracts.ts');
+
+  // Exact array limits from profileContracts.ts
+  assert.deepEqual(STRUCTURED_ARRAY_LIMITS, {
+    other_links: 3,
+    additional_education: 5,
+    work_experiences: 15,
+    projects: 15,
+    activities_awards: 15,
+    detailed_certifications: 15,
+    professional_references: 3,
+  });
+
+  try {
+    const demo = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(demo.status, 200);
+    const token = demo.json.token as string;
+    const gradId = demo.json.profile.id as string;
+
+    // Exact extended response envelope: { extended }
+    const getExt = await apiRequest(`/api/graduates/${gradId}/extended`, { token });
+    assert.equal(getExt.status, 200);
+    assert.deepEqual(Object.keys(getExt.json), ['extended']);
+
+    const patchExt = await apiRequest(`/api/graduates/${gradId}/extended`, {
+      method: 'PATCH',
+      token,
+      body: { headline: 'QA-5C-002 Contract Check' },
+    });
+    assert.equal(patchExt.status, 200);
+    assert.deepEqual(Object.keys(patchExt.json), ['extended']);
+
+    // Exact references response envelope: { references, updated_at } with consent_attested & server-stamped consent_attested_at
+    const forgedRef = await apiRequest(`/api/graduates/${gradId}/references`, {
+      method: 'PATCH',
+      token,
+      body: {
+        professional_references: [
+          {
+            id: 'ref-contract-forged',
+            name: 'Dr. Contract Referee',
+            position: 'Lecturer',
+            organisation: 'UMS',
+            relationship: 'Supervisor',
+            email: 'contract.ref@example.invalid',
+            phone: '088-0000102',
+            consent_attested: true,
+            consent_attested_at: '1999-01-01T00:00:00.000Z',
+          },
+        ],
+      },
+    });
+    assert.equal(forgedRef.status, 400);
+    assert.equal(forgedRef.json.field, 'professional_references[0].consent_attested_at');
+
+    const patchRef = await apiRequest(`/api/graduates/${gradId}/references`, {
+      method: 'PATCH',
+      token,
+      body: {
+        professional_references: [
+          {
+            id: 'ref-contract-1',
+            name: 'Dr. Contract Referee',
+            position: 'Lecturer',
+            organisation: 'UMS',
+            relationship: 'Supervisor',
+            email: 'contract.ref@example.invalid',
+            phone: '088-0000102',
+            consent_attested: true,
+          },
+        ],
+      },
+    });
+    assert.equal(patchRef.status, 200);
+    assert.deepEqual(Object.keys(patchRef.json).sort(), ['references', 'updated_at']);
+    assert.equal(patchRef.json.references[0].consent_attested, true);
+    assert.equal(typeof patchRef.json.references[0].consent_attested_at, 'string');
+    assert.ok(patchRef.json.references[0].consent_attested_at.length > 0);
+
+    const getRef = await apiRequest(`/api/graduates/${gradId}/references`, { token });
+    assert.equal(getRef.status, 200);
+    assert.deepEqual(Object.keys(getRef.json).sort(), ['references', 'updated_at']);
+  } finally {
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+  }
+});
+
+
 
 
 

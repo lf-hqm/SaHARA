@@ -1156,5 +1156,331 @@ test('Step 5C.2: CGPA NUMERIC(5,2) decimal precision, empty extended defaults, a
   assert.ok(utf8Bytes > asciiBytes);
 });
 
+test('Step 5C.3 (VAL-5C-001): Strict CGPA validation rejects arrays, objects, booleans, whitespace, radix/scientific/malformed strings, and >2 decimals while preserving valid 0, 100 scale, and clearing', () => {
+  // Invalid non-number / coerced values MUST all be rejected
+  const invalidValues: unknown[] = [
+    [],
+    [3.5],
+    [0],
+    {},
+    { valueOf: () => 3.5 },
+    true,
+    false,
+    '   ',
+    '\t\n',
+    ' 3.5',
+    '3.5 ',
+    '0x3',
+    '0X3',
+    '0b11',
+    '0B11',
+    '0o3',
+    '0O3',
+    '1e1',
+    '3.5e0',
+    '+3.5',
+    '.5',
+    '3.',
+    '3.5.0',
+    'abc',
+    Number.NaN,
+    Number.POSITIVE_INFINITY,
+    Number.NEGATIVE_INFINITY,
+    3.123,
+    4.001,
+  ];
+
+  for (const bad of invalidValues) {
+    const cgpaBad = validateCgpaPair(bad, 4.0);
+    assert.equal(cgpaBad.valid, false, `Expected cgpa=${JSON.stringify(bad)} to be rejected`);
+    assert.equal(cgpaBad.field, 'cgpa');
+
+    const scaleBad = validateCgpaPair(3.5, bad);
+    assert.equal(scaleBad.valid, false, `Expected cgpa_scale=${JSON.stringify(bad)} to be rejected`);
+    assert.equal(scaleBad.field, 'cgpa_scale');
+  }
+
+  // Single-member malformed payload fails on the malformed field rather than missing-pair
+  const singleBadArr = validateCgpaPair([], null);
+  assert.equal(singleBadArr.valid, false);
+  assert.equal(singleBadArr.field, 'cgpa');
+
+  const singleBadScale = validateCgpaPair(null, '0x4');
+  assert.equal(singleBadScale.valid, false);
+  assert.equal(singleBadScale.field, 'cgpa_scale');
+
+  // Strict JSON mode rejects numeric strings and empty string (requires finite JSON number | null)
+  assert.equal(validateCgpaPair('3.65', 4.0, '', { allowNumericStrings: false }).valid, false);
+  assert.equal(validateCgpaPair(3.65, '4.0', '', { allowNumericStrings: false }).valid, false);
+  assert.equal(validateCgpaPair('', '', '', { allowNumericStrings: false }).valid, false);
+  assert.equal(validateCgpaPair(3.65, 4.0, '', { allowNumericStrings: false }).valid, true);
+  assert.equal(validateCgpaPair(0, 4.0, '', { allowNumericStrings: false }).valid, true);
+  assert.equal(validateCgpaPair(null, null, '', { allowNumericStrings: false }).valid, true);
+
+  // Additional education strict JSON CGPA validation
+  const addEduBad = validateAdditionalEducation(
+    [
+      {
+        id: 'edu-val-1',
+        institution: 'UMS',
+        qualification: 'Bachelor',
+        programme: 'CS',
+        start_month: '2022-09',
+        end_month: '2026-06',
+        is_current: false,
+        cgpa: [] as unknown as number,
+        cgpa_scale: 4.0,
+      },
+    ],
+    { strictJsonNumbers: true }
+  );
+  assert.equal(addEduBad.valid, false);
+  assert.equal(addEduBad.field, 'additional_education[0].cgpa');
+
+  const addEduStringRejected = validateAdditionalEducation(
+    [
+      {
+        id: 'edu-val-2',
+        institution: 'UMS',
+        qualification: 'Bachelor',
+        programme: 'CS',
+        start_month: '2022-09',
+        end_month: '2026-06',
+        is_current: false,
+        cgpa: '3.75' as unknown as number,
+        cgpa_scale: 4.0,
+      },
+    ],
+    { strictJsonNumbers: true }
+  );
+  assert.equal(addEduStringRejected.valid, false);
+  assert.equal(addEduStringRejected.field, 'additional_education[0].cgpa');
+
+  // Valid edge cases preserved: 0 / 4.00, 100 / 100, and explicit clearing
+  assert.deepEqual(validateCgpaPair(0, 4), { valid: true, value: { cgpa: 0, cgpa_scale: 4 } });
+  assert.deepEqual(validateCgpaPair(100, 100), {
+    valid: true,
+    value: { cgpa: 100, cgpa_scale: 100 },
+  });
+  assert.deepEqual(validateCgpaPair(null, null), {
+    valid: true,
+    value: { cgpa: null, cgpa_scale: null },
+  });
+});
+
+test('Step 5C.3 (VAL-5C-002): Allowlisted server field path parser maps scalar & indexed structured fields safely and rejects untrusted paths', async () => {
+  const { parseTrustedServerFieldPath } = await import('./profileValidationMap.ts');
+
+  assert.deepEqual(parseTrustedServerFieldPath('cgpa'), {
+    kind: 'scalar',
+    section: 'academic',
+    fieldKey: 'cgpa',
+    elementId: 'prof-cgpa',
+  });
+  assert.deepEqual(parseTrustedServerFieldPath('cgpa_scale'), {
+    kind: 'scalar',
+    section: 'academic',
+    fieldKey: 'cgpa',
+    elementId: 'prof-cgpa-scale',
+  });
+  assert.deepEqual(parseTrustedServerFieldPath('headline'), {
+    kind: 'scalar',
+    section: 'personal',
+    fieldKey: 'headline',
+    elementId: 'prof-headline',
+  });
+  assert.deepEqual(parseTrustedServerFieldPath('academic_stage'), {
+    kind: 'scalar',
+    section: 'academic',
+    fieldKey: null,
+    elementId: 'prof-academic-stage',
+  });
+  assert.deepEqual(parseTrustedServerFieldPath('additional_education[0].cgpa'), {
+    kind: 'structured',
+    section: 'academic',
+    arrayKey: 'additional_education',
+    index: 0,
+    subField: 'cgpa',
+  });
+  assert.deepEqual(parseTrustedServerFieldPath('work_experiences[1].start_month'), {
+    kind: 'structured',
+    section: 'work',
+    arrayKey: 'work_experiences',
+    index: 1,
+    subField: 'start_month',
+  });
+  assert.deepEqual(parseTrustedServerFieldPath('projects[0].url'), {
+    kind: 'structured',
+    section: 'projects',
+    arrayKey: 'projects',
+    index: 0,
+    subField: 'url',
+  });
+  assert.deepEqual(parseTrustedServerFieldPath('professional_references[0].consent_attested'), {
+    kind: 'structured',
+    section: 'references',
+    arrayKey: 'professional_references',
+    index: 0,
+    subField: 'consent_attested',
+  });
+  assert.deepEqual(parseTrustedServerFieldPath('professional_references'), {
+    kind: 'structured',
+    section: 'references',
+    arrayKey: 'professional_references',
+    index: null,
+    subField: null,
+  });
+
+  // Untrusted, injected, prototype, out-of-range, or unknown field paths MUST return null
+  const rejectedPaths: unknown[] = [
+    null,
+    undefined,
+    123,
+    '',
+    '   ',
+    'unknown_field',
+    '__proto__',
+    'constructor',
+    'prototype',
+    'projects[0].__proto__',
+    'projects[-1].url',
+    'projects[50].url',
+    'projects[0].unknown_subfield',
+    'projects[0].url<script>alert(1)</script>',
+    'cgpa; DROP TABLE users',
+    '#prof-cgpa',
+  ];
+  for (const bad of rejectedPaths) {
+    assert.equal(
+      parseTrustedServerFieldPath(bad),
+      null,
+      `Expected untrusted field path ${JSON.stringify(bad)} to return null`
+    );
+  }
+});
+
+test('Step 5C.3 (UX-5C-003): Save lifecycle reconciliation preserves newer concurrent edits while adopting server values for unmodified submitted fields', async () => {
+  const {
+    reconcileCoreDraftAfterSave,
+    reconcileExtendedDraftAfterSave,
+    reconcileReferencesDraftAfterSave,
+  } = await import('./profileSaveLifecycle.ts');
+  const { createEmptyExtendedProfileFields } = await import('./profileFoundation.ts');
+
+  // 1. Core profile concurrent edit preservation
+  const submittedCore = createLegacySampleProfile({
+    full_name: 'Aisyah Binti Rahman',
+    career_summary: 'Submitted summary v1',
+    expected_salary_rm: 3200,
+  });
+  const currentCore = {
+    ...submittedCore,
+    career_summary: 'User kept typing summary v2 while save was pending',
+  };
+  const savedFromServer = {
+    ...submittedCore,
+    completion_score: 96,
+    updated_at: '2026-12-23T10:00:00.000Z',
+  };
+
+  const coreRec = reconcileCoreDraftAfterSave({
+    currentDraft: currentCore,
+    currentSalaryInput: '3500',
+    submittedCore,
+    submittedSalaryInput: '3200',
+    savedFromServer,
+  });
+  assert.equal(coreRec.preservedNewerEdits, true);
+  assert.equal(coreRec.nextDraft.career_summary, 'User kept typing summary v2 while save was pending');
+  assert.equal(coreRec.nextSalaryInput, '3500');
+  assert.equal(coreRec.nextDraft.updated_at, '2026-12-23T10:00:00.000Z');
+
+  // Clean core save adopts server values without flagging newer edits
+  const coreClean = reconcileCoreDraftAfterSave({
+    currentDraft: submittedCore,
+    currentSalaryInput: '3200',
+    submittedCore,
+    submittedSalaryInput: '3200',
+    savedFromServer,
+  });
+  assert.equal(coreClean.preservedNewerEdits, false);
+  assert.equal(coreClean.nextDraft.career_summary, 'Submitted summary v1');
+
+  // 2. Extended profile concurrent edit preservation (Scenario D)
+  const submittedExt = {
+    ...createEmptyExtendedProfileFields(),
+    headline: 'Headline v1',
+    current_location: 'Kota Kinabalu',
+    cgpa: 3.75,
+    cgpa_scale: 4,
+  };
+  const currentExt = {
+    ...submittedExt,
+    current_location: 'Sandakan, Sabah (edited during pending save)',
+  };
+  const savedExtServer = {
+    ...submittedExt,
+    headline: 'Headline v1',
+  };
+
+  const extRec = reconcileExtendedDraftAfterSave({
+    currentDraft: currentExt,
+    currentCgpaInput: '3.75',
+    currentScaleInput: '4',
+    submittedExt,
+    submittedCgpaInput: '3.75',
+    submittedScaleInput: '4',
+    savedFromServer: savedExtServer,
+  });
+  assert.equal(extRec.preservedNewerEdits, true);
+  assert.equal(extRec.nextDraft.headline, 'Headline v1');
+  assert.equal(extRec.nextDraft.current_location, 'Sandakan, Sabah (edited during pending save)');
+
+  // 3. References concurrent edit preservation
+  const refSubmitted = [
+    {
+      id: 'ref-1',
+      name: 'Dr. Submitted Referee',
+      position: 'Lecturer',
+      organisation: 'UMS',
+      relationship: 'Supervisor',
+      email: 'ref1@example.invalid',
+      phone: '',
+      consent_attested: true,
+      consent_attested_at: '',
+    },
+  ];
+  const refServer = [
+    {
+      ...refSubmitted[0],
+      consent_attested_at: '2026-12-23T10:05:00.000Z',
+    },
+  ];
+  const refConcurrent = [
+    ...refSubmitted,
+    {
+      id: 'ref-2',
+      name: 'Dr. Added During Save',
+      position: 'Dean',
+      organisation: 'UMS',
+      relationship: 'Advisor',
+      email: 'ref2@example.invalid',
+      phone: '',
+      consent_attested: true,
+      consent_attested_at: '',
+    },
+  ];
+
+  const refRec = reconcileReferencesDraftAfterSave({
+    currentDraft: refConcurrent,
+    submittedRefs: refSubmitted,
+    savedFromServer: refServer,
+  });
+  assert.equal(refRec.preservedNewerEdits, true);
+  assert.equal(refRec.nextDraft.length, 2);
+  assert.equal(refRec.nextDraft[1].name, 'Dr. Added During Save');
+});
+
+
 
 

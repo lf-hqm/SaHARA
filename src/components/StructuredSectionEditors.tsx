@@ -1,5 +1,6 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   Check,
   ExternalLink,
   Loader2,
@@ -30,13 +31,14 @@ import {
 } from '../shared/profileContracts';
 import { containsSensitiveIdData, validatePortfolioUrl } from '../shared/logic';
 import { validateCgpaPair } from '../shared/profileFoundation';
+import type { StructuredExternalError } from '../shared/profileValidationMap';
 import {
   TRANSLATIONS,
   formatLocalizedDate,
   interpolate,
   type Locale,
 } from '../shared/i18n';
-import { ErrorAlert, InlineFieldError, SuccessBanner } from './SharedUI';
+import { ErrorAlert, InlineFieldError, SuccessBanner, focusFieldById } from './SharedUI';
 import {
   ConfirmRemoveDialog,
   MonthYearPicker,
@@ -45,11 +47,20 @@ import {
   formatYearMonthDisplay,
 } from './ProfileFormControls';
 
+export interface StructuredDraftState {
+  open: boolean;
+  dirty: boolean;
+}
+
 const SIMPLE_EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
 function isSafeHttpUrl(url: string): boolean {
   const trimmed = url.trim();
   return /^https?:\/\//i.test(trimmed);
+}
+
+function stableJson(value: unknown): string {
+  return JSON.stringify(value);
 }
 
 // ---------------------------------------------------------------------------
@@ -61,13 +72,32 @@ interface AdditionalEducationEditorProps {
   onChange: (next: AdditionalEducationEntry[]) => void;
   locale: Locale;
   sectionError?: string;
+  onDraftStateChange?: (state: StructuredDraftState) => void;
+  discardSignal?: number;
+  externalError?: StructuredExternalError | null;
+  unfinishedNotice?: string;
 }
+
+const EDU_FIELD_ELEMENT_IDS: Record<string, string> = {
+  institution: 'edu-inst',
+  qualification: 'edu-qual',
+  programme: 'edu-prog',
+  start_month: 'edu-start-month',
+  end_month: 'edu-end-month',
+  cgpa: 'edu-cgpa',
+  cgpa_scale: 'edu-scale',
+  academic_honours: 'edu-honours',
+};
 
 export const AdditionalEducationEditor: React.FC<AdditionalEducationEditorProps> = ({
   entries,
   onChange,
   locale,
   sectionError,
+  onDraftStateChange,
+  discardSignal = 0,
+  externalError = null,
+  unfinishedNotice = '',
 }) => {
   const pe = TRANSLATIONS[locale].profileEditor;
   const maxEntries = STRUCTURED_ARRAY_LIMITS.additional_education;
@@ -77,13 +107,78 @@ export const AdditionalEducationEditor: React.FC<AdditionalEducationEditorProps>
   const [cgpaInput, setCgpaInput] = useState('');
   const [scaleInput, setScaleInput] = useState('');
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [externalCardError, setExternalCardError] = useState('');
   const [pendingRemove, setPendingRemove] = useState<AdditionalEducationEntry | null>(null);
+
+  const initialSnapshotRef = useRef<string>('');
+  const lastDiscardSignalRef = useRef<number>(discardSignal);
+  const lastExternalErrorIdRef = useRef<number>(0);
+
+  const isDraftDirty =
+    form !== null &&
+    stableJson({ form, cgpaInput, scaleInput }) !== initialSnapshotRef.current;
+
+  useEffect(() => {
+    onDraftStateChange?.({ open: form !== null, dirty: isDraftDirty });
+  }, [form, isDraftDirty, onDraftStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onDraftStateChange?.({ open: false, dirty: false });
+    };
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (discardSignal !== lastDiscardSignalRef.current) {
+      lastDiscardSignalRef.current = discardSignal;
+      setEditingId(null);
+      setForm(null);
+      setCgpaInput('');
+      setScaleInput('');
+      setFieldErrors({});
+      setExternalCardError('');
+    }
+  }, [discardSignal]);
+
+  useEffect(() => {
+    if (!externalError || externalError.triggerId === lastExternalErrorIdRef.current) return;
+    lastExternalErrorIdRef.current = externalError.triggerId;
+    if (externalError.index !== null && entries[externalError.index]) {
+      const targetItem = entries[externalError.index];
+      const mappedField =
+        externalError.field === 'cgpa_scale'
+          ? 'cgpa'
+          : externalError.field || 'institution';
+      if (!form || form.id !== targetItem.id) {
+        const cloned: AdditionalEducationEntry = {
+          ...targetItem,
+          relevant_coursework: [...targetItem.relevant_coursework],
+        };
+        const nextCgpa = targetItem.cgpa !== null ? String(targetItem.cgpa) : '';
+        const nextScale = targetItem.cgpa_scale !== null ? String(targetItem.cgpa_scale) : '';
+        initialSnapshotRef.current = stableJson({
+          form: cloned,
+          cgpaInput: nextCgpa,
+          scaleInput: nextScale,
+        });
+        setEditingId(targetItem.id);
+        setForm(cloned);
+        setCgpaInput(nextCgpa);
+        setScaleInput(nextScale);
+      }
+      setFieldErrors({ [mappedField]: externalError.message });
+      setExternalCardError('');
+      const elId = EDU_FIELD_ELEMENT_IDS[externalError.field || ''] || 'edu-inst';
+      window.setTimeout(() => focusFieldById(elId), 60);
+    } else {
+      setExternalCardError(externalError.message);
+    }
+  }, [externalError, entries, form]);
 
   function openNew() {
     if (entries.length >= maxEntries) return;
     const id = createStableEntryId('edu');
-    setEditingId(id);
-    setForm({
+    const blank: AdditionalEducationEntry = {
       id,
       institution: '',
       qualification: '',
@@ -95,27 +190,43 @@ export const AdditionalEducationEditor: React.FC<AdditionalEducationEditorProps>
       cgpa_scale: null,
       relevant_coursework: [],
       academic_honours: '',
-    });
+    };
+    initialSnapshotRef.current = stableJson({ form: blank, cgpaInput: '', scaleInput: '' });
+    setEditingId(id);
+    setForm(blank);
     setCgpaInput('');
     setScaleInput('');
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function openEdit(item: AdditionalEducationEntry) {
-    setEditingId(item.id);
-    setForm({
+    const cloned: AdditionalEducationEntry = {
       ...item,
       relevant_coursework: [...item.relevant_coursework],
+    };
+    const nextCgpa = item.cgpa !== null ? String(item.cgpa) : '';
+    const nextScale = item.cgpa_scale !== null ? String(item.cgpa_scale) : '';
+    initialSnapshotRef.current = stableJson({
+      form: cloned,
+      cgpaInput: nextCgpa,
+      scaleInput: nextScale,
     });
-    setCgpaInput(item.cgpa !== null ? String(item.cgpa) : '');
-    setScaleInput(item.cgpa_scale !== null ? String(item.cgpa_scale) : '');
+    setEditingId(item.id);
+    setForm(cloned);
+    setCgpaInput(nextCgpa);
+    setScaleInput(nextScale);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function closeForm() {
     setEditingId(null);
     setForm(null);
+    setCgpaInput('');
+    setScaleInput('');
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function commitEntry() {
@@ -158,8 +269,8 @@ export const AdditionalEducationEditor: React.FC<AdditionalEducationEditorProps>
     }
 
     const cgpaCheck = validateCgpaPair(
-      cgpaInput.trim() === '' ? null : cgpaInput.trim(),
-      scaleInput.trim() === '' ? null : scaleInput.trim()
+      cgpaInput === '' ? null : cgpaInput.trim() === '' ? cgpaInput : cgpaInput.trim(),
+      scaleInput === '' ? null : scaleInput.trim() === '' ? scaleInput : scaleInput.trim()
     );
     if (!cgpaCheck.valid) {
       if (cgpaCheck.error?.includes('decimal')) errs.cgpa = pe.errCgpaDecimalPrecision;
@@ -224,10 +335,24 @@ export const AdditionalEducationEditor: React.FC<AdditionalEducationEditorProps>
           {interpolate(pe.limitReachedHint, { max: maxEntries })}
         </p>
       )}
-      {sectionError && <InlineFieldError id="add-edu-section-error" message={sectionError} />}
+      {(sectionError || externalCardError) && (
+        <InlineFieldError id="add-edu-section-error" message={sectionError || externalCardError} />
+      )}
 
       {form && (
-        <div className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4">
+        <div
+          id="edu-entry-form"
+          className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4"
+        >
+          {unfinishedNotice && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{unfinishedNotice}</span>
+            </div>
+          )}
           <h4 className="text-sm font-bold text-[#0D2942]">
             {entries.some((e) => e.id === editingId) ? pe.editEducationTitle : pe.newEducationTitle}
           </h4>
@@ -356,11 +481,8 @@ export const AdditionalEducationEditor: React.FC<AdditionalEducationEditorProps>
               </label>
               <input
                 id="edu-cgpa"
-                type="number"
+                type="text"
                 inputMode="decimal"
-                step="0.01"
-                min={0}
-                max={100}
                 value={cgpaInput}
                 aria-invalid={Boolean(fieldErrors.cgpa) || undefined}
                 aria-describedby={fieldErrors.cgpa ? 'edu-cgpa-err' : undefined}
@@ -380,11 +502,8 @@ export const AdditionalEducationEditor: React.FC<AdditionalEducationEditorProps>
               </label>
               <input
                 id="edu-scale"
-                type="number"
+                type="text"
                 inputMode="decimal"
-                step="0.01"
-                min={0.01}
-                max={100}
                 value={scaleInput}
                 aria-invalid={Boolean(fieldErrors.cgpa) || undefined}
                 aria-describedby={fieldErrors.cgpa ? 'edu-cgpa-err' : undefined}
@@ -439,6 +558,7 @@ export const AdditionalEducationEditor: React.FC<AdditionalEducationEditorProps>
             <InlineFieldError id="edu-honours-err" message={fieldErrors.academic_honours} />
           </div>
 
+          <p className="text-xs text-[#607080]">{pe.structuredDraftWorkflowHint}</p>
           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
             <button
               type="button"
@@ -549,13 +669,32 @@ interface WorkExperienceEditorProps {
   onChange: (next: WorkExperienceEntry[]) => void;
   locale: Locale;
   sectionError?: string;
+  onDraftStateChange?: (state: StructuredDraftState) => void;
+  discardSignal?: number;
+  externalError?: StructuredExternalError | null;
+  unfinishedNotice?: string;
 }
+
+const WORK_FIELD_ELEMENT_IDS: Record<string, string> = {
+  organisation: 'work-org',
+  position: 'work-pos',
+  experience_type: 'work-type',
+  location: 'work-loc',
+  start_month: 'work-start-month',
+  end_month: 'work-end-month',
+  description: 'work-desc',
+  highlights: 'work-highlights',
+};
 
 export const WorkExperienceEditor: React.FC<WorkExperienceEditorProps> = ({
   entries,
   onChange,
   locale,
   sectionError,
+  onDraftStateChange,
+  discardSignal = 0,
+  externalError = null,
+  unfinishedNotice = '',
 }) => {
   const pe = TRANSLATIONS[locale].profileEditor;
   const maxEntries = STRUCTURED_ARRAY_LIMITS.work_experiences;
@@ -563,13 +702,60 @@ export const WorkExperienceEditor: React.FC<WorkExperienceEditorProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<WorkExperienceEntry | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [externalCardError, setExternalCardError] = useState('');
   const [pendingRemove, setPendingRemove] = useState<WorkExperienceEntry | null>(null);
+
+  const initialSnapshotRef = useRef<string>('');
+  const lastDiscardSignalRef = useRef<number>(discardSignal);
+  const lastExternalErrorIdRef = useRef<number>(0);
+
+  const isDraftDirty = form !== null && stableJson(form) !== initialSnapshotRef.current;
+
+  useEffect(() => {
+    onDraftStateChange?.({ open: form !== null, dirty: isDraftDirty });
+  }, [form, isDraftDirty, onDraftStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onDraftStateChange?.({ open: false, dirty: false });
+    };
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (discardSignal !== lastDiscardSignalRef.current) {
+      lastDiscardSignalRef.current = discardSignal;
+      setEditingId(null);
+      setForm(null);
+      setFieldErrors({});
+      setExternalCardError('');
+    }
+  }, [discardSignal]);
+
+  useEffect(() => {
+    if (!externalError || externalError.triggerId === lastExternalErrorIdRef.current) return;
+    lastExternalErrorIdRef.current = externalError.triggerId;
+    if (externalError.index !== null && entries[externalError.index]) {
+      const targetItem = entries[externalError.index];
+      const mappedField = externalError.field || 'organisation';
+      if (!form || form.id !== targetItem.id) {
+        const cloned: WorkExperienceEntry = { ...targetItem, highlights: [...targetItem.highlights] };
+        initialSnapshotRef.current = stableJson(cloned);
+        setEditingId(targetItem.id);
+        setForm(cloned);
+      }
+      setFieldErrors({ [mappedField]: externalError.message });
+      setExternalCardError('');
+      const elId = WORK_FIELD_ELEMENT_IDS[mappedField] || 'work-org';
+      window.setTimeout(() => focusFieldById(elId), 60);
+    } else {
+      setExternalCardError(externalError.message);
+    }
+  }, [externalError, entries, form]);
 
   function openNew() {
     if (entries.length >= maxEntries) return;
     const id = createStableEntryId('exp');
-    setEditingId(id);
-    setForm({
+    const blank: WorkExperienceEntry = {
       id,
       organisation: '',
       position: '',
@@ -580,20 +766,28 @@ export const WorkExperienceEditor: React.FC<WorkExperienceEditorProps> = ({
       is_current: false,
       description: '',
       highlights: [],
-    });
+    };
+    initialSnapshotRef.current = stableJson(blank);
+    setEditingId(id);
+    setForm(blank);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function openEdit(item: WorkExperienceEntry) {
+    const cloned: WorkExperienceEntry = { ...item, highlights: [...item.highlights] };
+    initialSnapshotRef.current = stableJson(cloned);
     setEditingId(item.id);
-    setForm({ ...item, highlights: [...item.highlights] });
+    setForm(cloned);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function closeForm() {
     setEditingId(null);
     setForm(null);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function commitEntry() {
@@ -680,10 +874,24 @@ export const WorkExperienceEditor: React.FC<WorkExperienceEditorProps> = ({
           {interpolate(pe.limitReachedHint, { max: maxEntries })}
         </p>
       )}
-      {sectionError && <InlineFieldError id="work-section-error" message={sectionError} />}
+      {(sectionError || externalCardError) && (
+        <InlineFieldError id="work-section-error" message={sectionError || externalCardError} />
+      )}
 
       {form && (
-        <div className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4">
+        <div
+          id="work-entry-form"
+          className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4"
+        >
+          {unfinishedNotice && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{unfinishedNotice}</span>
+            </div>
+          )}
           <h4 className="text-sm font-bold text-[#0D2942]">
             {entries.some((e) => e.id === editingId) ? pe.editWorkTitle : pe.newWorkTitle}
           </h4>
@@ -856,6 +1064,7 @@ export const WorkExperienceEditor: React.FC<WorkExperienceEditorProps> = ({
             locale={locale}
           />
 
+          <p className="text-xs text-[#607080]">{pe.structuredDraftWorkflowHint}</p>
           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
             <button
               type="button"
@@ -967,13 +1176,33 @@ interface ProjectsEditorProps {
   onChange: (next: ProjectEntry[]) => void;
   locale: Locale;
   sectionError?: string;
+  onDraftStateChange?: (state: StructuredDraftState) => void;
+  discardSignal?: number;
+  externalError?: StructuredExternalError | null;
+  unfinishedNotice?: string;
 }
+
+const PROJECT_FIELD_ELEMENT_IDS: Record<string, string> = {
+  title: 'proj-title',
+  category: 'proj-cat',
+  role: 'proj-role',
+  start_month: 'proj-start-month',
+  end_month: 'proj-end-month',
+  description: 'proj-desc',
+  technologies: 'proj-tech',
+  highlights: 'proj-highlights',
+  url: 'proj-url',
+};
 
 export const ProjectsEditor: React.FC<ProjectsEditorProps> = ({
   entries,
   onChange,
   locale,
   sectionError,
+  onDraftStateChange,
+  discardSignal = 0,
+  externalError = null,
+  unfinishedNotice = '',
 }) => {
   const pe = TRANSLATIONS[locale].profileEditor;
   const maxEntries = STRUCTURED_ARRAY_LIMITS.projects;
@@ -981,13 +1210,64 @@ export const ProjectsEditor: React.FC<ProjectsEditorProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<ProjectEntry | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [externalCardError, setExternalCardError] = useState('');
   const [pendingRemove, setPendingRemove] = useState<ProjectEntry | null>(null);
+
+  const initialSnapshotRef = useRef<string>('');
+  const lastDiscardSignalRef = useRef<number>(discardSignal);
+  const lastExternalErrorIdRef = useRef<number>(0);
+
+  const isDraftDirty = form !== null && stableJson(form) !== initialSnapshotRef.current;
+
+  useEffect(() => {
+    onDraftStateChange?.({ open: form !== null, dirty: isDraftDirty });
+  }, [form, isDraftDirty, onDraftStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onDraftStateChange?.({ open: false, dirty: false });
+    };
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (discardSignal !== lastDiscardSignalRef.current) {
+      lastDiscardSignalRef.current = discardSignal;
+      setEditingId(null);
+      setForm(null);
+      setFieldErrors({});
+      setExternalCardError('');
+    }
+  }, [discardSignal]);
+
+  useEffect(() => {
+    if (!externalError || externalError.triggerId === lastExternalErrorIdRef.current) return;
+    lastExternalErrorIdRef.current = externalError.triggerId;
+    if (externalError.index !== null && entries[externalError.index]) {
+      const targetItem = entries[externalError.index];
+      const mappedField = externalError.field || 'title';
+      if (!form || form.id !== targetItem.id) {
+        const cloned: ProjectEntry = {
+          ...targetItem,
+          technologies: [...targetItem.technologies],
+          highlights: [...targetItem.highlights],
+        };
+        initialSnapshotRef.current = stableJson(cloned);
+        setEditingId(targetItem.id);
+        setForm(cloned);
+      }
+      setFieldErrors({ [mappedField]: externalError.message });
+      setExternalCardError('');
+      const elId = PROJECT_FIELD_ELEMENT_IDS[mappedField] || 'proj-title';
+      window.setTimeout(() => focusFieldById(elId), 60);
+    } else {
+      setExternalCardError(externalError.message);
+    }
+  }, [externalError, entries, form]);
 
   function openNew() {
     if (entries.length >= maxEntries) return;
     const id = createStableEntryId('proj');
-    setEditingId(id);
-    setForm({
+    const blank: ProjectEntry = {
       id,
       title: '',
       role: '',
@@ -999,24 +1279,32 @@ export const ProjectsEditor: React.FC<ProjectsEditorProps> = ({
       technologies: [],
       url: '',
       highlights: [],
-    });
+    };
+    initialSnapshotRef.current = stableJson(blank);
+    setEditingId(id);
+    setForm(blank);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function openEdit(item: ProjectEntry) {
-    setEditingId(item.id);
-    setForm({
+    const cloned: ProjectEntry = {
       ...item,
       technologies: [...item.technologies],
       highlights: [...item.highlights],
-    });
+    };
+    initialSnapshotRef.current = stableJson(cloned);
+    setEditingId(item.id);
+    setForm(cloned);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function closeForm() {
     setEditingId(null);
     setForm(null);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function commitEntry() {
@@ -1103,10 +1391,24 @@ export const ProjectsEditor: React.FC<ProjectsEditorProps> = ({
           {interpolate(pe.limitReachedHint, { max: maxEntries })}
         </p>
       )}
-      {sectionError && <InlineFieldError id="proj-section-error" message={sectionError} />}
+      {(sectionError || externalCardError) && (
+        <InlineFieldError id="proj-section-error" message={sectionError || externalCardError} />
+      )}
 
       {form && (
-        <div className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4">
+        <div
+          id="proj-entry-form"
+          className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4"
+        >
+          {unfinishedNotice && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{unfinishedNotice}</span>
+            </div>
+          )}
           <h4 className="text-sm font-bold text-[#0D2942]">
             {entries.some((e) => e.id === editingId) ? pe.editProjectTitle : pe.newProjectTitle}
           </h4>
@@ -1281,6 +1583,7 @@ export const ProjectsEditor: React.FC<ProjectsEditorProps> = ({
             <InlineFieldError id="proj-url-err" message={fieldErrors.url} />
           </div>
 
+          <p className="text-xs text-[#607080]">{pe.structuredDraftWorkflowHint}</p>
           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
             <button
               type="button"
@@ -1409,13 +1712,32 @@ interface ActivitiesAwardsEditorProps {
   onChange: (next: ActivityAwardEntry[]) => void;
   locale: Locale;
   sectionError?: string;
+  onDraftStateChange?: (state: StructuredDraftState) => void;
+  discardSignal?: number;
+  externalError?: StructuredExternalError | null;
+  unfinishedNotice?: string;
 }
+
+const ACTIVITY_FIELD_ELEMENT_IDS: Record<string, string> = {
+  title: 'act-title',
+  category: 'act-cat',
+  organisation: 'act-org',
+  role: 'act-role',
+  achievement: 'act-ach',
+  start_month: 'act-start-month',
+  end_month: 'act-end-month',
+  description: 'act-desc',
+};
 
 export const ActivitiesAwardsEditor: React.FC<ActivitiesAwardsEditorProps> = ({
   entries,
   onChange,
   locale,
   sectionError,
+  onDraftStateChange,
+  discardSignal = 0,
+  externalError = null,
+  unfinishedNotice = '',
 }) => {
   const pe = TRANSLATIONS[locale].profileEditor;
   const maxEntries = STRUCTURED_ARRAY_LIMITS.activities_awards;
@@ -1423,13 +1745,60 @@ export const ActivitiesAwardsEditor: React.FC<ActivitiesAwardsEditorProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<ActivityAwardEntry | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [externalCardError, setExternalCardError] = useState('');
   const [pendingRemove, setPendingRemove] = useState<ActivityAwardEntry | null>(null);
+
+  const initialSnapshotRef = useRef<string>('');
+  const lastDiscardSignalRef = useRef<number>(discardSignal);
+  const lastExternalErrorIdRef = useRef<number>(0);
+
+  const isDraftDirty = form !== null && stableJson(form) !== initialSnapshotRef.current;
+
+  useEffect(() => {
+    onDraftStateChange?.({ open: form !== null, dirty: isDraftDirty });
+  }, [form, isDraftDirty, onDraftStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onDraftStateChange?.({ open: false, dirty: false });
+    };
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (discardSignal !== lastDiscardSignalRef.current) {
+      lastDiscardSignalRef.current = discardSignal;
+      setEditingId(null);
+      setForm(null);
+      setFieldErrors({});
+      setExternalCardError('');
+    }
+  }, [discardSignal]);
+
+  useEffect(() => {
+    if (!externalError || externalError.triggerId === lastExternalErrorIdRef.current) return;
+    lastExternalErrorIdRef.current = externalError.triggerId;
+    if (externalError.index !== null && entries[externalError.index]) {
+      const targetItem = entries[externalError.index];
+      const mappedField = externalError.field || 'title';
+      if (!form || form.id !== targetItem.id) {
+        const cloned: ActivityAwardEntry = { ...targetItem };
+        initialSnapshotRef.current = stableJson(cloned);
+        setEditingId(targetItem.id);
+        setForm(cloned);
+      }
+      setFieldErrors({ [mappedField]: externalError.message });
+      setExternalCardError('');
+      const elId = ACTIVITY_FIELD_ELEMENT_IDS[mappedField] || 'act-title';
+      window.setTimeout(() => focusFieldById(elId), 60);
+    } else {
+      setExternalCardError(externalError.message);
+    }
+  }, [externalError, entries, form]);
 
   function openNew() {
     if (entries.length >= maxEntries) return;
     const id = createStableEntryId('act');
-    setEditingId(id);
-    setForm({
+    const blank: ActivityAwardEntry = {
       id,
       title: '',
       category: 'leadership',
@@ -1440,20 +1809,28 @@ export const ActivitiesAwardsEditor: React.FC<ActivitiesAwardsEditorProps> = ({
       is_ongoing: false,
       description: '',
       achievement: '',
-    });
+    };
+    initialSnapshotRef.current = stableJson(blank);
+    setEditingId(id);
+    setForm(blank);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function openEdit(item: ActivityAwardEntry) {
+    const cloned: ActivityAwardEntry = { ...item };
+    initialSnapshotRef.current = stableJson(cloned);
     setEditingId(item.id);
-    setForm({ ...item });
+    setForm(cloned);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function closeForm() {
     setEditingId(null);
     setForm(null);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function commitEntry() {
@@ -1527,10 +1904,24 @@ export const ActivitiesAwardsEditor: React.FC<ActivitiesAwardsEditorProps> = ({
           {interpolate(pe.limitReachedHint, { max: maxEntries })}
         </p>
       )}
-      {sectionError && <InlineFieldError id="act-section-error" message={sectionError} />}
+      {(sectionError || externalCardError) && (
+        <InlineFieldError id="act-section-error" message={sectionError || externalCardError} />
+      )}
 
       {form && (
-        <div className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4">
+        <div
+          id="act-entry-form"
+          className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4"
+        >
+          {unfinishedNotice && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{unfinishedNotice}</span>
+            </div>
+          )}
           <h4 className="text-sm font-bold text-[#0D2942]">
             {entries.some((e) => e.id === editingId) ? pe.editActivityTitle : pe.newActivityTitle}
           </h4>
@@ -1689,6 +2080,7 @@ export const ActivitiesAwardsEditor: React.FC<ActivitiesAwardsEditorProps> = ({
             <InlineFieldError id="act-desc-err" message={fieldErrors.description} />
           </div>
 
+          <p className="text-xs text-[#607080]">{pe.structuredDraftWorkflowHint}</p>
           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
             <button
               type="button"
@@ -1800,13 +2192,30 @@ interface DetailedCertificationsEditorProps {
   onChange: (next: DetailedCertificationEntry[]) => void;
   locale: Locale;
   sectionError?: string;
+  onDraftStateChange?: (state: StructuredDraftState) => void;
+  discardSignal?: number;
+  externalError?: StructuredExternalError | null;
+  unfinishedNotice?: string;
 }
+
+const CERT_FIELD_ELEMENT_IDS: Record<string, string> = {
+  name: 'cert-name',
+  issuer: 'cert-issuer',
+  issue_month: 'cert-issue-month',
+  expiry_month: 'cert-expiry-month',
+  credential_id: 'cert-cred-id',
+  credential_url: 'cert-cred-url',
+};
 
 export const DetailedCertificationsEditor: React.FC<DetailedCertificationsEditorProps> = ({
   entries,
   onChange,
   locale,
   sectionError,
+  onDraftStateChange,
+  discardSignal = 0,
+  externalError = null,
+  unfinishedNotice = '',
 }) => {
   const pe = TRANSLATIONS[locale].profileEditor;
   const maxEntries = STRUCTURED_ARRAY_LIMITS.detailed_certifications;
@@ -1814,13 +2223,60 @@ export const DetailedCertificationsEditor: React.FC<DetailedCertificationsEditor
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<DetailedCertificationEntry | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [externalCardError, setExternalCardError] = useState('');
   const [pendingRemove, setPendingRemove] = useState<DetailedCertificationEntry | null>(null);
+
+  const initialSnapshotRef = useRef<string>('');
+  const lastDiscardSignalRef = useRef<number>(discardSignal);
+  const lastExternalErrorIdRef = useRef<number>(0);
+
+  const isDraftDirty = form !== null && stableJson(form) !== initialSnapshotRef.current;
+
+  useEffect(() => {
+    onDraftStateChange?.({ open: form !== null, dirty: isDraftDirty });
+  }, [form, isDraftDirty, onDraftStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onDraftStateChange?.({ open: false, dirty: false });
+    };
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (discardSignal !== lastDiscardSignalRef.current) {
+      lastDiscardSignalRef.current = discardSignal;
+      setEditingId(null);
+      setForm(null);
+      setFieldErrors({});
+      setExternalCardError('');
+    }
+  }, [discardSignal]);
+
+  useEffect(() => {
+    if (!externalError || externalError.triggerId === lastExternalErrorIdRef.current) return;
+    lastExternalErrorIdRef.current = externalError.triggerId;
+    if (externalError.index !== null && entries[externalError.index]) {
+      const targetItem = entries[externalError.index];
+      const mappedField = externalError.field || 'name';
+      if (!form || form.id !== targetItem.id) {
+        const cloned: DetailedCertificationEntry = { ...targetItem };
+        initialSnapshotRef.current = stableJson(cloned);
+        setEditingId(targetItem.id);
+        setForm(cloned);
+      }
+      setFieldErrors({ [mappedField]: externalError.message });
+      setExternalCardError('');
+      const elId = CERT_FIELD_ELEMENT_IDS[mappedField] || 'cert-name';
+      window.setTimeout(() => focusFieldById(elId), 60);
+    } else {
+      setExternalCardError(externalError.message);
+    }
+  }, [externalError, entries, form]);
 
   function openNew() {
     if (entries.length >= maxEntries) return;
     const id = createStableEntryId('cert');
-    setEditingId(id);
-    setForm({
+    const blank: DetailedCertificationEntry = {
       id,
       name: '',
       issuer: '',
@@ -1828,20 +2284,28 @@ export const DetailedCertificationsEditor: React.FC<DetailedCertificationsEditor
       expiry_month: null,
       credential_id: '',
       credential_url: '',
-    });
+    };
+    initialSnapshotRef.current = stableJson(blank);
+    setEditingId(id);
+    setForm(blank);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function openEdit(item: DetailedCertificationEntry) {
+    const cloned: DetailedCertificationEntry = { ...item };
+    initialSnapshotRef.current = stableJson(cloned);
     setEditingId(item.id);
-    setForm({ ...item });
+    setForm(cloned);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function closeForm() {
     setEditingId(null);
     setForm(null);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function commitEntry() {
@@ -1933,10 +2397,24 @@ export const DetailedCertificationsEditor: React.FC<DetailedCertificationsEditor
           {interpolate(pe.limitReachedHint, { max: maxEntries })}
         </p>
       )}
-      {sectionError && <InlineFieldError id="cert-section-error" message={sectionError} />}
+      {(sectionError || externalCardError) && (
+        <InlineFieldError id="cert-section-error" message={sectionError || externalCardError} />
+      )}
 
       {form && (
-        <div className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4">
+        <div
+          id="cert-entry-form"
+          className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4"
+        >
+          {unfinishedNotice && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{unfinishedNotice}</span>
+            </div>
+          )}
           <h4 className="text-sm font-bold text-[#0D2942]">
             {entries.some((e) => e.id === editingId) ? pe.editCertTitle : pe.newCertTitle}
           </h4>
@@ -2056,6 +2534,7 @@ export const DetailedCertificationsEditor: React.FC<DetailedCertificationsEditor
             </div>
           </div>
 
+          <p className="text-xs text-[#607080]">{pe.structuredDraftWorkflowHint}</p>
           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
             <button
               type="button"
@@ -2157,13 +2636,26 @@ interface OtherLinksEditorProps {
   onChange: (next: OtherProfessionalLink[]) => void;
   locale: Locale;
   sectionError?: string;
+  onDraftStateChange?: (state: StructuredDraftState) => void;
+  discardSignal?: number;
+  externalError?: StructuredExternalError | null;
+  unfinishedNotice?: string;
 }
+
+const OTHER_LINK_FIELD_ELEMENT_IDS: Record<string, string> = {
+  label: 'other-link-label',
+  url: 'other-link-url',
+};
 
 export const OtherLinksEditor: React.FC<OtherLinksEditorProps> = ({
   entries,
   onChange,
   locale,
   sectionError,
+  onDraftStateChange,
+  discardSignal = 0,
+  externalError = null,
+  unfinishedNotice = '',
 }) => {
   const pe = TRANSLATIONS[locale].profileEditor;
   const maxEntries = STRUCTURED_ARRAY_LIMITS.other_links;
@@ -2171,26 +2663,81 @@ export const OtherLinksEditor: React.FC<OtherLinksEditorProps> = ({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<OtherProfessionalLink | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [externalCardError, setExternalCardError] = useState('');
   const [pendingRemove, setPendingRemove] = useState<OtherProfessionalLink | null>(null);
+
+  const initialSnapshotRef = useRef<string>('');
+  const lastDiscardSignalRef = useRef<number>(discardSignal);
+  const lastExternalErrorIdRef = useRef<number>(0);
+
+  const isDraftDirty = form !== null && stableJson(form) !== initialSnapshotRef.current;
+
+  useEffect(() => {
+    onDraftStateChange?.({ open: form !== null, dirty: isDraftDirty });
+  }, [form, isDraftDirty, onDraftStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onDraftStateChange?.({ open: false, dirty: false });
+    };
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (discardSignal !== lastDiscardSignalRef.current) {
+      lastDiscardSignalRef.current = discardSignal;
+      setEditingId(null);
+      setForm(null);
+      setFieldErrors({});
+      setExternalCardError('');
+    }
+  }, [discardSignal]);
+
+  useEffect(() => {
+    if (!externalError || externalError.triggerId === lastExternalErrorIdRef.current) return;
+    lastExternalErrorIdRef.current = externalError.triggerId;
+    if (externalError.index !== null && entries[externalError.index]) {
+      const targetItem = entries[externalError.index];
+      const mappedField = externalError.field || 'url';
+      if (!form || form.id !== targetItem.id) {
+        const cloned: OtherProfessionalLink = { ...targetItem };
+        initialSnapshotRef.current = stableJson(cloned);
+        setEditingId(targetItem.id);
+        setForm(cloned);
+      }
+      setFieldErrors({ [mappedField]: externalError.message });
+      setExternalCardError('');
+      const elId = OTHER_LINK_FIELD_ELEMENT_IDS[mappedField] || 'other-link-url';
+      window.setTimeout(() => focusFieldById(elId), 60);
+    } else {
+      setExternalCardError(externalError.message);
+    }
+  }, [externalError, entries, form]);
 
   function openNew() {
     if (entries.length >= maxEntries) return;
     const id = createStableEntryId('link');
+    const blank: OtherProfessionalLink = { id, label: '', url: '' };
+    initialSnapshotRef.current = stableJson(blank);
     setEditingId(id);
-    setForm({ id, label: '', url: '' });
+    setForm(blank);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function openEdit(item: OtherProfessionalLink) {
+    const cloned: OtherProfessionalLink = { ...item };
+    initialSnapshotRef.current = stableJson(cloned);
     setEditingId(item.id);
-    setForm({ ...item });
+    setForm(cloned);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function closeForm() {
     setEditingId(null);
     setForm(null);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function commitEntry() {
@@ -2265,10 +2812,24 @@ export const OtherLinksEditor: React.FC<OtherLinksEditorProps> = ({
           {interpolate(pe.limitReachedHint, { max: maxEntries })}
         </p>
       )}
-      {sectionError && <InlineFieldError id="links-section-error" message={sectionError} />}
+      {(sectionError || externalCardError) && (
+        <InlineFieldError id="links-section-error" message={sectionError || externalCardError} />
+      )}
 
       {form && (
-        <div className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4">
+        <div
+          id="other-link-entry-form"
+          className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4"
+        >
+          {unfinishedNotice && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+              <span>{unfinishedNotice}</span>
+            </div>
+          )}
           <h4 className="text-sm font-bold text-[#0D2942]">
             {entries.some((e) => e.id === editingId) ? pe.editLinkTitle : pe.newLinkTitle}
           </h4>
@@ -2320,6 +2881,7 @@ export const OtherLinksEditor: React.FC<OtherLinksEditorProps> = ({
             </div>
           </div>
 
+          <p className="text-xs text-[#607080]">{pe.structuredDraftWorkflowHint}</p>
           <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
             <button
               type="button"
@@ -2424,11 +2986,26 @@ interface PrivateReferencesEditorProps {
   saveSuccess: string;
   onRetryLoad: () => void;
   onChange: (next: ProfessionalReferenceEntry[]) => void;
-  onSave: () => Promise<void>;
+  onSave: () => Promise<boolean | void>;
   onDiscard: () => void;
   onClearAlerts: () => void;
   locale: Locale;
+  onDraftStateChange?: (state: StructuredDraftState) => void;
+  discardSignal?: number;
+  externalError?: StructuredExternalError | null;
+  unfinishedNotice?: string;
 }
+
+const REF_FIELD_ELEMENT_IDS: Record<string, string> = {
+  name: 'ref-name',
+  position: 'ref-pos',
+  organisation: 'ref-org',
+  relationship: 'ref-rel',
+  email: 'ref-email',
+  phone: 'ref-phone',
+  consent_attested: 'ref-consent',
+  consent_attested_at: 'ref-consent',
+};
 
 function isMateriallyModifiedFromSaved(
   candidate: ProfessionalReferenceEntry,
@@ -2460,15 +3037,74 @@ export const PrivateReferencesEditor: React.FC<PrivateReferencesEditorProps> = (
   onDiscard,
   onClearAlerts,
   locale,
+  onDraftStateChange,
+  discardSignal = 0,
+  externalError = null,
+  unfinishedNotice = '',
 }) => {
   const pe = TRANSLATIONS[locale].profileEditor;
   const maxEntries = STRUCTURED_ARRAY_LIMITS.professional_references;
 
+  // Strictly kept in React memory only (never localStorage or sessionStorage)
   const [editingId, setEditingId] = useState<string | null>(null);
   const [form, setForm] = useState<ProfessionalReferenceEntry | null>(null);
   const [materiallyChanged, setMateriallyChanged] = useState(false);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [externalCardError, setExternalCardError] = useState('');
   const [pendingRemove, setPendingRemove] = useState<ProfessionalReferenceEntry | null>(null);
+
+  const initialSnapshotRef = useRef<string>('');
+  const lastDiscardSignalRef = useRef<number>(discardSignal);
+  const lastExternalErrorIdRef = useRef<number>(0);
+
+  const isDraftDirty = form !== null && stableJson(form) !== initialSnapshotRef.current;
+
+  useEffect(() => {
+    onDraftStateChange?.({ open: form !== null, dirty: isDraftDirty });
+  }, [form, isDraftDirty, onDraftStateChange]);
+
+  useEffect(() => {
+    return () => {
+      onDraftStateChange?.({ open: false, dirty: false });
+    };
+  }, [onDraftStateChange]);
+
+  useEffect(() => {
+    if (discardSignal !== lastDiscardSignalRef.current) {
+      lastDiscardSignalRef.current = discardSignal;
+      setEditingId(null);
+      setForm(null);
+      setMateriallyChanged(false);
+      setFieldErrors({});
+      setExternalCardError('');
+    }
+  }, [discardSignal]);
+
+  useEffect(() => {
+    if (!externalError || externalError.triggerId === lastExternalErrorIdRef.current) return;
+    lastExternalErrorIdRef.current = externalError.triggerId;
+    if (externalError.index !== null && entries[externalError.index]) {
+      const targetItem = entries[externalError.index];
+      const mappedField =
+        externalError.field === 'consent_attested_at'
+          ? 'consent_attested'
+          : externalError.field || 'name';
+      if (!form || form.id !== targetItem.id) {
+        const cloned: ProfessionalReferenceEntry = { ...targetItem };
+        initialSnapshotRef.current = stableJson(cloned);
+        setEditingId(targetItem.id);
+        setForm(cloned);
+        const saved = savedEntries.find((s) => s.id === targetItem.id);
+        setMateriallyChanged(Boolean(saved && isMateriallyModifiedFromSaved(targetItem, saved)));
+      }
+      setFieldErrors({ [mappedField]: externalError.message });
+      setExternalCardError('');
+      const elId = REF_FIELD_ELEMENT_IDS[mappedField] || 'ref-name';
+      window.setTimeout(() => focusFieldById(elId), 60);
+    } else {
+      setExternalCardError(externalError.message);
+    }
+  }, [externalError, entries, savedEntries, form]);
 
   const relationshipSuggestions = [
     pe.refRelLecturer,
@@ -2482,8 +3118,7 @@ export const PrivateReferencesEditor: React.FC<PrivateReferencesEditorProps> = (
     if (entries.length >= maxEntries) return;
     onClearAlerts();
     const id = createStableEntryId('ref');
-    setEditingId(id);
-    setForm({
+    const blank: ProfessionalReferenceEntry = {
       id,
       name: '',
       position: '',
@@ -2493,18 +3128,25 @@ export const PrivateReferencesEditor: React.FC<PrivateReferencesEditorProps> = (
       phone: '',
       consent_attested: false,
       consent_attested_at: null,
-    });
+    };
+    initialSnapshotRef.current = stableJson(blank);
+    setEditingId(id);
+    setForm(blank);
     setMateriallyChanged(false);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function openEdit(item: ProfessionalReferenceEntry) {
     onClearAlerts();
+    const cloned: ProfessionalReferenceEntry = { ...item };
+    initialSnapshotRef.current = stableJson(cloned);
     setEditingId(item.id);
-    setForm({ ...item });
+    setForm(cloned);
     const saved = savedEntries.find((s) => s.id === item.id);
     setMateriallyChanged(Boolean(saved && isMateriallyModifiedFromSaved(item, saved)));
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function closeForm() {
@@ -2512,6 +3154,7 @@ export const PrivateReferencesEditor: React.FC<PrivateReferencesEditorProps> = (
     setForm(null);
     setMateriallyChanged(false);
     setFieldErrors({});
+    setExternalCardError('');
   }
 
   function updateMaterialField<K extends 'name' | 'position' | 'organisation' | 'relationship' | 'email' | 'phone'>(
@@ -2713,8 +3356,24 @@ export const PrivateReferencesEditor: React.FC<PrivateReferencesEditorProps> = (
             </p>
           )}
 
+          {externalCardError && (
+            <InlineFieldError id="ref-section-error" message={externalCardError} />
+          )}
+
           {form && (
-            <div className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4">
+            <div
+              id="ref-entry-form"
+              className="rounded-xl border border-[#008278]/40 bg-[#F8FAFC] p-4 space-y-4"
+            >
+              {unfinishedNotice && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2.5 text-xs font-medium text-amber-900"
+                >
+                  <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" aria-hidden="true" />
+                  <span>{unfinishedNotice}</span>
+                </div>
+              )}
               <h4 className="text-sm font-bold text-[#0D2942]">
                 {entries.some((e) => e.id === editingId) ? pe.editReferenceTitle : pe.newReferenceTitle}
               </h4>
@@ -2895,6 +3554,7 @@ export const PrivateReferencesEditor: React.FC<PrivateReferencesEditorProps> = (
                 </div>
               </div>
 
+              <p className="text-xs text-[#607080]">{pe.structuredRefDraftWorkflowHint}</p>
               <div className="flex flex-col-reverse gap-2 pt-1 sm:flex-row sm:justify-end">
                 <button
                   type="button"
@@ -2974,14 +3634,14 @@ export const PrivateReferencesEditor: React.FC<PrivateReferencesEditorProps> = (
             <div className="flex flex-col gap-2 sm:flex-row">
               <button
                 type="button"
-                disabled={saving || form !== null || !dirty}
+                disabled={saving || (!dirty && form === null)}
                 onClick={() => void onSave()}
                 className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#008278] px-5 py-2.5 text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-50 cursor-pointer"
               >
                 {saving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
                 <span>{saving ? pe.savingReferencesBtn : pe.saveReferencesBtn}</span>
               </button>
-              {dirty && (
+              {(dirty || form !== null) && (
                 <button
                   type="button"
                   disabled={saving}

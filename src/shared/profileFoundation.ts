@@ -313,53 +313,104 @@ export function validateOpportunityPreference(
   return { valid: true, value: raw.trim() as OpportunityPreference };
 }
 
+const STRICT_CGPA_DECIMAL_RE = /^-?\d+(?:\.\d+)?$/;
+
+export interface CgpaValidationOptions {
+  /**
+   * When true (default), accepts ordinary decimal numeric strings (e.g. "3.65")
+   * and empty string "" for frontend form compatibility.
+   * When false (strict JSON API mode), accepts only JSON numbers or null/undefined.
+   */
+  allowNumericStrings?: boolean;
+}
+
+function parseStrictCgpaMember(
+  raw: unknown,
+  allowNumericStrings: boolean
+): { ok: true; num: number; rawDecimalDigits: number } | { ok: false } {
+  if (typeof raw === 'number') {
+    if (!Number.isFinite(raw)) return { ok: false };
+    return { ok: true, num: raw, rawDecimalDigits: 0 };
+  }
+  if (typeof raw === 'string') {
+    if (!allowNumericStrings) return { ok: false };
+    // Reject whitespace-only strings, leading/trailing spaces, hex (0x), binary (0b),
+    // octal (0o), scientific notation (1e1), plus signs (+3.5), and bare dots (.5 / 3.)
+    if (!STRICT_CGPA_DECIMAL_RE.test(raw)) {
+      return { ok: false };
+    }
+    const num = Number(raw);
+    if (!Number.isFinite(num)) return { ok: false };
+    const decPart = raw.split('.')[1];
+    return { ok: true, num, rawDecimalDigits: decPart ? decPart.length : 0 };
+  }
+  // Explicitly reject booleans, arrays ([] / [3.5]), plain/boxed objects, symbols, functions
+  return { ok: false };
+}
+
 export function validateCgpaPair(
   rawCgpa: unknown,
   rawScale: unknown,
-  fieldPrefix = ''
+  fieldPrefix = '',
+  options: CgpaValidationOptions = {}
 ): ValidationResult<{ cgpa: number | null; cgpa_scale: number | null }> {
   const cgpaField = fieldPrefix ? `${fieldPrefix}.cgpa` : 'cgpa';
   const scaleField = fieldPrefix ? `${fieldPrefix}.cgpa_scale` : 'cgpa_scale';
+  const allowNumericStrings = options.allowNumericStrings !== false;
 
-  const isEmpty = (v: unknown) => v === undefined || v === null || v === '';
-  if (isEmpty(rawCgpa) && isEmpty(rawScale)) {
+  const isEmpty = (v: unknown) =>
+    v === undefined || v === null || (allowNumericStrings && v === '');
+
+  const cgpaEmpty = isEmpty(rawCgpa);
+  const scaleEmpty = isEmpty(rawScale);
+
+  if (cgpaEmpty && scaleEmpty) {
     return { valid: true, value: { cgpa: null, cgpa_scale: null } };
   }
 
-  if (isEmpty(rawCgpa) !== isEmpty(rawScale)) {
+  // Validate non-empty members' types and syntax BEFORE pair-presence checks so
+  // malformed single-member payloads (e.g. { cgpa: [] }) always fail with a type error on that field.
+  const parsedCgpa = cgpaEmpty ? null : parseStrictCgpaMember(rawCgpa, allowNumericStrings);
+  if (parsedCgpa && !parsedCgpa.ok) {
     return {
       valid: false,
-      field: isEmpty(rawScale) ? scaleField : cgpaField,
+      field: cgpaField,
+      error: 'CGPA and grading scale must be valid numbers.',
+    };
+  }
+
+  const parsedScale = scaleEmpty ? null : parseStrictCgpaMember(rawScale, allowNumericStrings);
+  if (parsedScale && !parsedScale.ok) {
+    return {
+      valid: false,
+      field: scaleField,
+      error: 'CGPA and grading scale must be valid numbers.',
+    };
+  }
+
+  if (cgpaEmpty !== scaleEmpty) {
+    return {
+      valid: false,
+      field: scaleEmpty ? scaleField : cgpaField,
       error: 'Please provide both CGPA and its grading scale together (for example, 3.65 out of 4.00).',
     };
   }
 
-  if (typeof rawCgpa === 'boolean' || typeof rawScale === 'boolean') {
-    return { valid: false, field: cgpaField, error: 'CGPA and grading scale must be valid numbers.' };
-  }
+  const cgpa = parsedCgpa!.num;
+  const scale = parsedScale!.num;
 
-  const cgpa = Number(rawCgpa);
-  const scale = Number(rawScale);
-
-  if (!Number.isFinite(cgpa) || !Number.isFinite(scale)) {
-    return { valid: false, field: cgpaField, error: 'CGPA and grading scale must be valid numbers.' };
-  }
-  const hasTooManyDecimals = (raw: unknown, num: number): boolean => {
-    if (typeof raw === 'string') {
-      const cleaned = raw.trim();
-      const decPart = cleaned.split('.')[1];
-      if (decPart !== undefined && decPart.length > 2) return true;
-    }
+  const hasTooManyDecimals = (num: number, rawDecimalDigits: number): boolean => {
+    if (rawDecimalDigits > 2) return true;
     return Math.abs(num * 100 - Math.round(num * 100)) > 1e-6;
   };
-  if (hasTooManyDecimals(rawCgpa, cgpa)) {
+  if (hasTooManyDecimals(cgpa, parsedCgpa!.rawDecimalDigits)) {
     return {
       valid: false,
       field: cgpaField,
       error: 'CGPA may include up to 2 decimal places (for example, 3.65).',
     };
   }
-  if (hasTooManyDecimals(rawScale, scale)) {
+  if (hasTooManyDecimals(scale, parsedScale!.rawDecimalDigits)) {
     return {
       valid: false,
       field: scaleField,
@@ -587,7 +638,8 @@ const ADDITIONAL_EDUCATION_KEYS = new Set([
 ]);
 
 export function validateAdditionalEducation(
-  raw: unknown
+  raw: unknown,
+  options: { strictJsonNumbers?: boolean } = {}
 ): ValidationResult<AdditionalEducationEntry[]> {
   if (raw === undefined || raw === null) return { valid: true, value: [] };
   if (!Array.isArray(raw)) {
@@ -682,7 +734,9 @@ export function validateAdditionalEducation(
       };
     }
 
-    const cgpaRes = validateCgpaPair(item.cgpa, item.cgpa_scale, prefix);
+    const cgpaRes = validateCgpaPair(item.cgpa, item.cgpa_scale, prefix, {
+      allowNumericStrings: !options.strictJsonNumbers,
+    });
     if (!cgpaRes.valid) return { valid: false, field: cgpaRes.field, error: cgpaRes.error };
 
     const courseworkRes = validateStringList(
@@ -1869,7 +1923,8 @@ const EXTENDED_PROFILE_TOP_KEYS = new Set([
 ]);
 
 export function validateExtendedProfileFieldsPayload(
-  payload: unknown
+  payload: unknown,
+  options: { strictJsonNumbers?: boolean } = {}
 ): ValidationResult<ExtendedGraduateProfileFields> {
   if (!isPlainObject(payload)) {
     return { valid: false, error: 'Extended profile payload must be a JSON object.' };
@@ -1925,7 +1980,9 @@ export function validateExtendedProfileFieldsPayload(
   }
 
   if (payload.cgpa !== undefined || payload.cgpa_scale !== undefined) {
-    const res = validateCgpaPair(payload.cgpa, payload.cgpa_scale);
+    const res = validateCgpaPair(payload.cgpa, payload.cgpa_scale, '', {
+      allowNumericStrings: !options.strictJsonNumbers,
+    });
     if (!res.valid) return { valid: false, field: res.field, error: res.error };
     out.cgpa = res.value!.cgpa;
     out.cgpa_scale = res.value!.cgpa_scale;
@@ -1986,7 +2043,7 @@ export function validateExtendedProfileFieldsPayload(
   }
 
   if (payload.additional_education !== undefined) {
-    const res = validateAdditionalEducation(payload.additional_education);
+    const res = validateAdditionalEducation(payload.additional_education, options);
     if (!res.valid) return { valid: false, field: res.field, error: res.error };
     out.additional_education = res.value!;
   }

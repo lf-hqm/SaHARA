@@ -38,11 +38,13 @@ export function getAuthToken(): string | null {
 export class ApiError extends Error {
   status: number;
   details?: string[];
-  constructor(message: string, status: number, details?: string[]) {
+  field?: string;
+  constructor(message: string, status: number, details?: string[], field?: string) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
+    this.field = field;
   }
 }
 
@@ -85,7 +87,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       typeof data === 'object' && data && 'errors' in data && Array.isArray(data.errors)
         ? (data.errors as string[])
         : undefined;
-    throw new ApiError(message, res.status, details);
+    const field =
+      typeof data === 'object' &&
+      data &&
+      'field' in data &&
+      typeof (data as { field?: unknown }).field === 'string'
+        ? (data as { field: string }).field
+        : undefined;
+    throw new ApiError(message, res.status, details, field);
   }
 
   return data as T;

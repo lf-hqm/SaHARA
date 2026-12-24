@@ -1346,7 +1346,9 @@ export function createApiRouter(): express.Router {
           validationInput.cgpa = currentExtended.cgpa;
         }
 
-        const validated = validateExtendedProfileFieldsPayload(validationInput);
+        const validated = validateExtendedProfileFieldsPayload(validationInput, {
+          strictJsonNumbers: true,
+        });
         if (!validated.valid || !validated.value) {
           res.status(400).json(
             sanitizeTrustedValidationError(validated.error, validated.field, 'extended')

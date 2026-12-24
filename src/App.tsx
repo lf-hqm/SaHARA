@@ -419,6 +419,7 @@ export default function App() {
                   onLogout={handleLogout}
                   onSwitchDemoRole={user.is_demo ? handleSwitchDemoRole : undefined}
                   onResetDemo={user.is_demo ? handleResetDemo : undefined}
+                  demoVersion={demoVersion}
                   demoBusy={demoBusy}
                   demoNotice={demoNotice}
                   onDismissDemoNotice={() => setDemoNoticeKey(null)}

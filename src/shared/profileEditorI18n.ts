@@ -75,6 +75,37 @@ export const PROFILE_EDITOR_EN = {
   confirmLeaveUnsaved:
     'You have unsaved profile edits. Are you sure you want to leave and discard unsaved changes?',
 
+  // Step 5C.3: Unfinished structured entry protection (UX-5C-001)
+  structuredDraftWorkflowHint:
+    'Click Done to add this entry to your local draft, then click Save Section Changes to save it to your profile.',
+  structuredRefDraftWorkflowHint:
+    'Click Done to add this referee to your local draft, then click Save Private References to save it securely.',
+  unfinishedEntrySaveBlocked:
+    'You have an unfinished entry open below. Click Done to apply it to your draft or Cancel to close it before saving.',
+  unfinishedEntryLeaveTitle: 'Finish or discard your open entry?',
+  unfinishedEntryLeaveBody:
+    'You have an unfinished entry open in this section. Leaving now will lose what you typed in that entry form.',
+  stayFinishEntryBtn: 'Stay & Finish Entry',
+  discardUnfinishedEntryBtn: 'Discard Open Entry & Switch',
+
+  // Step 5C.3: Navigation guard dialog (UX-5C-002)
+  navGuardTitle: 'You have unsaved changes',
+  navGuardBody:
+    'If you leave now without saving, your unsaved changes will be lost. How would you like to continue?',
+  navGuardFinishEntryFirst:
+    'An entry form is currently open. Stay to click Done (or Cancel) before saving, or discard all unsaved changes.',
+  navGuardStayBtn: 'Stay & Continue Editing',
+  navGuardSaveContinueBtn: 'Save Changes & Continue',
+  navGuardSavingBtn: 'Saving…',
+  navGuardDiscardContinueBtn: 'Discard Changes & Continue',
+
+  // Step 5C.3: Delayed save reconciliation notice (UX-5C-003)
+  savePreservedNewerEdits:
+    'Previous changes were saved. Newer edits you made while saving were preserved—click Save again when ready.',
+
+  // Step 5C.3: Server validation error banner (VAL-5C-002)
+  serverFieldErrorTitle: 'Please review the highlighted field below:',
+
   // Section 1: Personal Information
   registeredEmailLabel: 'Registered Email (Read-Only)',
   registeredEmailHint: 'Your account sign-in email is managed securely and cannot be changed here.',
@@ -425,6 +456,37 @@ export const PROFILE_EDITOR_BM: ProfileEditorTranslations = {
   jumpToSectionBtn: 'Pergi ke bahagian',
   confirmLeaveUnsaved:
     'Anda mempunyai suntingan profil yang belum disimpan. Adakah anda pasti mahu keluar dan membuang perubahan tersebut?',
+
+  // Step 5C.3: Unfinished structured entry protection (UX-5C-001)
+  structuredDraftWorkflowHint:
+    'Klik Selesai untuk menambah rekod ini ke draf tempatan anda, kemudian klik Simpan Perubahan Bahagian untuk menyimpannya ke profil anda.',
+  structuredRefDraftWorkflowHint:
+    'Klik Selesai untuk menambah perujuk ini ke draf tempatan anda, kemudian klik Simpan Rujukan Peribadi untuk menyimpannya dengan selamat.',
+  unfinishedEntrySaveBlocked:
+    'Anda mempunyai rekod yang belum selesai dibuka di bawah. Klik Selesai untuk memasukkannya ke draf atau Batal untuk menutupnya sebelum menyimpan.',
+  unfinishedEntryLeaveTitle: 'Selesaikan atau buang rekod yang sedang dibuka?',
+  unfinishedEntryLeaveBody:
+    'Anda mempunyai borang rekod yang belum selesai dalam bahagian ini. Menukar bahagian sekarang akan membuang apa yang anda taip dalam borang tersebut.',
+  stayFinishEntryBtn: 'Kekal & Selesaikan Rekod',
+  discardUnfinishedEntryBtn: 'Buang Rekod Terbuka & Tukar',
+
+  // Step 5C.3: Navigation guard dialog (UX-5C-002)
+  navGuardTitle: 'Anda mempunyai perubahan yang belum disimpan',
+  navGuardBody:
+    'Jika anda keluar sekarang tanpa menyimpan, perubahan belum disimpan anda akan hilang. Bagaimana anda ingin meneruskan?',
+  navGuardFinishEntryFirst:
+    'Borang rekod masih dibuka. Kekal untuk klik Selesai (atau Batal) sebelum menyimpan, atau buang semua perubahan belum disimpan.',
+  navGuardStayBtn: 'Kekal & Teruskan Menyunting',
+  navGuardSaveContinueBtn: 'Simpan Perubahan & Teruskan',
+  navGuardSavingBtn: 'Menyimpan…',
+  navGuardDiscardContinueBtn: 'Buang Perubahan & Teruskan',
+
+  // Step 5C.3: Delayed save reconciliation notice (UX-5C-003)
+  savePreservedNewerEdits:
+    'Perubahan terdahulu telah disimpan. Suntingan baharu yang dibuat semasa proses simpanan telah dikekalkan—klik Simpan semula apabila sedia.',
+
+  // Step 5C.3: Server validation error banner (VAL-5C-002)
+  serverFieldErrorTitle: 'Sila semak ruangan yang ditandakan di bawah:',
 
   // Section 1: Personal Information
   registeredEmailLabel: 'E-mel Berdaftar (Baca Sahaja)',
