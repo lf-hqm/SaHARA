@@ -99,9 +99,11 @@ export const PROFILE_EDITOR_EN = {
   navGuardSavingBtn: 'Saving…',
   navGuardDiscardContinueBtn: 'Discard Changes & Continue',
 
-  // Step 5C.3: Delayed save reconciliation notice (UX-5C-003)
+  // Step 5C.3: Delayed save reconciliation notice (UX-5C-003 / UX-5C-004)
   savePreservedNewerEdits:
     'Previous changes were saved. Newer edits you made while saving were preserved—click Save again when ready.',
+  navGuardNewerEditsRemain:
+    'Previous changes were saved, but newer unsaved edits remain. You have stayed in the editor so nothing is lost—review and save again before leaving.',
 
   // Step 5C.3: Server validation error banner (VAL-5C-002)
   serverFieldErrorTitle: 'Please review the highlighted field below:',
@@ -481,9 +483,11 @@ export const PROFILE_EDITOR_BM: ProfileEditorTranslations = {
   navGuardSavingBtn: 'Menyimpan…',
   navGuardDiscardContinueBtn: 'Buang Perubahan & Teruskan',
 
-  // Step 5C.3: Delayed save reconciliation notice (UX-5C-003)
+  // Step 5C.3: Delayed save reconciliation notice (UX-5C-003 / UX-5C-004)
   savePreservedNewerEdits:
     'Perubahan terdahulu telah disimpan. Suntingan baharu yang dibuat semasa proses simpanan telah dikekalkan—klik Simpan semula apabila sedia.',
+  navGuardNewerEditsRemain:
+    'Perubahan terdahulu telah disimpan, tetapi suntingan baharu yang belum disimpan masih wujud. Anda kekal dalam penyunting supaya tiada data hilang—semak dan simpan semula sebelum keluar.',
 
   // Step 5C.3: Server validation error banner (VAL-5C-002)
   serverFieldErrorTitle: 'Sila semak ruangan yang ditandakan di bawah:',

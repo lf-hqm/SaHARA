@@ -65,6 +65,7 @@ import {
   type GraduateProfileEditorHandle,
   type ProfileEditorSectionId,
 } from './GraduateProfileEditor';
+import { useModalFocusTrap } from '../lib/useModalFocusTrap';
 
 function mapLegacySubTabToSection(subTab: string | undefined): ProfileEditorSectionId | null {
   if (!subTab) return null;
@@ -133,9 +134,10 @@ export function GraduatePortal({
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  // Profile editor navigation, imperative handle & dirty tracking (UX-5C-002)
+  // Profile editor navigation, imperative handle & dirty tracking (UX-5C-002 / UX-5C-004 / UX-5C-005)
   const [profileDirty, setProfileDirty] = useState(false);
   const [profileHasUnfinishedEntry, setProfileHasUnfinishedEntry] = useState(false);
+  const [editorSectionDialogOpen, setEditorSectionDialogOpen] = useState(false);
   const [profileSection, setProfileSection] = useState<ProfileEditorSectionId>('personal');
   const [showWelcomeGuide, setShowWelcomeGuide] = useState(true);
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
@@ -143,10 +145,21 @@ export function GraduatePortal({
 
   const editorHandleRef = useRef<GraduateProfileEditorHandle | null>(null);
   const loadGenRef = useRef<number>(0);
+  const portalSessionGenRef = useRef<number>(0);
+  const navGuardSavingRef = useRef<boolean>(false);
+  const profileDirtyRef = useRef<boolean>(false);
+  const profileHasUnfinishedEntryRef = useRef<boolean>(false);
+  const navGuardDialogRef = useRef<HTMLDivElement | null>(null);
+  const navGuardStayBtnRef = useRef<HTMLButtonElement | null>(null);
+  const navGuardRestoreFocusRef = useRef<boolean>(true);
 
   // Employment status state
   const [selectedStatus, setSelectedStatus] = useState<EmploymentStatus>(
     initialProfile?.employment_status || ''
+  );
+  const selectedStatusRef = useRef<EmploymentStatus>(initialProfile?.employment_status || '');
+  const savedEmploymentStatusRef = useRef<EmploymentStatus | null>(
+    initialProfile ? initialProfile.employment_status || '' : null
   );
   const [statusSaving, setStatusSaving] = useState(false);
   const [statusSuccess, setStatusSuccess] = useState('');
@@ -158,6 +171,17 @@ export function GraduatePortal({
   const [sharingMessage, setSharingMessage] = useState('');
   const [sharingError, setSharingError] = useState('');
 
+  // Invalidate any pending save / navigation callbacks on session switch, demo reset, or unmount
+  useEffect(() => {
+    portalSessionGenRef.current += 1;
+    navGuardSavingRef.current = false;
+    setNavGuardSaving(false);
+    setPendingNavAction(null);
+    return () => {
+      portalSessionGenRef.current += 1;
+    };
+  }, [user.id, demoVersion]);
+
   const loadData = useCallback(async () => {
     const gen = ++loadGenRef.current;
     setLoading(true);
@@ -166,8 +190,11 @@ export function GraduatePortal({
       const [grads, refs] = await Promise.all([api.listGraduates(), api.listReferrals()]);
       if (loadGenRef.current !== gen) return;
       const own = grads[0] || initialProfile;
+      const ownStatus = own?.employment_status || '';
       setProfile(own);
-      setSelectedStatus(own?.employment_status || '');
+      savedEmploymentStatusRef.current = own ? ownStatus : null;
+      selectedStatusRef.current = ownStatus;
+      setSelectedStatus(ownStatus);
       setStatusSelectionError(false);
       setReferrals(refs);
     } catch (err) {
@@ -191,24 +218,66 @@ export function GraduatePortal({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const handleProfileDirtyChange = useCallback((dirty: boolean) => {
+    profileDirtyRef.current = dirty;
+    setProfileDirty(dirty);
+  }, []);
+
+  const handleProfileUnfinishedEntryChange = useCallback((hasUnfinished: boolean) => {
+    profileHasUnfinishedEntryRef.current = hasUnfinished;
+    setProfileHasUnfinishedEntry(hasUnfinished);
+  }, []);
+
   const statusDirty = Boolean(profile && selectedStatus !== (profile.employment_status || ''));
-  const hasUnsavedGradChanges = profileDirty || statusDirty;
+  const hasUnsavedGradChanges = profileDirty || profileHasUnfinishedEntry || statusDirty;
 
   const activeTabRef = useRef<GradTab>(activeTab);
   activeTabRef.current = activeTab;
-  const hasUnsavedRef = useRef<boolean>(hasUnsavedGradChanges);
-  hasUnsavedRef.current = hasUnsavedGradChanges;
 
-  const requestGuardedAction = useCallback((action: () => void) => {
-    if (hasUnsavedRef.current) {
-      setPendingNavAction(() => action);
-      return;
-    }
-    action();
+  const hasUnsavedChangesLive = useCallback(() => {
+    const liveProfileDirty =
+      activeTabRef.current === 'profile' && editorHandleRef.current
+        ? editorHandleRef.current.hasUnsavedChanges() ||
+          editorHandleRef.current.hasUnfinishedEntry()
+        : profileDirtyRef.current || profileHasUnfinishedEntryRef.current;
+    const liveStatusDirty = Boolean(
+      savedEmploymentStatusRef.current !== null &&
+        selectedStatusRef.current !== savedEmploymentStatusRef.current
+    );
+    return liveProfileDirty || liveStatusDirty;
   }, []);
+
+  const dismissNavGuardDialog = useCallback(() => {
+    if (navGuardSavingRef.current) return;
+    navGuardRestoreFocusRef.current = true;
+    setPendingNavAction(null);
+  }, []);
+
+  useModalFocusTrap({
+    open: Boolean(pendingNavAction),
+    dialogRef: navGuardDialogRef,
+    initialFocusRef: navGuardStayBtnRef,
+    onDismiss: dismissNavGuardDialog,
+    disableDismiss: navGuardSaving,
+    shouldRestoreFocusRef: navGuardRestoreFocusRef,
+  });
+
+  const requestGuardedAction = useCallback(
+    (action: () => void) => {
+      if (navGuardSavingRef.current) return;
+      if (hasUnsavedChangesLive()) {
+        navGuardRestoreFocusRef.current = true;
+        setPendingNavAction(() => action);
+        return;
+      }
+      action();
+    },
+    [hasUnsavedChangesLive]
+  );
 
   const navigateToTab = useCallback(
     (nextTab: GradTab, nextSection?: ProfileEditorSectionId) => {
+      if (navGuardSavingRef.current) return;
       const perform = () => {
         if (nextSection) setProfileSection(nextSection);
         setActiveTab(nextTab);
@@ -218,8 +287,15 @@ export function GraduatePortal({
         window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
+      // UX-5C-005: Always delegate in-editor section transitions to the editor guard
       if (nextTab === activeTabRef.current && nextTab === 'profile') {
-        perform();
+        if (nextSection) {
+          if (editorHandleRef.current) {
+            editorHandleRef.current.requestSectionChange(nextSection);
+          } else {
+            setProfileSection(nextSection);
+          }
+        }
         return;
       }
       requestGuardedAction(perform);
@@ -227,7 +303,7 @@ export function GraduatePortal({
     [requestGuardedAction]
   );
 
-  // Protect browser refresh / tab close when unsaved changes exist (UX-5C-002)
+  // Protect browser refresh / tab close when unsaved changes exist (native beforeunload)
   useEffect(() => {
     if (!hasUnsavedGradChanges) return;
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
@@ -238,20 +314,9 @@ export function GraduatePortal({
     return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [hasUnsavedGradChanges]);
 
-  // Allow Escape key to close the unsaved-changes dialog (Stay & Continue Editing)
-  useEffect(() => {
-    if (!pendingNavAction || navGuardSaving) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPendingNavAction(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingNavAction, navGuardSaving]);
-
   const handleTourNavigate = useCallback(
     (req: TourNavigationRequest) => {
+      if (navGuardSavingRef.current) return;
       const targetTab: GradTab | null =
         req.tab === 'home' ||
         req.tab === 'profile' ||
@@ -263,18 +328,30 @@ export function GraduatePortal({
           : null;
       const mapped = mapLegacySubTabToSection(req.subTab);
 
+      // UX-5C-005: In-editor tour section transitions must respect unfinished entry guard
+      if ((!targetTab || targetTab === 'profile') && activeTabRef.current === 'profile') {
+        if (mapped) {
+          if (editorHandleRef.current) {
+            editorHandleRef.current.requestSectionChange(mapped);
+          } else {
+            setProfileSection(mapped);
+          }
+        }
+        return;
+      }
+
       const perform = () => {
         if (targetTab) setActiveTab(targetTab);
         if (mapped) setProfileSection(mapped);
       };
 
-      if (targetTab && targetTab !== activeTabRef.current && hasUnsavedRef.current) {
+      if (targetTab && targetTab !== activeTabRef.current && hasUnsavedChangesLive()) {
         requestGuardedAction(perform);
         return;
       }
       perform();
     },
-    [requestGuardedAction]
+    [hasUnsavedChangesLive, requestGuardedAction]
   );
 
   useEffect(() => {
@@ -282,7 +359,7 @@ export function GraduatePortal({
       role: 'graduate',
       ready: !loading && Boolean(profile),
       activeTab,
-      hasActiveModal: Boolean(pendingNavAction),
+      hasActiveModal: Boolean(pendingNavAction) || editorSectionDialogOpen,
       hasUnsavedChanges: hasUnsavedGradChanges,
       navigate: handleTourNavigate,
     });
@@ -292,6 +369,7 @@ export function GraduatePortal({
     profile,
     activeTab,
     pendingNavAction,
+    editorSectionDialogOpen,
     hasUnsavedGradChanges,
     handleTourNavigate,
   ]);
@@ -321,73 +399,152 @@ export function GraduatePortal({
 
   const handleProfileUpdatedFromEditor = useCallback((saved: GraduateProfile) => {
     setProfile(saved);
-    setSelectedStatus(saved.employment_status || '');
+    const savedStatus = saved.employment_status || '';
+    const prevSavedStatus = savedEmploymentStatusRef.current;
+    savedEmploymentStatusRef.current = savedStatus;
+    if (prevSavedStatus === null || selectedStatusRef.current === prevSavedStatus) {
+      selectedStatusRef.current = savedStatus;
+      setSelectedStatus(savedStatus);
+    }
   }, []);
 
-  const handleSaveEmploymentStatus = async (): Promise<boolean> => {
-    if (!profile) return false;
+  const handleSaveEmploymentStatus = async (): Promise<{
+    ok: boolean;
+    sessionValid: boolean;
+    preservedNewerEdit: boolean;
+  }> => {
+    if (!profile) return { ok: false, sessionValid: true, preservedNewerEdit: false };
+    const startGen = portalSessionGenRef.current;
+    const submittedStatus = selectedStatusRef.current;
     setStatusError('');
     setStatusSuccess('');
-    if (!selectedStatus) {
+    if (!submittedStatus) {
       setStatusSelectionError(true);
       focusFieldById('grad-status-radiogroup');
-      return false;
+      return { ok: false, sessionValid: true, preservedNewerEdit: false };
     }
 
     setStatusSelectionError(false);
     setStatusSaving(true);
     try {
       const saved = await api.patchGraduate(profile.id, {
-        employment_status: selectedStatus,
+        employment_status: submittedStatus,
       });
+      if (portalSessionGenRef.current !== startGen) {
+        return { ok: false, sessionValid: false, preservedNewerEdit: false };
+      }
+      const savedStatus = saved.employment_status || '';
+      savedEmploymentStatusRef.current = savedStatus;
       setProfile(saved);
+      if (selectedStatusRef.current !== submittedStatus) {
+        setStatusSuccess(pe.navGuardNewerEditsRemain);
+        return { ok: true, sessionValid: true, preservedNewerEdit: true };
+      }
+      selectedStatusRef.current = savedStatus;
+      setSelectedStatus(savedStatus);
       setStatusSuccess(g.statusSavedMsg);
-      return true;
+      return { ok: true, sessionValid: true, preservedNewerEdit: false };
     } catch (err) {
+      if (portalSessionGenRef.current !== startGen) {
+        return { ok: false, sessionValid: false, preservedNewerEdit: false };
+      }
       setStatusError(
         err instanceof ApiError ? localizeErrorMessage(err.message, locale) : g.statusSaveErr
       );
-      return false;
+      return { ok: false, sessionValid: true, preservedNewerEdit: false };
     } finally {
-      setStatusSaving(false);
+      if (portalSessionGenRef.current === startGen) {
+        setStatusSaving(false);
+      }
     }
   };
 
   const handleNavGuardSaveAndContinue = async () => {
-    if (!pendingNavAction || navGuardSaving) return;
-    if (activeTab === 'profile' && editorHandleRef.current?.hasUnfinishedEntry()) {
+    if (!pendingNavAction || navGuardSavingRef.current) return;
+    if (activeTabRef.current === 'profile' && editorHandleRef.current?.hasUnfinishedEntry()) {
       return;
     }
 
+    const startGen = portalSessionGenRef.current;
     const actionToRun = pendingNavAction;
+    navGuardSavingRef.current = true;
     setNavGuardSaving(true);
     try {
-      let ok = true;
-      if (profileDirty && editorHandleRef.current) {
-        ok = await editorHandleRef.current.saveAllDirty();
+      // 1. Save editor layers (Core, Extended, Private References) and verify post-save live state
+      if (activeTabRef.current === 'profile' && editorHandleRef.current) {
+        const editorOutcome = await editorHandleRef.current.saveAllDirty();
+        if (portalSessionGenRef.current !== startGen || editorOutcome.reason === 'session_invalidated') {
+          navGuardRestoreFocusRef.current = false;
+          setPendingNavAction(null);
+          return;
+        }
+        if (!editorOutcome.canNavigate) {
+          // Keep user in editor with preserved newer edits, dirty layers, or validation focus intact
+          navGuardRestoreFocusRef.current = false;
+          setPendingNavAction(null);
+          return;
+        }
       }
-      if (ok && statusDirty) {
-        ok = await handleSaveEmploymentStatus();
+
+      // 2. Save employment status if live status draft differs from saved baseline
+      const statusDirtyNow = Boolean(
+        savedEmploymentStatusRef.current !== null &&
+          selectedStatusRef.current !== savedEmploymentStatusRef.current
+      );
+      if (statusDirtyNow) {
+        const statusRes = await handleSaveEmploymentStatus();
+        if (portalSessionGenRef.current !== startGen || !statusRes.sessionValid) {
+          navGuardRestoreFocusRef.current = false;
+          setPendingNavAction(null);
+          return;
+        }
+        const statusStillDirty = Boolean(
+          savedEmploymentStatusRef.current !== null &&
+            selectedStatusRef.current !== savedEmploymentStatusRef.current
+        );
+        if (!statusRes.ok || statusRes.preservedNewerEdit || statusStillDirty) {
+          navGuardRestoreFocusRef.current = false;
+          setPendingNavAction(null);
+          return;
+        }
       }
+
+      // 3. Final synchronous post-await verification before navigating
+      if (portalSessionGenRef.current !== startGen) {
+        navGuardRestoreFocusRef.current = false;
+        setPendingNavAction(null);
+        return;
+      }
+      if (hasUnsavedChangesLive()) {
+        navGuardRestoreFocusRef.current = false;
+        setPendingNavAction(null);
+        return;
+      }
+
+      navGuardRestoreFocusRef.current = false;
       setPendingNavAction(null);
-      if (ok) {
-        setProfileDirty(false);
-        setProfileHasUnfinishedEntry(false);
-        actionToRun();
-      }
+      actionToRun();
     } finally {
-      setNavGuardSaving(false);
+      if (portalSessionGenRef.current === startGen) {
+        navGuardSavingRef.current = false;
+        setNavGuardSaving(false);
+      }
     }
   };
 
   const handleNavGuardDiscardAndContinue = () => {
-    if (!pendingNavAction || navGuardSaving) return;
+    if (!pendingNavAction || navGuardSavingRef.current) return;
     const actionToRun = pendingNavAction;
     editorHandleRef.current?.discardAllDirty();
+    profileDirtyRef.current = false;
+    profileHasUnfinishedEntryRef.current = false;
     setProfileDirty(false);
     setProfileHasUnfinishedEntry(false);
-    setSelectedStatus(profile?.employment_status || '');
+    const baselineStatus = savedEmploymentStatusRef.current ?? (profile?.employment_status || '');
+    selectedStatusRef.current = baselineStatus;
+    setSelectedStatus(baselineStatus);
     setStatusSelectionError(false);
+    navGuardRestoreFocusRef.current = false;
     setPendingNavAction(null);
     actionToRun();
   };
@@ -802,8 +959,9 @@ export function GraduatePortal({
                     onSectionChange={setProfileSection}
                     onProfileUpdated={handleProfileUpdatedFromEditor}
                     onOpenResume={() => navigateToTab('resume')}
-                    onDirtyChange={setProfileDirty}
-                    onUnfinishedEntryChange={setProfileHasUnfinishedEntry}
+                    onDirtyChange={handleProfileDirtyChange}
+                    onUnfinishedEntryChange={handleProfileUnfinishedEntryChange}
+                    onSectionDialogChange={setEditorSectionDialogOpen}
                     editorHandleRef={editorHandleRef}
                     locale={locale}
                     sessionResetKey={`${user.id}:${isDemoSession ? 'demo' : 'live'}:${demoVersion}`}
@@ -865,6 +1023,7 @@ export function GraduatePortal({
                               role="radio"
                               aria-checked={active}
                               onClick={() => {
+                                selectedStatusRef.current = opt.value;
                                 setSelectedStatus(opt.value);
                                 setStatusSelectionError(false);
                                 setStatusSuccess('');
@@ -1345,22 +1504,22 @@ export function GraduatePortal({
         </div>
       </nav>
 
-      {/* Accessible 3-Choice Unsaved Changes Navigation Guard Dialog (UX-5C-002) */}
+      {/* Accessible 3-Choice Unsaved Changes Navigation Guard Dialog (UX-5C-002 / UX-5C-004) */}
       {pendingNavAction && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2942]/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2942]/50 p-4 backdrop-blur-xs"
           role="presentation"
-          onClick={() => {
-            if (!navGuardSaving) setPendingNavAction(null);
-          }}
+          onClick={dismissNavGuardDialog}
         >
           <div
+            ref={navGuardDialogRef}
+            tabIndex={-1}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="nav-guard-dialog-title"
             aria-describedby="nav-guard-dialog-desc"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-[#DFE5EB] bg-white p-6 shadow-xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-[#DFE5EB] bg-white p-6 shadow-xl space-y-4 outline-none"
           >
             <div className="flex items-start gap-3">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#B45309]" aria-hidden="true" />
@@ -1384,9 +1543,10 @@ export function GraduatePortal({
 
             <div className="flex flex-col gap-2 pt-2">
               <button
+                ref={navGuardStayBtnRef}
                 type="button"
                 disabled={navGuardSaving}
-                onClick={() => setPendingNavAction(null)}
+                onClick={dismissNavGuardDialog}
                 className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#0D2942] hover:bg-[#F5F7FA] disabled:opacity-60 cursor-pointer"
               >
                 {pe.navGuardStayBtn}

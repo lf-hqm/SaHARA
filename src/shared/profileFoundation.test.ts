@@ -1481,6 +1481,254 @@ test('Step 5C.3 (UX-5C-003): Save lifecycle reconciliation preserves newer concu
   assert.equal(refRec.nextDraft[1].name, 'Dr. Added During Save');
 });
 
+test('Step 5C.3 Final Safeguard (UX-5C-004): computeDirtyLayerSummary tracks Core, Extended, Private References, and unfinished entries independently', async () => {
+  const { computeDirtyLayerSummary, parseOptionalDecimalDraftInput } = await import(
+    './profileSaveLifecycle.ts'
+  );
+  const { createEmptyExtendedProfileFields } = await import('./profileFoundation.ts');
+
+  // Strict decimal parser rejects malformed numeric strings while preserving valid values & empty
+  assert.equal(parseOptionalDecimalDraftInput(''), null);
+  assert.equal(parseOptionalDecimalDraftInput('   '), 'invalid');
+  assert.equal(parseOptionalDecimalDraftInput('3.75'), 3.75);
+  assert.equal(parseOptionalDecimalDraftInput('4'), 4);
+  assert.equal(parseOptionalDecimalDraftInput('1e2'), 'invalid');
+  assert.equal(parseOptionalDecimalDraftInput('-3.5'), 'invalid');
+  assert.equal(parseOptionalDecimalDraftInput('abc'), 'invalid');
+
+  const savedCore = createLegacySampleProfile({
+    full_name: 'Aisyah Binti Rahman',
+    phone: '+60123456789',
+    expected_salary_rm: 3200,
+  });
+  const savedExt = {
+    ...createEmptyExtendedProfileFields(),
+    headline: 'Mechanical Engineering Graduate',
+    cgpa: 3.75,
+    cgpa_scale: 4,
+  };
+  const savedRefs = [
+    {
+      id: 'ref-1',
+      name: 'Dr. Aminah',
+      position: 'Senior Lecturer',
+      organisation: 'UMS',
+      relationship: 'FYP Supervisor',
+      email: 'aminah@example.invalid',
+      phone: '',
+      consent_attested: true,
+      consent_attested_at: '2026-12-23T09:00:00.000Z',
+    },
+  ];
+
+  // Clean baseline -> zero dirty layers
+  const clean = computeDirtyLayerSummary({
+    savedCore,
+    coreDraft: { ...savedCore },
+    salaryInput: '3200',
+    extLoaded: true,
+    savedExt,
+    extDraft: { ...savedExt },
+    cgpaInput: '3.75',
+    cgpaScaleInput: '4',
+    savedRefs,
+    refsDraft: savedRefs.map((r) => ({ ...r })),
+    structuredDraftOpen: false,
+    structuredDraftDirty: false,
+  });
+  assert.equal(clean.anyDirty, false);
+  assert.deepEqual(clean.dirtyLayers, []);
+
+  // Scenario B: Saving Core does NOT clear dirty Extended or dirty Private References
+  const partialDirty = computeDirtyLayerSummary({
+    savedCore,
+    coreDraft: { ...savedCore }, // Core is now clean
+    salaryInput: '3200',
+    extLoaded: true,
+    savedExt,
+    extDraft: { ...savedExt, headline: 'Updated Headline Still Unsaved' },
+    cgpaInput: '3.75',
+    cgpaScaleInput: '4',
+    savedRefs,
+    refsDraft: [
+      ...savedRefs.map((r) => ({ ...r })),
+      {
+        id: 'ref-2',
+        name: 'Ir. Chong',
+        position: 'Lead Engineer',
+        organisation: 'Sabah Energy',
+        relationship: 'Internship Manager',
+        email: 'chong@example.invalid',
+        phone: '',
+        consent_attested: true,
+        consent_attested_at: '',
+      },
+    ],
+    structuredDraftOpen: false,
+    structuredDraftDirty: false,
+  });
+  assert.equal(partialDirty.coreDirty, false);
+  assert.equal(partialDirty.extDirty, true);
+  assert.equal(partialDirty.refsDirty, true);
+  assert.equal(partialDirty.anyDirty, true);
+  assert.deepEqual(partialDirty.dirtyLayers, ['extended', 'references']);
+
+  // Malformed CGPA input marks extended dirty so Save & Continue cannot treat it as clean
+  const badCgpaDirty = computeDirtyLayerSummary({
+    savedCore,
+    coreDraft: { ...savedCore },
+    salaryInput: '3200',
+    extLoaded: true,
+    savedExt,
+    extDraft: { ...savedExt },
+    cgpaInput: '3.75abc',
+    cgpaScaleInput: '4',
+    savedRefs,
+    refsDraft: savedRefs.map((r) => ({ ...r })),
+    structuredDraftOpen: false,
+    structuredDraftDirty: false,
+  });
+  assert.equal(badCgpaDirty.extDirty, true);
+  assert.ok(badCgpaDirty.extDirtyKeys.includes('cgpa'));
+  assert.equal(badCgpaDirty.anyDirty, true);
+
+  // Unfinished dirty structured entry marks anyDirty even when persisted arrays match baseline
+  const unfinishedOnly = computeDirtyLayerSummary({
+    savedCore,
+    coreDraft: { ...savedCore },
+    salaryInput: '3200',
+    extLoaded: true,
+    savedExt,
+    extDraft: { ...savedExt },
+    cgpaInput: '3.75',
+    cgpaScaleInput: '4',
+    savedRefs,
+    refsDraft: savedRefs.map((r) => ({ ...r })),
+    structuredDraftOpen: true,
+    structuredDraftDirty: true,
+  });
+  assert.equal(unfinishedOnly.unfinishedEntryOpen, true);
+  assert.equal(unfinishedOnly.hasUnfinishedStructuredDraft, true);
+  assert.equal(unfinishedOnly.anyDirty, true);
+});
+
+test('Step 5C.3 Final Safeguard (UX-5C-004): evaluateSaveAndContinueOutcome blocks navigation on newer edits, partial saves, unfinished entries, dirty layers, or session changes', async () => {
+  const { evaluateSaveAndContinueOutcome } = await import('./profileSaveLifecycle.ts');
+  const { PROFILE_EDITOR_EN, PROFILE_EDITOR_BM } = await import('./profileEditorI18n.ts');
+
+  const cleanSummary = {
+    anyDirty: false,
+    unfinishedEntryOpen: false,
+    hasUnfinishedStructuredDraft: false,
+    dirtyLayers: [] as ('core' | 'extended' | 'references')[],
+  };
+
+  // Scenario A: Delayed save resolved successfully, but newer concurrent edits were preserved -> MUST block navigation
+  const scenarioA = evaluateSaveAndContinueOutcome({
+    sessionValid: true,
+    requestsSucceeded: true,
+    preservedNewerEdits: true,
+    remainingDirty: {
+      anyDirty: true,
+      unfinishedEntryOpen: false,
+      hasUnfinishedStructuredDraft: false,
+      dirtyLayers: ['extended'],
+    },
+  });
+  assert.equal(scenarioA.canNavigate, false);
+  assert.equal(scenarioA.reason, 'newer_edits_remain');
+  assert.equal(scenarioA.preservedNewerEdits, true);
+  assert.deepEqual(scenarioA.remainingDirtyLayers, ['extended']);
+
+  // Scenario A (edge): Even if caller reports clean summary, preservedNewerEdits=true still blocks navigation
+  const scenarioAEdge = evaluateSaveAndContinueOutcome({
+    sessionValid: true,
+    requestsSucceeded: true,
+    preservedNewerEdits: true,
+    remainingDirty: cleanSummary,
+  });
+  assert.equal(scenarioAEdge.canNavigate, false);
+  assert.equal(scenarioAEdge.reason, 'newer_edits_remain');
+
+  // Scenario B: Core request succeeded, but References or Employment Status still dirty -> MUST block navigation
+  const scenarioB = evaluateSaveAndContinueOutcome({
+    sessionValid: true,
+    requestsSucceeded: true,
+    preservedNewerEdits: false,
+    remainingDirty: {
+      anyDirty: true,
+      unfinishedEntryOpen: false,
+      hasUnfinishedStructuredDraft: false,
+      dirtyLayers: ['references'],
+    },
+    statusDirtyAfterSave: true,
+  });
+  assert.equal(scenarioB.canNavigate, false);
+  assert.equal(scenarioB.reason, 'dirty_layers_remain');
+  assert.deepEqual(scenarioB.remainingDirtyLayers, ['references', 'employment_status']);
+
+  // Scenario C: Failed or partially successful save -> MUST block navigation
+  const scenarioC = evaluateSaveAndContinueOutcome({
+    sessionValid: true,
+    requestsSucceeded: false,
+    preservedNewerEdits: false,
+    remainingDirty: {
+      anyDirty: true,
+      unfinishedEntryOpen: false,
+      hasUnfinishedStructuredDraft: false,
+      dirtyLayers: ['extended'],
+    },
+  });
+  assert.equal(scenarioC.canNavigate, false);
+  assert.equal(scenarioC.reason, 'request_failed');
+
+  // Scenario E: Unfinished structured entry open -> MUST block navigation
+  const scenarioE = evaluateSaveAndContinueOutcome({
+    sessionValid: true,
+    requestsSucceeded: true,
+    preservedNewerEdits: false,
+    remainingDirty: {
+      anyDirty: true,
+      unfinishedEntryOpen: true,
+      hasUnfinishedStructuredDraft: true,
+      dirtyLayers: [],
+    },
+  });
+  assert.equal(scenarioE.canNavigate, false);
+  assert.equal(scenarioE.reason, 'unfinished_entry');
+
+  // Scenario G: All requests succeeded, no newer edits, zero dirty layers, session valid -> ALLOW navigation
+  const scenarioG = evaluateSaveAndContinueOutcome({
+    sessionValid: true,
+    requestsSucceeded: true,
+    preservedNewerEdits: false,
+    remainingDirty: cleanSummary,
+    statusDirtyAfterSave: false,
+  });
+  assert.equal(scenarioG.canNavigate, true);
+  assert.equal(scenarioG.reason, 'ready');
+  assert.deepEqual(scenarioG.remainingDirtyLayers, []);
+
+  // Scenario H: Session invalidated mid-flight -> MUST block navigation even if requests succeeded
+  const scenarioH = evaluateSaveAndContinueOutcome({
+    sessionValid: false,
+    requestsSucceeded: true,
+    preservedNewerEdits: false,
+    remainingDirty: cleanSummary,
+  });
+  assert.equal(scenarioH.canNavigate, false);
+  assert.equal(scenarioH.reason, 'session_invalidated');
+
+  // Bilingual notice parity for preserved newer edits during Save & Continue
+  assert.ok(PROFILE_EDITOR_EN.navGuardNewerEditsRemain.length > 20);
+  assert.ok(PROFILE_EDITOR_BM.navGuardNewerEditsRemain.length > 20);
+  assert.notEqual(
+    PROFILE_EDITOR_EN.navGuardNewerEditsRemain,
+    PROFILE_EDITOR_BM.navGuardNewerEditsRemain
+  );
+});
+
+
 
 
 

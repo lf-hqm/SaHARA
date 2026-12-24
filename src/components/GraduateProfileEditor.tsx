@@ -95,11 +95,15 @@ import {
 } from './StructuredSectionEditors';
 import {
   CORE_LEGACY_EDITABLE_KEYS,
-  EXTENDED_EDITABLE_KEYS,
+  computeDirtyLayerSummary,
+  evaluateSaveAndContinueOutcome,
+  parseOptionalDecimalDraftInput,
   reconcileCoreDraftAfterSave,
   reconcileExtendedDraftAfterSave,
   reconcileReferencesDraftAfterSave,
+  type SaveAndContinueOutcome,
 } from '../shared/profileSaveLifecycle';
+import { useModalFocusTrap } from '../lib/useModalFocusTrap';
 import {
   parseTrustedServerFieldPath,
   type ProfileEditorSectionId,
@@ -152,12 +156,12 @@ const FIELD_META: Record<
 };
 
 const SECTION_FORM_ID_MAP: Partial<Record<ProfileEditorSectionId, string>> = {
-  academic: 'add-edu-form',
+  academic: 'edu-entry-form',
   work: 'work-entry-form',
   projects: 'proj-entry-form',
   activities: 'act-entry-form',
   skills: 'cert-entry-form',
-  links: 'link-entry-form',
+  links: 'other-link-entry-form',
   references: 'ref-entry-form',
 };
 
@@ -236,10 +240,12 @@ function parseOptionalNumberInput(raw: string): number | null | 'invalid' {
 }
 
 export interface GraduateProfileEditorHandle {
-  saveAllDirty: () => Promise<boolean>;
+  saveAllDirty: () => Promise<SaveAndContinueOutcome>;
   discardAllDirty: () => void;
   hasUnfinishedEntry: () => boolean;
   hasUnsavedChanges: () => boolean;
+  requestSectionChange: (nextSection: ProfileEditorSectionId, focusElId?: string) => boolean;
+  hasOpenSectionDialog: () => boolean;
 }
 
 export interface GraduateProfileEditorProps {
@@ -251,6 +257,7 @@ export interface GraduateProfileEditorProps {
   onOpenResume: () => void;
   onDirtyChange?: (dirty: boolean) => void;
   onUnfinishedEntryChange?: (hasUnfinished: boolean) => void;
+  onSectionDialogChange?: (open: boolean) => void;
   editorHandleRef?: React.MutableRefObject<GraduateProfileEditorHandle | null>;
   locale: Locale;
   sessionResetKey: string;
@@ -265,6 +272,7 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
   onOpenResume,
   onDirtyChange,
   onUnfinishedEntryChange,
+  onSectionDialogChange,
   editorHandleRef,
   locale,
   sessionResetKey,
@@ -347,22 +355,54 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
   const activeSectionRef = useRef<ProfileEditorSectionId>(activeSection);
   activeSectionRef.current = activeSection;
 
+  const savedCoreRef = useRef<GraduateProfile>(savedCore);
+  savedCoreRef.current = savedCore;
   const coreDraftRef = useRef<GraduateProfile>(coreDraft);
   coreDraftRef.current = coreDraft;
   const salaryInputRef = useRef<string>(salaryInput);
   salaryInputRef.current = salaryInput;
+  const extLoadedRef = useRef<boolean>(extLoaded);
+  extLoadedRef.current = extLoaded;
+  const savedExtRef = useRef<Required<ExtendedGraduateProfileFields>>(savedExt);
+  savedExtRef.current = savedExt;
   const extDraftRef = useRef<Required<ExtendedGraduateProfileFields>>(extDraft);
   extDraftRef.current = extDraft;
   const cgpaInputRef = useRef<string>(cgpaInput);
   cgpaInputRef.current = cgpaInput;
   const cgpaScaleInputRef = useRef<string>(cgpaScaleInput);
   cgpaScaleInputRef.current = cgpaScaleInput;
+  const savedRefsRef = useRef<ProfessionalReferenceEntry[]>(savedRefs);
+  savedRefsRef.current = savedRefs;
   const refsDraftRef = useRef<ProfessionalReferenceEntry[]>(refsDraft);
   refsDraftRef.current = refsDraft;
   const structuredDraftStateRef = useRef<StructuredDraftState>(structuredDraftState);
   structuredDraftStateRef.current = structuredDraftState;
+  const pendingSectionSwitchRef = useRef(pendingSectionSwitch);
+  pendingSectionSwitchRef.current = pendingSectionSwitch;
+
+  const sectionDialogRef = useRef<HTMLDivElement | null>(null);
+  const sectionStayBtnRef = useRef<HTMLButtonElement | null>(null);
+  const sectionRestoreFocusRef = useRef<boolean>(true);
+
+  const getLiveDirtySummary = useCallback(() => {
+    return computeDirtyLayerSummary({
+      savedCore: savedCoreRef.current,
+      coreDraft: coreDraftRef.current,
+      salaryInput: salaryInputRef.current,
+      extLoaded: extLoadedRef.current,
+      savedExt: savedExtRef.current,
+      extDraft: extDraftRef.current,
+      cgpaInput: cgpaInputRef.current,
+      cgpaScaleInput: cgpaScaleInputRef.current,
+      savedRefs: savedRefsRef.current,
+      refsDraft: refsDraftRef.current,
+      structuredDraftOpen: structuredDraftStateRef.current.open,
+      structuredDraftDirty: structuredDraftStateRef.current.dirty,
+    });
+  }, []);
 
   const handleStructuredDraftStateChange = useCallback((state: StructuredDraftState) => {
+    structuredDraftStateRef.current = state;
     setStructuredDraftState((prev) =>
       prev.open === state.open && prev.dirty === state.dirty ? prev : state
     );
@@ -371,55 +411,48 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     }
   }, []);
 
-  // --- Dirty computations ---
-  const coreDirtyKeys = useMemo(() => {
-    const dirty: (keyof GraduateProfile)[] = [];
-    for (const key of CORE_LEGACY_EDITABLE_KEYS) {
-      if (key === 'expected_salary_rm') {
-        const parsed = salaryInput.trim() === '' ? null : Number(salaryInput.trim());
-        const savedVal = savedCore.expected_salary_rm ?? null;
-        if (
-          (salaryInput.trim() !== '' && Number.isNaN(parsed)) ||
-          parsed !== savedVal
-        ) {
-          dirty.push(key);
-        }
-      } else if (!stableEqual(coreDraft[key], savedCore[key])) {
-        dirty.push(key);
-      }
-    }
-    return dirty;
-  }, [coreDraft, savedCore, salaryInput]);
-
-  const extDirtyKeys = useMemo(() => {
-    if (!extLoaded) return [] as (keyof Required<ExtendedGraduateProfileFields>)[];
-    const dirty: (keyof Required<ExtendedGraduateProfileFields>)[] = [];
-    for (const key of EXTENDED_EDITABLE_KEYS) {
-      if (key === 'cgpa') {
-        const parsed = parseOptionalNumberInput(cgpaInput);
-        if (parsed === 'invalid' || parsed !== savedExt.cgpa) {
-          dirty.push('cgpa');
-        }
-      } else if (key === 'cgpa_scale') {
-        const parsed = parseOptionalNumberInput(cgpaScaleInput);
-        if (parsed === 'invalid' || parsed !== savedExt.cgpa_scale) {
-          dirty.push('cgpa_scale');
-        }
-      } else if (!stableEqual(extDraft[key], savedExt[key])) {
-        dirty.push(key);
-      }
-    }
-    return dirty;
-  }, [extDraft, savedExt, extLoaded, cgpaInput, cgpaScaleInput]);
-
-  const coreDirty = coreDirtyKeys.length > 0;
-  const extDirty = extDirtyKeys.length > 0;
-  const refsDirty = useMemo(
-    () => !stableEqual(refsDraft, savedRefs),
-    [refsDraft, savedRefs]
+  // --- Dirty computations (single source of truth shared with synchronous ref checks) ---
+  const dirtySummary = useMemo(
+    () =>
+      computeDirtyLayerSummary({
+        savedCore,
+        coreDraft,
+        salaryInput,
+        extLoaded,
+        savedExt,
+        extDraft,
+        cgpaInput,
+        cgpaScaleInput,
+        savedRefs,
+        refsDraft,
+        structuredDraftOpen: structuredDraftState.open,
+        structuredDraftDirty: structuredDraftState.dirty,
+      }),
+    [
+      savedCore,
+      coreDraft,
+      salaryInput,
+      extLoaded,
+      savedExt,
+      extDraft,
+      cgpaInput,
+      cgpaScaleInput,
+      savedRefs,
+      refsDraft,
+      structuredDraftState.open,
+      structuredDraftState.dirty,
+    ]
   );
-  const hasUnfinishedStructuredDraft = structuredDraftState.open && structuredDraftState.dirty;
-  const anyDirty = coreDirty || extDirty || refsDirty || hasUnfinishedStructuredDraft;
+
+  const {
+    coreDirtyKeys,
+    extDirtyKeys,
+    coreDirty,
+    extDirty,
+    refsDirty,
+    hasUnfinishedStructuredDraft,
+    anyDirty,
+  } = dirtySummary;
 
   useEffect(() => {
     onDirtyChange?.(anyDirty);
@@ -429,25 +462,31 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     onUnfinishedEntryChange?.(structuredDraftState.open);
   }, [structuredDraftState.open, onUnfinishedEntryChange]);
 
-  // Clear parent dirty flags if editor unmounts (e.g. tab switch after Save & Continue)
+  useEffect(() => {
+    onSectionDialogChange?.(Boolean(pendingSectionSwitch));
+  }, [pendingSectionSwitch, onSectionDialogChange]);
+
+  // Clear parent dirty flags if editor unmounts
   useEffect(() => {
     return () => {
       onDirtyChange?.(false);
       onUnfinishedEntryChange?.(false);
+      onSectionDialogChange?.(false);
     };
-  }, [onDirtyChange, onUnfinishedEntryChange]);
+  }, [onDirtyChange, onUnfinishedEntryChange, onSectionDialogChange]);
 
-  // Allow Escape key to close the unfinished-entry section-switch dialog (Stay & Keep Editing)
-  useEffect(() => {
-    if (!pendingSectionSwitch) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setPendingSectionSwitch(null);
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [pendingSectionSwitch]);
+  const dismissSectionSwitchDialog = useCallback(() => {
+    sectionRestoreFocusRef.current = true;
+    setPendingSectionSwitch(null);
+  }, []);
+
+  useModalFocusTrap({
+    open: Boolean(pendingSectionSwitch),
+    dialogRef: sectionDialogRef,
+    initialFocusRef: sectionStayBtnRef,
+    onDismiss: dismissSectionSwitchDialog,
+    shouldRestoreFocusRef: sectionRestoreFocusRef,
+  });
 
   // --- Fetch extended & private references cleanly ---
   const loadExtended = useCallback(async (graduateId: string, gen: number) => {
@@ -458,10 +497,17 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       const data = await api.getGraduateExtended(graduateId);
       if (sessionGenRef.current !== gen || extLoadSeqRef.current !== reqSeq) return;
       const clean = extractExtendedFields(data);
+      const nextCgpa = clean.cgpa !== null ? String(clean.cgpa) : '';
+      const nextScale = clean.cgpa_scale !== null ? String(clean.cgpa_scale) : '';
+      savedExtRef.current = clean;
+      extDraftRef.current = cloneExtended(clean);
+      cgpaInputRef.current = nextCgpa;
+      cgpaScaleInputRef.current = nextScale;
+      extLoadedRef.current = true;
       setSavedExt(clean);
       setExtDraft(cloneExtended(clean));
-      setCgpaInput(clean.cgpa !== null ? String(clean.cgpa) : '');
-      setCgpaScaleInput(clean.cgpa_scale !== null ? String(clean.cgpa_scale) : '');
+      setCgpaInput(nextCgpa);
+      setCgpaScaleInput(nextScale);
       setExtLoaded(true);
       setExtLayerError(false);
     } catch (err) {
@@ -472,6 +518,7 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
           ? localizeErrorMessage(err.message, loc)
           : TRANSLATIONS[loc].profileEditor.loadExtendedError
       );
+      extLoadedRef.current = false;
       setExtLoaded(false);
     } finally {
       if (sessionGenRef.current === gen && extLoadSeqRef.current === reqSeq) {
@@ -488,6 +535,8 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       const data = await api.getGraduateReferences(graduateId);
       if (sessionGenRef.current !== gen || refsLoadSeqRef.current !== reqSeq) return;
       const entries = Array.isArray(data.references) ? cloneReferences(data.references) : [];
+      savedRefsRef.current = entries;
+      refsDraftRef.current = cloneReferences(entries);
       setSavedRefs(entries);
       setRefsDraft(cloneReferences(entries));
     } catch (err) {
@@ -514,14 +563,26 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     savingRefsRef.current = false;
 
     // Clear all sensitive in-memory state immediately before loading
-    setSavedCore(profile);
-    setCoreDraft(profile);
-    setSalaryInput(
+    const initialSalary =
       profile.expected_salary_rm !== null && profile.expected_salary_rm !== undefined
         ? String(profile.expected_salary_rm)
-        : ''
-    );
+        : '';
     const emptyExt = createEmptyExtendedProfileFields();
+    savedCoreRef.current = profile;
+    coreDraftRef.current = profile;
+    salaryInputRef.current = initialSalary;
+    savedExtRef.current = emptyExt;
+    extDraftRef.current = cloneExtended(emptyExt);
+    cgpaInputRef.current = '';
+    cgpaScaleInputRef.current = '';
+    extLoadedRef.current = false;
+    savedRefsRef.current = [];
+    refsDraftRef.current = [];
+    structuredDraftStateRef.current = { open: false, dirty: false };
+
+    setSavedCore(profile);
+    setCoreDraft(profile);
+    setSalaryInput(initialSalary);
     setSavedExt(emptyExt);
     setExtDraft(cloneExtended(emptyExt));
     setCgpaInput('');
@@ -562,12 +623,13 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
   useEffect(() => {
     const identityKey = `${profile.id}:${profile.user_id}:${sessionResetKey}`;
     if (identityKey !== lastResetKeyRef.current) return;
-    if (profile.updated_at === savedCore.updated_at) return;
+    if (profile.updated_at === savedCoreRef.current.updated_at) return;
 
+    const prevSaved = savedCoreRef.current;
     setCoreDraft((prevDraft) => {
       const merged: GraduateProfile = { ...prevDraft };
       for (const key of CORE_LEGACY_EDITABLE_KEYS) {
-        if (stableEqual(prevDraft[key], savedCore[key])) {
+        if (stableEqual(prevDraft[key], prevSaved[key])) {
           (merged as unknown as Record<string, unknown>)[key] = profile[key];
         }
       }
@@ -576,18 +638,21 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       merged.employment_status_updated_at = profile.employment_status_updated_at;
       merged.employer_preview_consent = profile.employer_preview_consent;
       merged.account_consent = profile.account_consent;
+      coreDraftRef.current = merged;
       return merged;
     });
+    savedCoreRef.current = profile;
     setSavedCore(profile);
     if (
-      (salaryInput.trim() === '' ? null : Number(salaryInput.trim())) ===
-      (savedCore.expected_salary_rm ?? null)
+      (salaryInputRef.current.trim() === '' ? null : Number(salaryInputRef.current.trim())) ===
+      (prevSaved.expected_salary_rm ?? null)
     ) {
-      setSalaryInput(
+      const nextSal =
         profile.expected_salary_rm !== null && profile.expected_salary_rm !== undefined
           ? String(profile.expected_salary_rm)
-          : ''
-      );
+          : '';
+      salaryInputRef.current = nextSal;
+      setSalaryInput(nextSal);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [profile]);
@@ -604,7 +669,11 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
 
   // --- Field update helpers ---
   function updateCore<K extends keyof GraduateProfile>(key: K, value: GraduateProfile[K]) {
-    setCoreDraft((prev) => ({ ...prev, [key]: value }));
+    setCoreDraft((prev) => {
+      const next = { ...prev, [key]: value };
+      coreDraftRef.current = next;
+      return next;
+    });
     setSaveMainError('');
     setSaveMainSuccess('');
     setCrossSectionErrorTarget(null);
@@ -641,7 +710,11 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     key: K,
     value: Required<ExtendedGraduateProfileFields>[K]
   ) {
-    setExtDraft((prev) => ({ ...prev, [key]: value }));
+    setExtDraft((prev) => {
+      const next = { ...prev, [key]: value };
+      extDraftRef.current = next;
+      return next;
+    });
     setSaveMainError('');
     setSaveMainSuccess('');
     setCrossSectionErrorTarget(null);
@@ -799,31 +872,38 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     return errs;
   }
 
-  function buildDirtyLegacyPayload(): Partial<GraduateProfile> {
+  function buildDirtyLegacyPayloadFromRefs(
+    dirtyKeys: (keyof GraduateProfile)[]
+  ): Partial<GraduateProfile> {
     const payload: Partial<GraduateProfile> = {};
-    for (const key of coreDirtyKeys) {
+    const draft = coreDraftRef.current;
+    const salRaw = salaryInputRef.current;
+    for (const key of dirtyKeys) {
       if (key === 'expected_salary_rm') {
-        payload.expected_salary_rm = salaryInput.trim() === '' ? null : Number(salaryInput.trim());
+        payload.expected_salary_rm = salRaw.trim() === '' ? null : Number(salRaw.trim());
       } else {
-        (payload as Record<string, unknown>)[key] = coreDraft[key];
+        (payload as Record<string, unknown>)[key] = draft[key];
       }
     }
     return payload;
   }
 
-  function buildDirtyExtendedPayload(): Partial<ExtendedGraduateProfileFields> {
+  function buildDirtyExtendedPayloadFromRefs(
+    dirtyKeys: (keyof Required<ExtendedGraduateProfileFields>)[]
+  ): Partial<ExtendedGraduateProfileFields> {
     const payload: Partial<ExtendedGraduateProfileFields> = {};
+    const draft = extDraftRef.current;
     let includeCgpaPair = false;
-    for (const key of extDirtyKeys) {
+    for (const key of dirtyKeys) {
       if (key === 'cgpa' || key === 'cgpa_scale') {
         includeCgpaPair = true;
       } else {
-        (payload as Record<string, unknown>)[key] = extDraft[key];
+        (payload as Record<string, unknown>)[key] = draft[key];
       }
     }
     if (includeCgpaPair) {
-      const parsedCgpa = parseOptionalNumberInput(cgpaInput);
-      const parsedScale = parseOptionalNumberInput(cgpaScaleInput);
+      const parsedCgpa = parseOptionalDecimalDraftInput(cgpaInputRef.current);
+      const parsedScale = parseOptionalDecimalDraftInput(cgpaScaleInputRef.current);
       payload.cgpa = parsedCgpa === 'invalid' ? null : parsedCgpa;
       payload.cgpa_scale = parsedScale === 'invalid' ? null : parsedScale;
     }
@@ -873,9 +953,17 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     }
   }
 
-  async function handleSaveMain(e?: React.FormEvent): Promise<boolean> {
+  interface LayerSaveResult {
+    requestsSucceeded: boolean;
+    preservedNewerEdits: boolean;
+    sessionValid: boolean;
+  }
+
+  async function handleSaveMain(e?: React.FormEvent): Promise<LayerSaveResult> {
     if (e) e.preventDefault();
-    if (savingMainRef.current) return false;
+    if (savingMainRef.current) {
+      return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: true };
+    }
 
     setSaveMainError('');
     setSaveMainSuccess('');
@@ -887,12 +975,13 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       setUnfinishedSaveNotice(pe.unfinishedEntrySaveBlocked);
       const formId = SECTION_FORM_ID_MAP[activeSectionRef.current];
       if (formId) focusFieldById(formId);
-      return false;
+      return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: true };
     }
 
-    if (!coreDirty && !extDirty) {
+    const liveBefore = getLiveDirtySummary();
+    if (!liveBefore.coreDirty && !liveBefore.extDirty) {
       setSaveMainSuccess(pe.noChangesToSave);
-      return true;
+      return { requestsSucceeded: true, preservedNewerEdits: false, sessionValid: true };
     }
 
     const nextErrs = validateAllMainLayers();
@@ -910,15 +999,15 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       } else {
         focusFieldById(target.elementId);
       }
-      return false;
+      return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: true };
     }
 
     // Check core array fields for PDPA MyKad patterns
     const coreArrayPdpa = containsSensitiveIdData({
-      technical_skills: coreDraft.technical_skills,
-      practical_skills: coreDraft.practical_skills,
-      soft_skills: coreDraft.soft_skills,
-      certifications: coreDraft.certifications,
+      technical_skills: coreDraftRef.current.technical_skills,
+      practical_skills: coreDraftRef.current.practical_skills,
+      soft_skills: coreDraftRef.current.soft_skills,
+      certifications: coreDraftRef.current.certifications,
     });
     if (coreArrayPdpa.blocked) {
       setSaveMainError(pe.errSensitiveIdBlocked);
@@ -929,7 +1018,7 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
           message: pe.errSensitiveIdBlocked,
         });
       }
-      return false;
+      return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: true };
     }
 
     setFieldErrors({});
@@ -944,8 +1033,12 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     const submittedCgpaInput = cgpaInputRef.current;
     const submittedCgpaScaleInput = cgpaScaleInputRef.current;
 
-    const legacyDelta = coreDirty ? buildDirtyLegacyPayload() : null;
-    const extDelta = extDirty ? buildDirtyExtendedPayload() : null;
+    const legacyDelta = liveBefore.coreDirty
+      ? buildDirtyLegacyPayloadFromRefs(liveBefore.coreDirtyKeys)
+      : null;
+    const extDelta = liveBefore.extDirty
+      ? buildDirtyExtendedPayloadFromRefs(liveBefore.extDirtyKeys)
+      : null;
 
     savingMainRef.current = true;
     setSavingMain(true);
@@ -960,7 +1053,9 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       if (legacyDelta) {
         try {
           const saved = await api.patchGraduate(profile.id, legacyDelta);
-          if (sessionGenRef.current !== gen) return false;
+          if (sessionGenRef.current !== gen) {
+            return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: false };
+          }
           const reconciled = reconcileCoreDraftAfterSave({
             currentDraft: coreDraftRef.current,
             currentSalaryInput: salaryInputRef.current,
@@ -968,17 +1063,20 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
             submittedSalaryInput,
             savedFromServer: saved,
           });
+          savedCoreRef.current = saved;
+          coreDraftRef.current = reconciled.nextDraft;
+          salaryInputRef.current = reconciled.nextSalaryInput;
           setSavedCore(saved);
           setCoreDraft(reconciled.nextDraft);
           setSalaryInput(reconciled.nextSalaryInput);
-          coreDraftRef.current = reconciled.nextDraft;
-          salaryInputRef.current = reconciled.nextSalaryInput;
           preservedAnyNewerEdits = preservedAnyNewerEdits || reconciled.preservedNewerEdits;
           onProfileUpdated(saved);
           setCoreLayerError(false);
           coreSucceeded = true;
         } catch (err) {
-          if (sessionGenRef.current !== gen) return false;
+          if (sessionGenRef.current !== gen) {
+            return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: false };
+          }
           setCoreLayerError(true);
           const loc = localeRef.current;
           coreErrMsg =
@@ -992,7 +1090,9 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       if (extDelta) {
         try {
           const savedExtRes = await api.patchGraduateExtended(profile.id, extDelta);
-          if (sessionGenRef.current !== gen) return false;
+          if (sessionGenRef.current !== gen) {
+            return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: false };
+          }
           const clean = extractExtendedFields(savedExtRes);
           const reconciled = reconcileExtendedDraftAfterSave({
             currentDraft: extDraftRef.current,
@@ -1003,18 +1103,22 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
             submittedScaleInput: submittedCgpaScaleInput,
             savedFromServer: clean,
           });
-          setSavedExt(clean);
-          setExtDraft(cloneExtended(reconciled.nextDraft));
-          setCgpaInput(reconciled.nextCgpaInput);
-          setCgpaScaleInput(reconciled.nextScaleInput);
-          extDraftRef.current = reconciled.nextDraft;
+          const clonedNextExt = cloneExtended(reconciled.nextDraft);
+          savedExtRef.current = clean;
+          extDraftRef.current = clonedNextExt;
           cgpaInputRef.current = reconciled.nextCgpaInput;
           cgpaScaleInputRef.current = reconciled.nextScaleInput;
+          setSavedExt(clean);
+          setExtDraft(clonedNextExt);
+          setCgpaInput(reconciled.nextCgpaInput);
+          setCgpaScaleInput(reconciled.nextScaleInput);
           preservedAnyNewerEdits = preservedAnyNewerEdits || reconciled.preservedNewerEdits;
           setExtLayerError(false);
           extSucceeded = true;
         } catch (err) {
-          if (sessionGenRef.current !== gen) return false;
+          if (sessionGenRef.current !== gen) {
+            return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: false };
+          }
           setExtLayerError(true);
           const loc = localeRef.current;
           extErrMsg =
@@ -1025,38 +1129,48 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
         }
       }
 
-      if (sessionGenRef.current !== gen) return false;
+      if (sessionGenRef.current !== gen) {
+        return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: false };
+      }
 
-      const newerSuffix = preservedAnyNewerEdits ? ` ${pe.savePreservedNewerEdits}` : '';
+      const activePe = TRANSLATIONS[localeRef.current].profileEditor;
+      const newerSuffix = preservedAnyNewerEdits ? ` ${activePe.savePreservedNewerEdits}` : '';
 
       // Honest per-layer outcome reporting (never claims atomicity across two requests)
       if (legacyDelta && extDelta) {
         if (coreSucceeded && extSucceeded) {
-          setSaveMainSuccess(`${pe.saveBothSuccess}${newerSuffix}`.trim());
+          setSaveMainSuccess(`${activePe.saveBothSuccess}${newerSuffix}`.trim());
         } else if (coreSucceeded && !extSucceeded) {
-          setSaveMainSuccess(`${pe.saveCoreSuccess}${newerSuffix}`.trim());
-          setSaveMainError(`${pe.savePartialCoreOkExtFail} ${extErrMsg}`.trim());
+          setSaveMainSuccess(`${activePe.saveCoreSuccess}${newerSuffix}`.trim());
+          setSaveMainError(`${activePe.savePartialCoreOkExtFail} ${extErrMsg}`.trim());
         } else if (!coreSucceeded && extSucceeded) {
-          setSaveMainSuccess(`${pe.saveExtendedSuccess}${newerSuffix}`.trim());
-          setSaveMainError(`${pe.savePartialExtOkCoreFail} ${coreErrMsg}`.trim());
+          setSaveMainSuccess(`${activePe.saveExtendedSuccess}${newerSuffix}`.trim());
+          setSaveMainError(`${activePe.savePartialExtOkCoreFail} ${coreErrMsg}`.trim());
         } else {
           setSaveMainError([coreErrMsg, extErrMsg].filter(Boolean).join(' '));
         }
       } else if (legacyDelta) {
         if (coreSucceeded) {
-          setSaveMainSuccess(`${pe.saveCoreSuccess}${newerSuffix}`.trim());
+          setSaveMainSuccess(`${activePe.saveCoreSuccess}${newerSuffix}`.trim());
         } else {
           setSaveMainError(coreErrMsg);
         }
       } else if (extDelta) {
         if (extSucceeded) {
-          setSaveMainSuccess(`${pe.saveExtendedSuccess}${newerSuffix}`.trim());
+          setSaveMainSuccess(`${activePe.saveExtendedSuccess}${newerSuffix}`.trim());
         } else {
           setSaveMainError(extErrMsg);
         }
       }
 
-      return (!legacyDelta || coreSucceeded) && (!extDelta || extSucceeded);
+      const liveAfter = getLiveDirtySummary();
+      onDirtyChange?.(liveAfter.anyDirty);
+
+      return {
+        requestsSucceeded: (!legacyDelta || coreSucceeded) && (!extDelta || extSucceeded),
+        preservedNewerEdits: preservedAnyNewerEdits,
+        sessionValid: true,
+      };
     } finally {
       savingMainRef.current = false;
       if (sessionGenRef.current === gen) {
@@ -1066,15 +1180,27 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
   }
 
   function handleDiscardMain() {
-    setCoreDraft(savedCore);
-    setSalaryInput(
-      savedCore.expected_salary_rm !== null && savedCore.expected_salary_rm !== undefined
-        ? String(savedCore.expected_salary_rm)
-        : ''
-    );
-    setExtDraft(cloneExtended(savedExt));
-    setCgpaInput(savedExt.cgpa !== null ? String(savedExt.cgpa) : '');
-    setCgpaScaleInput(savedExt.cgpa_scale !== null ? String(savedExt.cgpa_scale) : '');
+    const cleanSalary =
+      savedCoreRef.current.expected_salary_rm !== null &&
+      savedCoreRef.current.expected_salary_rm !== undefined
+        ? String(savedCoreRef.current.expected_salary_rm)
+        : '';
+    const cleanExt = cloneExtended(savedExtRef.current);
+    const cleanCgpa = savedExtRef.current.cgpa !== null ? String(savedExtRef.current.cgpa) : '';
+    const cleanScale =
+      savedExtRef.current.cgpa_scale !== null ? String(savedExtRef.current.cgpa_scale) : '';
+
+    coreDraftRef.current = savedCoreRef.current;
+    salaryInputRef.current = cleanSalary;
+    extDraftRef.current = cleanExt;
+    cgpaInputRef.current = cleanCgpa;
+    cgpaScaleInputRef.current = cleanScale;
+
+    setCoreDraft(savedCoreRef.current);
+    setSalaryInput(cleanSalary);
+    setExtDraft(cleanExt);
+    setCgpaInput(cleanCgpa);
+    setCgpaScaleInput(cleanScale);
     setFieldErrors({});
     setSaveMainError('');
     setSaveMainSuccess('');
@@ -1086,14 +1212,18 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       prev.professional_references ? { professional_references: prev.professional_references } : {}
     );
     if (activeSectionRef.current !== 'references') {
+      structuredDraftStateRef.current = { open: false, dirty: false };
       setDiscardSignal((n) => n + 1);
       setStructuredDraftState({ open: false, dirty: false });
     }
+    onDirtyChange?.(getLiveDirtySummary().anyDirty);
   }
 
   // --- Dedicated Section 9 Private References Save & Discard ---
-  async function handleSaveReferences(): Promise<boolean> {
-    if (savingRefsRef.current) return false;
+  async function handleSaveReferences(): Promise<LayerSaveResult> {
+    if (savingRefsRef.current) {
+      return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: true };
+    }
     setRefsSaveError('');
     setRefsSaveSuccess('');
     setUnfinishedSaveNotice('');
@@ -1102,7 +1232,7 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     if (activeSectionRef.current === 'references' && structuredDraftStateRef.current.open) {
       setUnfinishedSaveNotice(pe.unfinishedEntrySaveBlocked);
       focusFieldById('ref-entry-form');
-      return false;
+      return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: true };
     }
 
     setStructuredExternalErrors((prev) => {
@@ -1119,24 +1249,36 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     setRefsSaving(true);
     try {
       const res = await api.patchGraduateReferences(profile.id, submittedRefs);
-      if (sessionGenRef.current !== gen) return false;
+      if (sessionGenRef.current !== gen) {
+        return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: false };
+      }
       const savedList = Array.isArray(res.references) ? cloneReferences(res.references) : [];
       const reconciled = reconcileReferencesDraftAfterSave({
         currentDraft: refsDraftRef.current,
         submittedRefs,
         savedFromServer: savedList,
       });
+      savedRefsRef.current = savedList;
+      refsDraftRef.current = reconciled.nextDraft;
       setSavedRefs(savedList);
       setRefsDraft(reconciled.nextDraft);
-      refsDraftRef.current = reconciled.nextDraft;
+      const activePe = TRANSLATIONS[localeRef.current].profileEditor;
       setRefsSaveSuccess(
         reconciled.preservedNewerEdits
-          ? `${pe.saveReferencesSuccess} ${pe.savePreservedNewerEdits}`
-          : pe.saveReferencesSuccess
+          ? `${activePe.saveReferencesSuccess} ${activePe.savePreservedNewerEdits}`
+          : activePe.saveReferencesSuccess
       );
-      return true;
+      const liveAfter = getLiveDirtySummary();
+      onDirtyChange?.(liveAfter.anyDirty);
+      return {
+        requestsSucceeded: true,
+        preservedNewerEdits: reconciled.preservedNewerEdits,
+        sessionValid: true,
+      };
     } catch (err) {
-      if (sessionGenRef.current !== gen) return false;
+      if (sessionGenRef.current !== gen) {
+        return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: false };
+      }
       const loc = localeRef.current;
       const msg =
         err instanceof ApiError ? localizeErrorMessage(err.message, loc) : g.profileSaveErr;
@@ -1144,7 +1286,7 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       if (err instanceof ApiError && err.field) {
         applyServerFieldError(err.field, msg);
       }
-      return false;
+      return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: true };
     } finally {
       savingRefsRef.current = false;
       if (sessionGenRef.current === gen) {
@@ -1154,7 +1296,9 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
   }
 
   function handleDiscardReferences() {
-    setRefsDraft(cloneReferences(savedRefs));
+    const cleanRefs = cloneReferences(savedRefsRef.current);
+    refsDraftRef.current = cleanRefs;
+    setRefsDraft(cleanRefs);
     setRefsSaveError('');
     setRefsSaveSuccess('');
     setUnfinishedSaveNotice('');
@@ -1165,72 +1309,146 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       return next;
     });
     if (activeSectionRef.current === 'references') {
+      structuredDraftStateRef.current = { open: false, dirty: false };
       setDiscardSignal((n) => n + 1);
       setStructuredDraftState({ open: false, dirty: false });
     }
+    onDirtyChange?.(getLiveDirtySummary().anyDirty);
   }
 
-  // Expose imperative handle to GraduatePortal for Save & Continue / Discard & Continue (UX-5C-002)
+  // Expose imperative handle to GraduatePortal for Save & Continue, Discard, and Unified Section Guard
   const latestActionsRef = useRef({
     handleSaveMain,
     handleSaveReferences,
     handleDiscardMain,
     handleDiscardReferences,
-    coreDirty,
-    extDirty,
-    refsDirty,
-    anyDirty,
+    goToSection,
   });
   latestActionsRef.current = {
     handleSaveMain,
     handleSaveReferences,
     handleDiscardMain,
     handleDiscardReferences,
-    coreDirty,
-    extDirty,
-    refsDirty,
-    anyDirty,
+    goToSection,
   };
 
   useEffect(() => {
     if (!editorHandleRef) return;
     editorHandleRef.current = {
-      saveAllDirty: async () => {
-        if (structuredDraftStateRef.current.open) {
-          setUnfinishedSaveNotice(TRANSLATIONS[localeRef.current].profileEditor.unfinishedEntrySaveBlocked);
+      saveAllDirty: async (): Promise<SaveAndContinueOutcome> => {
+        const startGen = sessionGenRef.current;
+
+        // Prevent duplicate / overlapping saves across Core, Extended & Private References
+        if (savingMainRef.current || savingRefsRef.current) {
+          const live = getLiveDirtySummary();
+          return {
+            canNavigate: false,
+            reason: 'busy',
+            preservedNewerEdits: false,
+            remainingDirtyLayers: live.dirtyLayers,
+          };
+        }
+
+        const initialDirty = getLiveDirtySummary();
+        if (initialDirty.unfinishedEntryOpen) {
+          setUnfinishedSaveNotice(
+            TRANSLATIONS[localeRef.current].profileEditor.unfinishedEntrySaveBlocked
+          );
           const formId = SECTION_FORM_ID_MAP[activeSectionRef.current];
           if (formId) focusFieldById(formId);
-          return false;
+          return {
+            canNavigate: false,
+            reason: 'unfinished_entry',
+            preservedNewerEdits: false,
+            remainingDirtyLayers: initialDirty.dirtyLayers,
+          };
         }
-        const actions = latestActionsRef.current;
-        let ok = true;
-        if (actions.coreDirty || actions.extDirty) {
-          const mainOk = await actions.handleSaveMain();
-          if (!mainOk) ok = false;
+
+        let allRequestsSucceeded = true;
+        let anyPreservedNewerEdits = false;
+        let sessionStillValid = true;
+
+        if (initialDirty.coreDirty || initialDirty.extDirty) {
+          const mainRes = await latestActionsRef.current.handleSaveMain();
+          if (sessionGenRef.current !== startGen || !mainRes.sessionValid) {
+            sessionStillValid = false;
+          } else {
+            if (!mainRes.requestsSucceeded) allRequestsSucceeded = false;
+            if (mainRes.preservedNewerEdits) anyPreservedNewerEdits = true;
+          }
         }
-        if (ok && actions.refsDirty) {
-          const refsOk = await actions.handleSaveReferences();
-          if (!refsOk) ok = false;
+
+        // Re-check live dirty summary AFTER awaiting Core/Extended (never rely on stale pre-save state)
+        const afterMainDirty = getLiveDirtySummary();
+        if (
+          sessionStillValid &&
+          allRequestsSucceeded &&
+          !afterMainDirty.unfinishedEntryOpen &&
+          afterMainDirty.refsDirty
+        ) {
+          const refsRes = await latestActionsRef.current.handleSaveReferences();
+          if (sessionGenRef.current !== startGen || !refsRes.sessionValid) {
+            sessionStillValid = false;
+          } else {
+            if (!refsRes.requestsSucceeded) allRequestsSucceeded = false;
+            if (refsRes.preservedNewerEdits) anyPreservedNewerEdits = true;
+          }
         }
-        return ok;
+
+        const finalSessionValid = sessionStillValid && sessionGenRef.current === startGen;
+        const finalDirty = getLiveDirtySummary();
+
+        const outcome = evaluateSaveAndContinueOutcome({
+          sessionValid: finalSessionValid,
+          requestsSucceeded: allRequestsSucceeded,
+          preservedNewerEdits: anyPreservedNewerEdits,
+          remainingDirty: finalDirty,
+        });
+
+        if (finalSessionValid) {
+          // Reflect live dirty state accurately—never forcibly clear dirty flags when edits remain
+          onDirtyChange?.(finalDirty.anyDirty);
+          onUnfinishedEntryChange?.(finalDirty.unfinishedEntryOpen);
+
+          if (
+            !outcome.canNavigate &&
+            (outcome.reason === 'newer_edits_remain' || outcome.reason === 'dirty_layers_remain')
+          ) {
+            const msg = TRANSLATIONS[localeRef.current].profileEditor.navGuardNewerEditsRemain;
+            if (activeSectionRef.current === 'references') {
+              setRefsSaveSuccess(msg);
+            } else {
+              setSaveMainSuccess(msg);
+            }
+          }
+        }
+
+        return outcome;
       },
       discardAllDirty: () => {
+        if (savingMainRef.current || savingRefsRef.current) return;
         const actions = latestActionsRef.current;
         actions.handleDiscardMain();
         actions.handleDiscardReferences();
+        structuredDraftStateRef.current = { open: false, dirty: false };
         setDiscardSignal((n) => n + 1);
         setStructuredDraftState({ open: false, dirty: false });
         setPendingSectionSwitch(null);
+        onDirtyChange?.(false);
+        onUnfinishedEntryChange?.(false);
       },
       hasUnfinishedEntry: () => structuredDraftStateRef.current.open,
-      hasUnsavedChanges: () => latestActionsRef.current.anyDirty,
+      hasUnsavedChanges: () => getLiveDirtySummary().anyDirty,
+      requestSectionChange: (nextSection, focusElId) =>
+        latestActionsRef.current.goToSection(nextSection, focusElId),
+      hasOpenSectionDialog: () => Boolean(pendingSectionSwitchRef.current),
     };
     return () => {
       if (editorHandleRef) {
         editorHandleRef.current = null;
       }
     };
-  }, [editorHandleRef]);
+  }, [editorHandleRef, getLiveDirtySummary, onDirtyChange, onUnfinishedEntryChange]);
 
   // --- Section metadata & dirty badges ---
   const sectionDirtyMap: Record<ProfileEditorSectionId, boolean> = useMemo(() => {
@@ -1394,16 +1612,21 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     }
   }
 
-  function goToSection(next: ProfileEditorSectionId, focusElId?: string) {
-    if (next === activeSection) {
+  function goToSection(next: ProfileEditorSectionId, focusElId?: string): boolean {
+    if (savingMainRef.current || savingRefsRef.current) {
+      return false;
+    }
+    if (next === activeSectionRef.current) {
       if (focusElId) focusFieldById(focusElId);
-      return;
+      return true;
     }
     if (structuredDraftStateRef.current.open && structuredDraftStateRef.current.dirty) {
+      sectionRestoreFocusRef.current = true;
       setPendingSectionSwitch({ next, focusElId });
-      return;
+      return false;
     }
     performSectionSwitch(next, focusElId);
+    return true;
   }
 
   function renderLayerIndicator(label: string, dirty: boolean, hasError: boolean) {
@@ -2060,6 +2283,7 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
                         }
                         value={cgpaInput}
                         onChange={(e) => {
+                          cgpaInputRef.current = e.target.value;
                           setCgpaInput(e.target.value);
                           setSaveMainError('');
                           setSaveMainSuccess('');
@@ -2090,6 +2314,8 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
                             type="button"
                             disabled={!extLoaded}
                             onClick={() => {
+                              cgpaInputRef.current = '';
+                              cgpaScaleInputRef.current = '';
                               setCgpaInput('');
                               setCgpaScaleInput('');
                               setFieldErrors((prev) => {
@@ -2113,6 +2339,7 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
                         aria-invalid={Boolean(fieldErrors.cgpa) || undefined}
                         value={cgpaScaleInput}
                         onChange={(e) => {
+                          cgpaScaleInputRef.current = e.target.value;
                           setCgpaScaleInput(e.target.value);
                           setSaveMainError('');
                           setSaveMainSuccess('');
@@ -2316,6 +2543,7 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
                       value={salaryInput}
                       onChange={(e) => {
                         const raw = e.target.value;
+                        salaryInputRef.current = raw;
                         setSalaryInput(raw);
                         setSaveMainError('');
                         setSaveMainSuccess('');
@@ -2788,11 +3016,15 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
                 void loadReferences(profile.id, sessionGenRef.current);
               }}
               onChange={(next) => {
+                refsDraftRef.current = next;
                 setRefsDraft(next);
                 setRefsSaveError('');
                 setRefsSaveSuccess('');
               }}
-              onSave={handleSaveReferences}
+              onSave={async () => {
+                const res = await handleSaveReferences();
+                return res.requestsSucceeded;
+              }}
               onDiscard={handleDiscardReferences}
               onClearAlerts={() => {
                 setRefsSaveError('');
@@ -2867,20 +3099,22 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
         </div>
       </div>
 
-      {/* Accessible Unfinished Entry Section-Switch Confirmation Dialog (UX-5C-001) */}
+      {/* Accessible Unfinished Entry Section-Switch Confirmation Dialog (UX-5C-001 / UX-5C-005) */}
       {pendingSectionSwitch && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0D2942]/50 p-4 backdrop-blur-xs"
+          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2942]/50 p-4 backdrop-blur-xs"
           role="presentation"
-          onClick={() => setPendingSectionSwitch(null)}
+          onClick={dismissSectionSwitchDialog}
         >
           <div
+            ref={sectionDialogRef}
+            tabIndex={-1}
             role="alertdialog"
             aria-modal="true"
             aria-labelledby="unfinished-entry-dialog-title"
             aria-describedby="unfinished-entry-dialog-desc"
             onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-[#DFE5EB] bg-white p-6 shadow-xl space-y-4"
+            className="w-full max-w-md rounded-2xl border border-[#DFE5EB] bg-white p-6 shadow-xl space-y-4 outline-none"
           >
             <div className="flex items-start gap-3">
               <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#B45309]" aria-hidden="true" />
@@ -2905,6 +3139,8 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
                 type="button"
                 onClick={() => {
                   const target = pendingSectionSwitch;
+                  sectionRestoreFocusRef.current = false;
+                  structuredDraftStateRef.current = { open: false, dirty: false };
                   setDiscardSignal((n) => n + 1);
                   setStructuredDraftState({ open: false, dirty: false });
                   performSectionSwitch(target.next, target.focusElId);
@@ -2914,8 +3150,10 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
                 {pe.discardUnfinishedEntryBtn}
               </button>
               <button
+                ref={sectionStayBtnRef}
                 type="button"
                 onClick={() => {
+                  sectionRestoreFocusRef.current = false;
                   setPendingSectionSwitch(null);
                   const formId = SECTION_FORM_ID_MAP[activeSectionRef.current];
                   if (formId) focusFieldById(formId);
