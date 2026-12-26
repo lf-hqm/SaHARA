@@ -2,13 +2,16 @@ import React from 'react';
 import {
   formatResumeYearMonth,
   getVisibleResumeSections,
-  getResumeTemplateMetadata,
+  type EffectiveReferenceDisplayState,
+  type SafePrintableReferenceItem,
   type SafeResumeDocumentData,
 } from '../../../shared/resumeBuilder';
+import { planResumeLayoutSections } from '../../../shared/resumeTemplateDefaults';
 import type { ResumeSectionId } from '../../../shared/profileContracts';
 import { TRANSLATIONS, type Locale } from '../../../shared/i18n';
 import {
   ResumeActivitiesList,
+  ResumeBrandingFooter,
   ResumeCertificationsList,
   ResumeEducationList,
   ResumeExperienceList,
@@ -25,14 +28,17 @@ function renderSectionBody(
   section: ResumeSectionId,
   data: SafeResumeDocumentData,
   locale: Locale,
-  variant: ResumeBlockVariant
+  variant: ResumeBlockVariant,
+  referenceDisplayState: EffectiveReferenceDisplayState,
+  printableReferences: SafePrintableReferenceItem[],
+  compact = false
 ) {
   switch (section) {
     case 'summary':
       return (
         <p
-          className={`text-[13px] leading-[1.55] break-words ${
-            variant === 'ats' ? 'text-[#111827]' : 'text-[#1E293B]'
+          className={`resume-body-text text-[13px] break-words ${
+            variant === 'ats' ? 'text-[#171717]' : 'text-[#1E293B]'
           }`}
         >
           {data.career_summary}
@@ -47,58 +53,104 @@ function renderSectionBody(
     case 'projects':
       return <ResumeProjectsList items={data.projects} locale={locale} variant={variant} />;
     case 'skills':
-      return <ResumeSkillsBlock skills={data.skills} locale={locale} variant={variant} />;
+      return (
+        <ResumeSkillsBlock
+          skills={data.skills}
+          locale={locale}
+          variant={variant}
+          compact={compact}
+        />
+      );
     case 'certifications':
       return (
-        <ResumeCertificationsList items={data.certifications} locale={locale} variant={variant} />
+        <ResumeCertificationsList
+          items={data.certifications}
+          locale={locale}
+          variant={variant}
+          compact={compact}
+        />
       );
     case 'activities_awards':
       return (
         <ResumeActivitiesList items={data.activities_awards} locale={locale} variant={variant} />
       );
     case 'languages':
-      return <ResumeLanguagesBlock languages={data.languages} variant={variant} />;
+      return (
+        <ResumeLanguagesBlock
+          languages={data.languages}
+          variant={variant}
+          compact={compact}
+        />
+      );
     case 'references':
-      return <ResumeReferencesBlock locale={locale} variant={variant} />;
+      return (
+        <ResumeReferencesBlock
+          locale={locale}
+          variant={variant}
+          referenceDisplayState={referenceDisplayState}
+          printableReferences={printableReferences}
+        />
+      );
     default:
       return null;
   }
 }
 
+function getSectionWrapperClass(
+  section: ResumeSectionId,
+  referenceDisplayState: EffectiveReferenceDisplayState
+): string {
+  return section === 'references' && referenceDisplayState === 'upon_request'
+    ? 'resume-ref-statement-section'
+    : '';
+}
+
 /* ============================================================================
  * 1. ATS-FRIENDLY TEMPLATE (ats_friendly)
- * Strict single-column, white bg, black/charcoal ink, plain headings,
+ * Strict single-column, white bg, neutral charcoal/black ink, plain headings,
  * zero icons/photos/bars/sidebars/tables/branding, full selectable text.
  * ============================================================================ */
-export function AtsFriendlyTemplate({ data, locale }: ResumeTemplateProps) {
+export function AtsFriendlyTemplate({
+  data,
+  locale,
+  effectivePrefs,
+  printableReferences,
+  referenceDisplayState,
+}: ResumeTemplateProps) {
   const rb = TRANSLATIONS[locale].resumeBuilder;
-  const meta = getResumeTemplateMetadata('ats_friendly');
-  const sections = getVisibleResumeSections(data, meta.defaultSectionOrder);
+  const contentVisible = getVisibleResumeSections(
+    data,
+    effectivePrefs.section_order,
+    referenceDisplayState,
+    printableReferences.length
+  );
+  const plan = planResumeLayoutSections(effectivePrefs, contentVisible);
   const contactItems = [data.email, data.phone, data.current_location].filter(Boolean);
 
   return (
     <div
       data-resume-template="ats_friendly"
-      className="bg-white text-[#111827] font-sans p-6 sm:p-10 space-y-5"
+      data-layout-mode="single_column"
+      className="resume-sheet-root resume-sheet-pad bg-white text-[#171717] resume-sections-stack"
     >
-      <header className="border-b border-[#111827] pb-3.5">
+      <header className="border-b border-[#171717] pb-3.5">
         {data.full_name && (
-          <h2 className="text-[22px] font-bold tracking-tight text-[#111827] break-words">
+          <h2 className="resume-font-heading text-[22px] font-bold tracking-tight text-[#171717] break-words">
             {data.full_name}
           </h2>
         )}
         {data.headline && (
-          <p className="mt-0.5 text-[14px] font-medium text-[#1F2937] break-words">
+          <p className="mt-0.5 text-[14px] font-medium text-[#262626] break-words">
             {data.headline}
           </p>
         )}
         {contactItems.length > 0 && (
-          <p className="mt-2 text-[12.5px] text-[#1F2937] break-words">
+          <p className="mt-2 text-[12.5px] text-[#262626] break-words">
             {contactItems.join(' | ')}
           </p>
         )}
         {data.links.length > 0 && (
-          <p className="mt-1 text-[12px] text-[#111827] break-words">
+          <p className="mt-1 text-[12px] text-[#171717] break-words">
             {data.links.map((link, idx) => (
               <React.Fragment key={link.url}>
                 {idx > 0 && <span aria-hidden="true"> | </span>}
@@ -107,7 +159,7 @@ export function AtsFriendlyTemplate({ data, locale }: ResumeTemplateProps) {
                   label={link.label}
                   displayUrl={link.displayUrl}
                   plainTextUrl
-                  className="text-[#111827]"
+                  className="text-[#171717]"
                 />
               </React.Fragment>
             ))}
@@ -115,12 +167,25 @@ export function AtsFriendlyTemplate({ data, locale }: ResumeTemplateProps) {
         )}
       </header>
 
-      {sections.map((section) => (
-        <section key={section} data-resume-section={section} className="space-y-2">
-          <h3 className="resume-section-heading border-b border-[#111827] pb-1 text-[12.5px] font-bold uppercase tracking-[0.06em] text-[#111827]">
+      {plan.primarySections.map((section) => (
+        <section
+          key={section}
+          data-resume-section={section}
+          className={getSectionWrapperClass(section, referenceDisplayState)}
+        >
+          <h3 className="resume-section-heading border-b border-[#171717] pb-1 text-[12.5px] font-bold uppercase tracking-[0.06em] text-[#171717]">
             {rb.sections[section]}
           </h3>
-          <div>{renderSectionBody(section, data, locale, 'ats')}</div>
+          <div>
+            {renderSectionBody(
+              section,
+              data,
+              locale,
+              'ats',
+              referenceDisplayState,
+              printableReferences
+            )}
+          </div>
         </section>
       ))}
     </div>
@@ -129,29 +194,66 @@ export function AtsFriendlyTemplate({ data, locale }: ResumeTemplateProps) {
 
 /* ============================================================================
  * 2. CLASSIC TEMPLATE (classic)
- * Traditional single-column serif layout, centred candidate header,
- * refined horizontal dividers, restrained navy/slate ink, grayscale-printable.
+ * Traditional editorial layout, centred candidate header, refined horizontal
+ * dividers, controlled colour theme & font preset, single or two-column adaptive.
  * ============================================================================ */
-export function ClassicTemplate({ data, locale }: ResumeTemplateProps) {
+export function ClassicTemplate({
+  data,
+  locale,
+  effectivePrefs,
+  printableReferences,
+  referenceDisplayState,
+}: ResumeTemplateProps) {
   const rb = TRANSLATIONS[locale].resumeBuilder;
-  const meta = getResumeTemplateMetadata('classic');
-  const sections = getVisibleResumeSections(data, meta.defaultSectionOrder);
+  const contentVisible = getVisibleResumeSections(
+    data,
+    effectivePrefs.section_order,
+    referenceDisplayState,
+    printableReferences.length
+  );
+  const plan = planResumeLayoutSections(effectivePrefs, contentVisible);
   const contactItems = [data.email, data.phone, data.current_location].filter(Boolean);
+
+  const renderSection = (section: ResumeSectionId, compact = false) => (
+    <section
+      key={section}
+      data-resume-section={section}
+      className={getSectionWrapperClass(section, referenceDisplayState)}
+    >
+      <div className="resume-section-heading flex items-center gap-3">
+        <h3 className="resume-font-heading text-[12px] font-bold uppercase tracking-[0.14em] text-[color:var(--r-primary)] shrink-0">
+          {rb.sections[section]}
+        </h3>
+        <span className="h-px flex-1 bg-[color:var(--r-border)]" aria-hidden="true" />
+      </div>
+      <div>
+        {renderSectionBody(
+          section,
+          data,
+          locale,
+          'classic',
+          referenceDisplayState,
+          printableReferences,
+          compact
+        )}
+      </div>
+    </section>
+  );
 
   return (
     <div
       data-resume-template="classic"
-      className="bg-white text-[#1E293B] p-6 sm:p-11 space-y-6"
-      style={{ fontFamily: 'Georgia, "Times New Roman", Times, serif' }}
+      data-layout-mode={plan.isTwoColumn ? 'two_column' : 'single_column'}
+      className="resume-sheet-root resume-sheet-pad bg-white text-[#1E293B] resume-sections-stack"
     >
-      <header className="border-b-2 border-[#0D2942] pb-4 text-center">
+      <header className="border-b-2 border-[color:var(--r-primary)] pb-4 text-center">
         {data.full_name && (
-          <h2 className="text-[26px] font-bold tracking-[0.02em] text-[#0D2942] break-words">
+          <h2 className="resume-font-heading text-[26px] font-bold tracking-[0.02em] text-[color:var(--r-primary)] break-words">
             {data.full_name}
           </h2>
         )}
         {data.headline && (
-          <p className="mt-1 text-[14.5px] italic text-[#334155] break-words">
+          <p className="mt-1 text-[14.5px] italic text-[color:var(--r-accent-text)] break-words">
             {data.headline}
           </p>
         )}
@@ -169,7 +271,7 @@ export function ClassicTemplate({ data, locale }: ResumeTemplateProps) {
                   href={link.url}
                   label={link.label}
                   displayUrl={link.displayUrl}
-                  className="text-[#0D2942]"
+                  className="text-[color:var(--r-primary)]"
                 />
               </React.Fragment>
             ))}
@@ -177,53 +279,93 @@ export function ClassicTemplate({ data, locale }: ResumeTemplateProps) {
         )}
       </header>
 
-      {sections.map((section) => (
-        <section key={section} data-resume-section={section} className="space-y-2.5">
-          <div className="resume-section-heading flex items-center gap-3">
-            <h3 className="text-[12.5px] font-bold uppercase tracking-[0.14em] text-[#0D2942] shrink-0">
-              {rb.sections[section]}
-            </h3>
-            <span className="h-px flex-1 bg-[#CBD5E1]" aria-hidden="true" />
+      {plan.isTwoColumn && plan.sidebarSections.length > 0 ? (
+        <div className="resume-two-col-adaptive grid grid-cols-1 gap-6 md:grid-cols-[67%_33%]">
+          <div className="resume-primary-col resume-sections-stack">
+            {plan.primarySections.map((sec) => renderSection(sec, false))}
           </div>
-          <div>{renderSectionBody(section, data, locale, 'classic')}</div>
-        </section>
-      ))}
+          <aside className="resume-sidebar-col border-t border-[color:var(--r-subtle-border)] pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-5 resume-sections-stack">
+            {plan.sidebarSections.map((sec) => renderSection(sec, true))}
+          </aside>
+        </div>
+      ) : (
+        <div className="resume-sections-stack">
+          {plan.primarySections.map((sec) => renderSection(sec, false))}
+        </div>
+      )}
+
+      <ResumeBrandingFooter effectivePrefs={effectivePrefs} locale={locale} />
     </div>
   );
 }
 
 /* ============================================================================
  * 4. PROFESSIONAL TEMPLATE (professional)
- * Corporate navy header band, high-clarity structured corporate body,
- * crisp alignment and section order tailored for established employers.
+ * Corporate themed header band on screen with guaranteed high-contrast dark-ink
+ * print fallback (PRINT-5D-002), single or two-column adaptive.
  * ============================================================================ */
-export function ProfessionalTemplate({ data, locale }: ResumeTemplateProps) {
+export function ProfessionalTemplate({
+  data,
+  locale,
+  effectivePrefs,
+  printableReferences,
+  referenceDisplayState,
+}: ResumeTemplateProps) {
   const rb = TRANSLATIONS[locale].resumeBuilder;
-  const meta = getResumeTemplateMetadata('professional');
-  const sections = getVisibleResumeSections(data, meta.defaultSectionOrder);
+  const contentVisible = getVisibleResumeSections(
+    data,
+    effectivePrefs.section_order,
+    referenceDisplayState,
+    printableReferences.length
+  );
+  const plan = planResumeLayoutSections(effectivePrefs, contentVisible);
   const contactItems = [data.email, data.phone, data.current_location].filter(Boolean);
+
+  const renderSection = (section: ResumeSectionId, compact = false) => (
+    <section
+      key={section}
+      data-resume-section={section}
+      className={getSectionWrapperClass(section, referenceDisplayState)}
+    >
+      <h3 className="resume-section-heading border-b border-[color:var(--r-border)] pb-1.5 text-[12px] font-bold uppercase tracking-[0.12em] text-[color:var(--r-primary)]">
+        {rb.sections[section]}
+      </h3>
+      <div>
+        {renderSectionBody(
+          section,
+          data,
+          locale,
+          'professional',
+          referenceDisplayState,
+          printableReferences,
+          compact
+        )}
+      </div>
+    </section>
+  );
 
   return (
     <div
       data-resume-template="professional"
-      className="bg-white text-[#1E293B] font-sans"
+      data-layout-mode={plan.isTwoColumn ? 'two_column' : 'single_column'}
+      className="resume-sheet-root bg-white text-[#1E293B]"
     >
-      <header className="resume-dark-banner bg-[#0D2942] text-white px-6 py-6 sm:px-10 sm:py-7 border-b-2 border-[#008278]">
+      <header className="resume-dark-banner bg-[color:var(--r-header-bg)] text-[color:var(--r-header-text)] px-6 py-6 sm:px-10 sm:py-7 border-b-2 border-[color:var(--r-accent)]">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
             {data.full_name && (
-              <h2 className="resume-dark-banner-name text-[24px] font-bold tracking-tight text-white break-words">
+              <h2 className="resume-dark-banner-name resume-font-heading text-[24px] font-bold tracking-tight text-[color:var(--r-header-text)] break-words">
                 {data.full_name}
               </h2>
             )}
             {data.headline && (
-              <p className="resume-dark-banner-headline mt-1 text-[14px] font-medium text-[#BEECE8] break-words">
+              <p className="resume-dark-banner-headline mt-1 text-[14px] font-medium text-[color:var(--r-header-muted)] break-words">
                 {data.headline}
               </p>
             )}
           </div>
           {contactItems.length > 0 && (
-            <div className="resume-dark-banner-meta text-[12px] text-[#E2E8F0] space-y-0.5 sm:text-right shrink-0">
+            <div className="resume-dark-banner-meta text-[12px] text-[color:var(--r-header-link)] space-y-0.5 sm:text-right shrink-0">
               {contactItems.map((item) => (
                 <p key={item} className="break-words">
                   {item}
@@ -233,7 +375,7 @@ export function ProfessionalTemplate({ data, locale }: ResumeTemplateProps) {
           )}
         </div>
         {data.links.length > 0 && (
-          <div className="resume-dark-banner-links mt-3 pt-2.5 border-t border-white/15 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-[#E2E8F0]">
+          <div className="resume-dark-banner-links mt-3 pt-2.5 border-t border-white/15 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-[color:var(--r-header-link)]">
             {data.links.map((link) => (
               <ResumeSafeLink
                 key={link.url}
@@ -247,30 +389,48 @@ export function ProfessionalTemplate({ data, locale }: ResumeTemplateProps) {
         )}
       </header>
 
-      <div className="px-6 py-6 sm:px-10 sm:py-8 space-y-6">
-        {sections.map((section) => (
-          <section key={section} data-resume-section={section} className="space-y-2.5">
-            <h3 className="resume-section-heading border-b border-[#CBD5E1] pb-1.5 text-[12px] font-bold uppercase tracking-[0.12em] text-[#0D2942]">
-              {rb.sections[section]}
-            </h3>
-            <div>{renderSectionBody(section, data, locale, 'professional')}</div>
-          </section>
-        ))}
+      <div className="resume-sheet-pad">
+        {plan.isTwoColumn && plan.sidebarSections.length > 0 ? (
+          <div className="resume-two-col-adaptive grid grid-cols-1 gap-6 md:grid-cols-[67%_33%]">
+            <div className="resume-primary-col resume-sections-stack">
+              {plan.primarySections.map((sec) => renderSection(sec, false))}
+            </div>
+            <aside className="resume-sidebar-col rounded-lg bg-[color:var(--r-surface)] p-4 border border-[color:var(--r-subtle-border)] resume-sections-stack self-start">
+              {plan.sidebarSections.map((sec) => renderSection(sec, true))}
+            </aside>
+          </div>
+        ) : (
+          <div className="resume-sections-stack">
+            {plan.primarySections.map((sec) => renderSection(sec, false))}
+          </div>
+        )}
       </div>
+
+      <ResumeBrandingFooter effectivePrefs={effectivePrefs} locale={locale} padded />
     </div>
   );
 }
 
 /* ============================================================================
  * 5. EXECUTIVE TEMPLATE (executive)
- * Refined senior-professional editorial aesthetic: dark navy/slate framing,
- * prominent Executive Summary surface, experience & relevant achievements first,
- * strictly truthful to candidate data.
+ * Refined senior-professional editorial aesthetic: framed masthead, prominent
+ * Executive Summary surface, single or two-column adaptive.
  * ============================================================================ */
-export function ExecutiveTemplate({ data, locale }: ResumeTemplateProps) {
+export function ExecutiveTemplate({
+  data,
+  locale,
+  effectivePrefs,
+  printableReferences,
+  referenceDisplayState,
+}: ResumeTemplateProps) {
   const rb = TRANSLATIONS[locale].resumeBuilder;
-  const meta = getResumeTemplateMetadata('executive');
-  const sections = getVisibleResumeSections(data, meta.defaultSectionOrder);
+  const contentVisible = getVisibleResumeSections(
+    data,
+    effectivePrefs.section_order,
+    referenceDisplayState,
+    printableReferences.length
+  );
+  const plan = planResumeLayoutSections(effectivePrefs, contentVisible);
   const contactItems = [data.email, data.phone, data.current_location].filter(Boolean);
 
   const getExecutiveHeading = (section: ResumeSectionId): string => {
@@ -280,25 +440,67 @@ export function ExecutiveTemplate({ data, locale }: ResumeTemplateProps) {
     return rb.sections[section];
   };
 
+  const renderSection = (section: ResumeSectionId, compact = false) => {
+    if (section === 'summary') {
+      return (
+        <section
+          key={section}
+          data-resume-section={section}
+          className="rounded-md border border-[color:var(--r-border)] bg-[color:var(--r-surface)] px-4 py-3.5 print:bg-white"
+        >
+          <h3 className="resume-section-heading text-[11px] font-bold uppercase tracking-[0.14em] text-[color:var(--r-accent-text)]">
+            {getExecutiveHeading(section)}
+          </h3>
+          <p className="resume-body-text text-[13.5px] text-[#0F172A] break-words">
+            {data.career_summary}
+          </p>
+        </section>
+      );
+    }
+
+    return (
+      <section
+        key={section}
+        data-resume-section={section}
+        className={getSectionWrapperClass(section, referenceDisplayState)}
+      >
+        <h3 className="resume-section-heading border-b border-[color:var(--r-primary)]/30 pb-1 text-[11.5px] font-bold uppercase tracking-[0.14em] text-[color:var(--r-primary)]">
+          {getExecutiveHeading(section)}
+        </h3>
+        <div>
+          {renderSectionBody(
+            section,
+            data,
+            locale,
+            'executive',
+            referenceDisplayState,
+            printableReferences,
+            compact
+          )}
+        </div>
+      </section>
+    );
+  };
+
   return (
     <div
       data-resume-template="executive"
-      className="bg-white text-[#0F172A] p-6 sm:p-11 space-y-6"
-      style={{ fontFamily: 'Georgia, "Times New Roman", Times, serif' }}
+      data-layout-mode={plan.isTwoColumn ? 'two_column' : 'single_column'}
+      className="resume-sheet-root resume-sheet-pad bg-white text-[#0F172A] resume-sections-stack"
     >
-      <header className="border-t-2 border-b border-[#0F172A] py-4">
+      <header className="border-t-2 border-b border-[color:var(--r-primary)] py-4">
         {data.full_name && (
-          <h2 className="text-[28px] font-bold tracking-tight text-[#0F172A] break-words">
+          <h2 className="resume-font-heading text-[28px] font-bold tracking-tight text-[color:var(--r-primary)] break-words">
             {data.full_name}
           </h2>
         )}
         {data.headline && (
-          <p className="mt-1 font-sans text-[13.5px] font-semibold uppercase tracking-[0.1em] text-[#1E3A5F] break-words">
+          <p className="mt-1 text-[13.5px] font-semibold uppercase tracking-[0.1em] text-[color:var(--r-accent-text)] break-words">
             {data.headline}
           </p>
         )}
         {(contactItems.length > 0 || data.links.length > 0) && (
-          <div className="mt-3 font-sans text-[12px] text-[#334155] flex flex-wrap gap-x-4 gap-y-1">
+          <div className="mt-3 text-[12px] text-[#334155] flex flex-wrap gap-x-4 gap-y-1">
             {contactItems.map((item) => (
               <span key={item} className="break-words">
                 {item}
@@ -310,42 +512,29 @@ export function ExecutiveTemplate({ data, locale }: ResumeTemplateProps) {
                 href={link.url}
                 label={link.label}
                 displayUrl={link.displayUrl}
-                className="text-[#1E3A5F]"
+                className="text-[color:var(--r-primary)]"
               />
             ))}
           </div>
         )}
       </header>
 
-      {sections.map((section) => {
-        if (section === 'summary') {
-          return (
-            <section
-              key={section}
-              data-resume-section={section}
-              className="rounded-md border border-[#CBD5E1] bg-[#F8FAFC] px-4 py-3.5 print:bg-white"
-            >
-              <h3 className="resume-section-heading font-sans text-[11px] font-bold uppercase tracking-[0.14em] text-[#1E3A5F]">
-                {getExecutiveHeading(section)}
-              </h3>
-              <p className="mt-1.5 text-[13.5px] leading-[1.6] text-[#0F172A] break-words">
-                {data.career_summary}
-              </p>
-            </section>
-          );
-        }
+      {plan.isTwoColumn && plan.sidebarSections.length > 0 ? (
+        <div className="resume-two-col-adaptive grid grid-cols-1 gap-6 md:grid-cols-[67%_33%]">
+          <div className="resume-primary-col resume-sections-stack">
+            {plan.primarySections.map((sec) => renderSection(sec, false))}
+          </div>
+          <aside className="resume-sidebar-col border-t border-[color:var(--r-subtle-border)] pt-4 md:border-t-0 md:border-l md:pt-0 md:pl-5 resume-sections-stack">
+            {plan.sidebarSections.map((sec) => renderSection(sec, true))}
+          </aside>
+        </div>
+      ) : (
+        <div className="resume-sections-stack">
+          {plan.primarySections.map((sec) => renderSection(sec, false))}
+        </div>
+      )}
 
-        return (
-          <section key={section} data-resume-section={section} className="space-y-2.5">
-            <h3 className="resume-section-heading font-sans border-b border-[#0F172A]/25 pb-1 text-[11.5px] font-bold uppercase tracking-[0.14em] text-[#0F172A]">
-              {getExecutiveHeading(section)}
-            </h3>
-            <div className="font-sans">
-              {renderSectionBody(section, data, locale, 'executive')}
-            </div>
-          </section>
-        );
-      })}
+      <ResumeBrandingFooter effectivePrefs={effectivePrefs} locale={locale} />
     </div>
   );
 }
@@ -353,13 +542,23 @@ export function ExecutiveTemplate({ data, locale }: ResumeTemplateProps) {
 /* ============================================================================
  * 7. FRESH GRADUATE TEMPLATE (fresh_graduate)
  * Education-first structure tailored for current students, final-year students,
- * and early-career graduates. Highlights expected graduation & coursework cleanly.
- * Never shows negative "No experience" labels.
+ * and early-career graduates. Single or two-column adaptive.
  * ============================================================================ */
-export function FreshGraduateTemplate({ data, locale }: ResumeTemplateProps) {
+export function FreshGraduateTemplate({
+  data,
+  locale,
+  effectivePrefs,
+  printableReferences,
+  referenceDisplayState,
+}: ResumeTemplateProps) {
   const rb = TRANSLATIONS[locale].resumeBuilder;
-  const meta = getResumeTemplateMetadata('fresh_graduate');
-  const sections = getVisibleResumeSections(data, meta.defaultSectionOrder);
+  const contentVisible = getVisibleResumeSections(
+    data,
+    effectivePrefs.section_order,
+    referenceDisplayState,
+    printableReferences.length
+  );
+  const plan = planResumeLayoutSections(effectivePrefs, contentVisible);
   const contactItems = [data.email, data.phone, data.current_location].filter(Boolean);
   const expectedGradLabel = data.is_current_student
     ? data.expected_graduation_month
@@ -380,27 +579,51 @@ export function FreshGraduateTemplate({ data, locale }: ResumeTemplateProps) {
     return rb.sections[section];
   };
 
+  const renderSection = (section: ResumeSectionId, compact = false) => (
+    <section
+      key={section}
+      data-resume-section={section}
+      className={getSectionWrapperClass(section, referenceDisplayState)}
+    >
+      <h3 className="resume-section-heading flex items-center gap-2 border-b border-[color:var(--r-subtle-border)] pb-1.5 text-[12.5px] font-bold uppercase tracking-[0.08em] text-[color:var(--r-accent-text)]">
+        <span>{getFreshHeading(section)}</span>
+      </h3>
+      <div>
+        {renderSectionBody(
+          section,
+          data,
+          locale,
+          'fresh',
+          referenceDisplayState,
+          printableReferences,
+          compact
+        )}
+      </div>
+    </section>
+  );
+
   return (
     <div
       data-resume-template="fresh_graduate"
-      className="bg-white text-[#102536] font-sans"
+      data-layout-mode={plan.isTwoColumn ? 'two_column' : 'single_column'}
+      className="resume-sheet-root bg-white text-[#102536]"
     >
-      <header className="bg-[#F0FAF9] border-b border-[#BEECE8] px-6 py-6 sm:px-10 sm:py-7 print:bg-white print:border-[#CBD5E1]">
+      <header className="bg-[color:var(--r-surface)] border-b border-[color:var(--r-border)] px-6 py-5 sm:px-9 sm:py-6 print:bg-white print:border-[#CBD5E1]">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
             {data.full_name && (
-              <h2 className="text-[24px] font-bold tracking-tight text-[#0D2942] break-words">
+              <h2 className="resume-font-heading text-[24px] font-bold tracking-tight text-[color:var(--r-primary)] break-words">
                 {data.full_name}
               </h2>
             )}
             {data.headline && (
-              <p className="mt-1 text-[14px] font-semibold text-[#006B63] break-words">
+              <p className="mt-1 text-[14px] font-semibold text-[color:var(--r-accent-text)] break-words">
                 {data.headline}
               </p>
             )}
           </div>
           {expectedGradLabel && (
-            <p className="text-[12px] font-semibold text-[#0D2942] border border-[#BEECE8] bg-white px-2.5 py-1 rounded-md shrink-0 self-start">
+            <p className="text-[12px] font-semibold text-[color:var(--r-primary)] border border-[color:var(--r-border)] bg-white px-2.5 py-1 rounded-md shrink-0 self-start">
               {expectedGradLabel}
             </p>
           )}
@@ -419,37 +642,56 @@ export function FreshGraduateTemplate({ data, locale }: ResumeTemplateProps) {
                 href={link.url}
                 label={link.label}
                 displayUrl={link.displayUrl}
-                className="text-[#006B63]"
+                className="text-[color:var(--r-accent-text)]"
               />
             ))}
           </div>
         )}
       </header>
 
-      <div className="px-6 py-6 sm:px-10 sm:py-8 space-y-6">
-        {sections.map((section) => (
-          <section key={section} data-resume-section={section} className="space-y-2.5">
-            <h3 className="resume-section-heading flex items-center gap-2 border-b border-[#DFE5EB] pb-1.5 text-[12.5px] font-bold uppercase tracking-[0.08em] text-[#006B63]">
-              <span>{getFreshHeading(section)}</span>
-            </h3>
-            <div>{renderSectionBody(section, data, locale, 'fresh')}</div>
-          </section>
-        ))}
+      <div className="resume-sheet-pad">
+        {plan.isTwoColumn && plan.sidebarSections.length > 0 ? (
+          <div className="resume-two-col-adaptive grid grid-cols-1 gap-6 md:grid-cols-[67%_33%]">
+            <div className="resume-primary-col resume-sections-stack">
+              {plan.primarySections.map((sec) => renderSection(sec, false))}
+            </div>
+            <aside className="resume-sidebar-col rounded-lg bg-[color:var(--r-surface)] p-4 border border-[color:var(--r-subtle-border)] resume-sections-stack self-start">
+              {plan.sidebarSections.map((sec) => renderSection(sec, true))}
+            </aside>
+          </div>
+        ) : (
+          <div className="resume-sections-stack">
+            {plan.primarySections.map((sec) => renderSection(sec, false))}
+          </div>
+        )}
       </div>
+
+      <ResumeBrandingFooter effectivePrefs={effectivePrefs} locale={locale} padded />
     </div>
   );
 }
 
 /* ============================================================================
  * 8. STEM / TECHNICAL TEMPLATE (stem_technical)
- * Technical professional aesthetic using IBM Plex Mono tabular accents,
- * prioritising Technical Skills & Technical Projects, preserving exact technical
- * symbols (C++, C#, .NET, Node.js, MATLAB, AutoCAD).
+ * Technical professional aesthetic preserving IBM Plex Mono tabular headings
+ * & technical metadata as a controlled template characteristic, while respecting
+ * user colour theme, body font preset, spacing, ordering, and single/two-column layout.
  * ============================================================================ */
-export function StemTechnicalTemplate({ data, locale }: ResumeTemplateProps) {
+export function StemTechnicalTemplate({
+  data,
+  locale,
+  effectivePrefs,
+  printableReferences,
+  referenceDisplayState,
+}: ResumeTemplateProps) {
   const rb = TRANSLATIONS[locale].resumeBuilder;
-  const meta = getResumeTemplateMetadata('stem_technical');
-  const sections = getVisibleResumeSections(data, meta.defaultSectionOrder);
+  const contentVisible = getVisibleResumeSections(
+    data,
+    effectivePrefs.section_order,
+    referenceDisplayState,
+    printableReferences.length
+  );
+  const plan = planResumeLayoutSections(effectivePrefs, contentVisible);
   const contactItems = [data.email, data.phone, data.current_location].filter(Boolean);
 
   const getStemHeading = (section: ResumeSectionId): string => {
@@ -458,30 +700,62 @@ export function StemTechnicalTemplate({ data, locale }: ResumeTemplateProps) {
     return rb.sections[section];
   };
 
+  const renderSection = (section: ResumeSectionId, idx: number, compact = false) => (
+    <section
+      key={section}
+      data-resume-section={section}
+      className={getSectionWrapperClass(section, referenceDisplayState)}
+    >
+      <div className="resume-section-heading flex items-baseline gap-2 border-b border-[color:var(--r-border)] pb-1">
+        <span
+          className="resume-font-mono text-[11px] font-semibold tabular-nums text-[color:var(--r-accent)]"
+          aria-hidden="true"
+        >
+          {String(idx + 1).padStart(2, '0')}
+        </span>
+        <h3 className="resume-font-mono text-[12px] font-bold uppercase tracking-[0.1em] text-[color:var(--r-primary)]">
+          {getStemHeading(section)}
+        </h3>
+      </div>
+      <div>
+        {renderSectionBody(
+          section,
+          data,
+          locale,
+          'stem',
+          referenceDisplayState,
+          printableReferences,
+          compact
+        )}
+      </div>
+    </section>
+  );
+
   return (
     <div
       data-resume-template="stem_technical"
-      className="bg-white text-[#102536] font-sans p-6 sm:p-10 space-y-5"
+      data-layout-mode={plan.isTwoColumn ? 'two_column' : 'single_column'}
+      className="resume-sheet-root resume-sheet-pad bg-white text-[#102536] resume-sections-stack"
     >
-      <header className="border-b-2 border-[#0D2942] pb-4">
+      <header className="border-b-2 border-[color:var(--r-primary)] pb-4">
         <div className="flex flex-col gap-1.5 sm:flex-row sm:items-baseline sm:justify-between">
           {data.full_name && (
-            <h2 className="text-[23px] font-bold tracking-tight text-[#0D2942] break-words">
+            <h2 className="resume-font-heading text-[23px] font-bold tracking-tight text-[color:var(--r-primary)] break-words">
               {data.full_name}
             </h2>
           )}
           {data.current_location && (
-            <span className="font-mono text-[11.5px] text-[#475569] shrink-0">
+            <span className="resume-font-mono text-[11.5px] text-[#475569] shrink-0">
               {data.current_location}
             </span>
           )}
         </div>
         {data.headline && (
-          <p className="mt-0.5 font-mono text-[12.5px] font-medium text-[#006B63] break-words">
+          <p className="mt-0.5 resume-font-mono text-[12.5px] font-medium text-[color:var(--r-accent-text)] break-words">
             {data.headline}
           </p>
         )}
-        <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 font-mono text-[11.5px] text-[#334155]">
+        <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1 resume-font-mono text-[11.5px] text-[#334155]">
           {contactItems
             .filter((item) => item !== data.current_location)
             .map((item) => (
@@ -495,28 +769,30 @@ export function StemTechnicalTemplate({ data, locale }: ResumeTemplateProps) {
               href={link.url}
               label={link.label}
               displayUrl={link.displayUrl}
-              className="text-[#0D2942]"
+              className="text-[color:var(--r-primary)]"
             />
           ))}
         </div>
       </header>
 
-      {sections.map((section, idx) => (
-        <section key={section} data-resume-section={section} className="space-y-2">
-          <div className="resume-section-heading flex items-baseline gap-2 border-b border-[#CBD5E1] pb-1">
-            <span
-              className="font-mono text-[11px] font-semibold tabular-nums text-[#008278]"
-              aria-hidden="true"
-            >
-              {String(idx + 1).padStart(2, '0')}
-            </span>
-            <h3 className="font-mono text-[12px] font-bold uppercase tracking-[0.1em] text-[#0D2942]">
-              {getStemHeading(section)}
-            </h3>
+      {plan.isTwoColumn && plan.sidebarSections.length > 0 ? (
+        <div className="resume-two-col-adaptive grid grid-cols-1 gap-6 md:grid-cols-[67%_33%]">
+          <div className="resume-primary-col resume-sections-stack">
+            {plan.primarySections.map((sec, idx) => renderSection(sec, idx, false))}
           </div>
-          <div>{renderSectionBody(section, data, locale, 'stem')}</div>
-        </section>
-      ))}
+          <aside className="resume-sidebar-col rounded-lg bg-[color:var(--r-surface)] p-4 border border-[color:var(--r-subtle-border)] resume-sections-stack self-start">
+            {plan.sidebarSections.map((sec, idx) =>
+              renderSection(sec, plan.primarySections.length + idx, true)
+            )}
+          </aside>
+        </div>
+      ) : (
+        <div className="resume-sections-stack">
+          {plan.primarySections.map((sec, idx) => renderSection(sec, idx, false))}
+        </div>
+      )}
+
+      <ResumeBrandingFooter effectivePrefs={effectivePrefs} locale={locale} />
     </div>
   );
 }

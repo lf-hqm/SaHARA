@@ -38,6 +38,7 @@ import {
   validateWorkExperiences,
   validateYearMonth,
 } from './profileFoundation.ts';
+import { RESUME_TEMPLATE_DEFAULTS } from './resumeTemplateDefaults.ts';
 import {
   calculateProfileCompletion,
   GRADUATION_YEAR_OPTIONS,
@@ -481,7 +482,7 @@ test('Step 5B.2: Resume preferences defaults, ATS-Friendly defaults, strict allo
   assert.equal(atsDefaults.show_photo, false);
   assert.equal(atsDefaults.reference_display_mode, 'upon_request');
   assert.equal(atsDefaults.language, 'en');
-  assert.deepEqual(atsDefaults.section_order, [...RESUME_SECTION_IDS]);
+  assert.deepEqual(atsDefaults.section_order, [...RESUME_TEMPLATE_DEFAULTS.ats_friendly.defaultSectionOrder]);
 
   // All 8 template IDs accepted
   for (const tpl of RESUME_TEMPLATE_IDS) {

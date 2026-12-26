@@ -66,6 +66,11 @@ import {
   type WorkExperienceEntry,
   type WorkExperienceType,
 } from './profileContracts.ts';
+import {
+  createCanonicalDefaultPreferences,
+  normalizeCanonicalSectionOrder,
+  resolveEffectiveResumePreferences,
+} from './resumeTemplateDefaults.ts';
 
 /**
  * SaHARA — Step 5B.2 Isolated Profile Validation, Normalisation & Redaction Utilities
@@ -1532,34 +1537,7 @@ export function getDefaultResumePreferences(
   templateId: ResumeTemplateId = 'ats_friendly',
   language: ResumeLanguage = 'en'
 ): ResumePreferences {
-  const isAts = templateId === 'ats_friendly';
-  const sectionVisibility: Record<ResumeSectionId, boolean> = {
-    summary: true,
-    education: true,
-    experience: true,
-    projects: true,
-    skills: true,
-    certifications: true,
-    activities_awards: true,
-    languages: true,
-    references: true,
-  };
-
-  return {
-    schema_version: CURRENT_RESUME_PREFERENCES_VERSION,
-    template_id: templateId,
-    color_theme: 'navy_teal',
-    font_preset: 'inter_clean',
-    page_size: 'A4',
-    layout: isAts ? 'single_column' : 'single_column',
-    section_order: [...RESUME_SECTION_IDS],
-    section_visibility: sectionVisibility,
-    language,
-    show_photo: isAts ? false : false,
-    show_sahara_branding: true,
-    reference_display_mode: 'upon_request',
-    spacing: 'standard',
-  };
+  return createCanonicalDefaultPreferences(templateId, language);
 }
 
 const RESUME_PREFERENCES_KEYS = new Set([
@@ -1578,8 +1556,51 @@ const RESUME_PREFERENCES_KEYS = new Set([
   'spacing',
 ]);
 
-export function validateResumePreferences(raw: unknown): ValidationResult<ResumePreferences> {
+const REQUIRED_WRITE_PREFERENCE_KEYS = [
+  'schema_version',
+  'template_id',
+  'color_theme',
+  'font_preset',
+  'page_size',
+  'layout',
+  'section_order',
+  'section_visibility',
+  'language',
+  'show_photo',
+  'show_sahara_branding',
+  'reference_display_mode',
+  'spacing',
+] as const;
+
+export interface ValidateResumePreferencesOptions {
+  /**
+   * When true (used for owner PATCH /api/graduates/:id/resume-preferences writes),
+   * requires a complete canonical v1 preference object, rejects null/empty payloads,
+   * rejects show_photo: true, and enforces ATS-Friendly restrictions strictly.
+   */
+  strictWrite?: boolean;
+  /**
+   * Internal read-only inspection flag used when parsing stored future-version records
+   * without throwing; never enabled for writes.
+   */
+  allowFutureVersionRead?: boolean;
+}
+
+export function validateResumePreferences(
+  raw: unknown,
+  options: ValidateResumePreferencesOptions = {}
+): ValidationResult<ResumePreferences> {
+  const strictWrite = Boolean(options.strictWrite);
+  const allowFutureVersionRead = !strictWrite && Boolean(options.allowFutureVersionRead);
+
   if (raw === undefined || raw === null) {
+    if (strictWrite) {
+      return {
+        valid: false,
+        field: 'resume_preferences',
+        error: 'A complete resume preferences configuration is required when saving.',
+      };
+    }
     return { valid: true, value: getDefaultResumePreferences() };
   }
   if (!isPlainObject(raw)) {
@@ -1590,6 +1611,13 @@ export function validateResumePreferences(raw: unknown): ValidationResult<Resume
     };
   }
   if (Object.keys(raw).length === 0) {
+    if (strictWrite) {
+      return {
+        valid: false,
+        field: 'resume_preferences',
+        error: 'A complete resume preferences configuration is required when saving.',
+      };
+    }
     return { valid: true, value: getDefaultResumePreferences() };
   }
 
@@ -1598,17 +1626,40 @@ export function validateResumePreferences(raw: unknown): ValidationResult<Resume
     return {
       valid: false,
       field: `resume_preferences.${unexpected[0]}`,
-      error: `Unexpected field "${unexpected[0]}" in resume preferences.`,
+      error: 'One or more unsupported fields are not permitted in resume preferences.',
     };
+  }
+
+  if (strictWrite) {
+    for (const reqKey of REQUIRED_WRITE_PREFERENCE_KEYS) {
+      if (!Object.prototype.hasOwnProperty.call(raw, reqKey) || raw[reqKey] === undefined) {
+        return {
+          valid: false,
+          field: `resume_preferences.${reqKey}`,
+          error: 'Resume preferences payload is incomplete. Please reload and try saving again.',
+        };
+      }
+    }
   }
 
   let schemaVersion = CURRENT_RESUME_PREFERENCES_VERSION;
   if (raw.schema_version !== undefined) {
-    if (typeof raw.schema_version !== 'number' || !Number.isInteger(raw.schema_version) || raw.schema_version < 1) {
+    if (
+      typeof raw.schema_version !== 'number' ||
+      !Number.isInteger(raw.schema_version) ||
+      raw.schema_version < 1
+    ) {
       return {
         valid: false,
         field: 'resume_preferences.schema_version',
-        error: 'Resume preferences schema version must be a positive integer.',
+        error: 'Resume preferences schema version must be a supported positive integer.',
+      };
+    }
+    if (!allowFutureVersionRead && raw.schema_version !== CURRENT_RESUME_PREFERENCES_VERSION) {
+      return {
+        valid: false,
+        field: 'resume_preferences.schema_version',
+        error: 'Unsupported resume preferences schema version.',
       };
     }
     schemaVersion = raw.schema_version;
@@ -1626,7 +1677,19 @@ export function validateResumePreferences(raw: unknown): ValidationResult<Resume
     templateId = raw.template_id as ResumeTemplateId;
   }
 
-  const defaults = getDefaultResumePreferences(templateId);
+  let language: ResumeLanguage = 'en';
+  if (raw.language !== undefined) {
+    if (typeof raw.language !== 'string' || !RESUME_LANGUAGE_SET.has(raw.language)) {
+      return {
+        valid: false,
+        field: 'resume_preferences.language',
+        error: 'Resume language must be en or bm.',
+      };
+    }
+    language = raw.language as ResumeLanguage;
+  }
+
+  const defaults = getDefaultResumePreferences(templateId, language);
 
   let colorTheme: ResumeColorTheme = defaults.color_theme;
   if (raw.color_theme !== undefined) {
@@ -1676,18 +1739,6 @@ export function validateResumePreferences(raw: unknown): ValidationResult<Resume
     layout = raw.layout as ResumeLayout;
   }
 
-  let language: ResumeLanguage = defaults.language;
-  if (raw.language !== undefined) {
-    if (typeof raw.language !== 'string' || !RESUME_LANGUAGE_SET.has(raw.language)) {
-      return {
-        valid: false,
-        field: 'resume_preferences.language',
-        error: 'Resume language must be en or bm.',
-      };
-    }
-    language = raw.language as ResumeLanguage;
-  }
-
   let referenceDisplayMode: ResumeReferenceDisplayMode = defaults.reference_display_mode;
   if (raw.reference_display_mode !== undefined) {
     if (
@@ -1724,6 +1775,13 @@ export function validateResumePreferences(raw: unknown): ValidationResult<Resume
         error: 'Show profile photograph setting must be true or false.',
       };
     }
+    if (strictWrite && raw.show_photo === true) {
+      return {
+        valid: false,
+        field: 'resume_preferences.show_photo',
+        error: 'Profile photograph display is not enabled in this release.',
+      };
+    }
     showPhoto = raw.show_photo;
   }
 
@@ -1737,6 +1795,31 @@ export function validateResumePreferences(raw: unknown): ValidationResult<Resume
       };
     }
     showSaharaBranding = raw.show_sahara_branding;
+  }
+
+  // Enforce ATS-Friendly safeguards on write so direct API calls cannot bypass UI restrictions
+  if (strictWrite && templateId === 'ats_friendly') {
+    if (layout !== 'single_column') {
+      return {
+        valid: false,
+        field: 'resume_preferences.layout',
+        error: 'ATS-Friendly requires a single-column layout.',
+      };
+    }
+    if (colorTheme !== 'charcoal_mono') {
+      return {
+        valid: false,
+        field: 'resume_preferences.color_theme',
+        error: 'ATS-Friendly requires the neutral Charcoal Mono colour theme.',
+      };
+    }
+    if (showSaharaBranding) {
+      return {
+        valid: false,
+        field: 'resume_preferences.show_sahara_branding',
+        error: 'ATS-Friendly excludes platform branding.',
+      };
+    }
   }
 
   let sectionOrder: ResumeSectionId[] = [...defaults.section_order];
@@ -1755,20 +1838,27 @@ export function validateResumePreferences(raw: unknown): ValidationResult<Resume
         return {
           valid: false,
           field: 'resume_preferences.section_order',
-          error: `Unknown resume section identifier "${String(sec)}".`,
+          error: 'Section ordering contains an unsupported section identifier.',
         };
       }
       if (seen.has(sec)) {
         return {
           valid: false,
           field: 'resume_preferences.section_order',
-          error: `Duplicate resume section identifier "${sec}".`,
+          error: 'Each resume section may appear only once in section ordering.',
         };
       }
       seen.add(sec);
       validatedOrder.push(sec as ResumeSectionId);
     }
-    for (const missingSec of RESUME_SECTION_IDS) {
+    if (strictWrite && validatedOrder.length !== RESUME_SECTION_IDS.length) {
+      return {
+        valid: false,
+        field: 'resume_preferences.section_order',
+        error: 'Section ordering must include all supported resume sections exactly once.',
+      };
+    }
+    for (const missingSec of defaults.section_order) {
       if (!seen.has(missingSec)) {
         validatedOrder.push(missingSec);
       }
@@ -1789,18 +1879,29 @@ export function validateResumePreferences(raw: unknown): ValidationResult<Resume
       if (!RESUME_SECTION_SET.has(key)) {
         return {
           valid: false,
-          field: `resume_preferences.section_visibility.${key}`,
-          error: `Unknown resume section identifier "${key}".`,
+          field: 'resume_preferences.section_visibility',
+          error: 'Section visibility contains an unsupported section identifier.',
         };
       }
       if (typeof val !== 'boolean') {
         return {
           valid: false,
           field: `resume_preferences.section_visibility.${key}`,
-          error: `Visibility for section "${key}" must be true or false.`,
+          error: 'Section visibility values must be true or false.',
         };
       }
       sectionVisibility[key as ResumeSectionId] = val;
+    }
+    if (strictWrite) {
+      for (const sec of RESUME_SECTION_IDS) {
+        if (!Object.prototype.hasOwnProperty.call(raw.section_visibility, sec)) {
+          return {
+            valid: false,
+            field: `resume_preferences.section_visibility.${sec}`,
+            error: 'Section visibility must include every supported resume section.',
+          };
+        }
+      }
     }
   }
 
@@ -1825,12 +1926,121 @@ export function validateResumePreferences(raw: unknown): ValidationResult<Resume
 }
 
 /**
+ * Strict write-boundary validator for `PATCH /api/graduates/:id/resume-preferences`.
+ */
+export function validateResumePreferencesForWrite(
+  raw: unknown
+): ValidationResult<ResumePreferences> {
+  return validateResumePreferences(raw, { strictWrite: true });
+}
+
+export type StoredResumePreferencesStatus =
+  | 'default'
+  | 'saved'
+  | 'future_version'
+  | 'recovered';
+
+export interface InspectedStoredResumePreferences {
+  preferences: ResumePreferences;
+  status: StoredResumePreferencesStatus;
+  storedSchemaVersion: number | null;
+}
+
+/**
+ * Inspects stored `resume_preferences` JSON safely for read paths:
+ * - Missing / null / empty `{}` -> `default` (using fallbackLanguage, never writes to DB).
+ * - Stored `schema_version > CURRENT_RESUME_PREFERENCES_VERSION` -> `future_version` with
+ *   safe read-only normalised fallback so future-version rows are never silently downgraded.
+ * - Valid v1 object -> `saved` (with `show_photo` rendered safely as false in Step 5E without
+ *   mutating the stored row).
+ * - Partially corrupted v1 object -> `recovered` (recovers valid recognised fields cleanly).
+ */
+export function inspectStoredResumePreferences(
+  raw: unknown,
+  fallbackLanguage: ResumeLanguage = 'en'
+): InspectedStoredResumePreferences {
+  const safeFallbackLang: ResumeLanguage = fallbackLanguage === 'bm' ? 'bm' : 'en';
+
+  if (raw === undefined || raw === null) {
+    return {
+      preferences: getDefaultResumePreferences('ats_friendly', safeFallbackLang),
+      status: 'default',
+      storedSchemaVersion: null,
+    };
+  }
+
+  if (!isPlainObject(raw)) {
+    return {
+      preferences: getDefaultResumePreferences('ats_friendly', safeFallbackLang),
+      status: 'recovered',
+      storedSchemaVersion: null,
+    };
+  }
+
+  if (Object.keys(raw).length === 0) {
+    return {
+      preferences: getDefaultResumePreferences('ats_friendly', safeFallbackLang),
+      status: 'default',
+      storedSchemaVersion: null,
+    };
+  }
+
+  const rawSchemaVersion =
+    typeof raw.schema_version === 'number' &&
+    Number.isInteger(raw.schema_version) &&
+    raw.schema_version >= 1
+      ? raw.schema_version
+      : null;
+
+  if (rawSchemaVersion !== null && rawSchemaVersion > CURRENT_RESUME_PREFERENCES_VERSION) {
+    const fallbackNormalized = normalizeResumePreferences(raw, safeFallbackLang);
+    const { effective } = resolveEffectiveResumePreferences({
+      ...fallbackNormalized,
+      show_photo: false,
+    });
+    return {
+      preferences: {
+        ...effective,
+        schema_version: rawSchemaVersion,
+      },
+      status: 'future_version',
+      storedSchemaVersion: rawSchemaVersion,
+    };
+  }
+
+  const strictCheck = validateResumePreferences(raw, { strictWrite: false });
+  if (strictCheck.valid && strictCheck.value) {
+    const { effective } = resolveEffectiveResumePreferences(strictCheck.value);
+    return {
+      preferences: effective,
+      status: 'saved',
+      storedSchemaVersion: strictCheck.value.schema_version,
+    };
+  }
+
+  const recovered = normalizeResumePreferences(raw, safeFallbackLang);
+  const { effective } = resolveEffectiveResumePreferences(recovered);
+  return {
+    preferences: {
+      ...effective,
+      schema_version: CURRENT_RESUME_PREFERENCES_VERSION,
+    },
+    status: 'recovered',
+    storedSchemaVersion: rawSchemaVersion,
+  };
+}
+
+/**
  * Safely normalises stored/missing/future-version resume preferences for read paths
  * without throwing or losing valid recognised fields.
  */
-export function normalizeResumePreferences(raw: unknown): ResumePreferences {
-  if (!isPlainObject(raw)) {
-    return getDefaultResumePreferences();
+export function normalizeResumePreferences(
+  raw: unknown,
+  fallbackLanguage: ResumeLanguage = 'en'
+): ResumePreferences {
+  const safeFallbackLang: ResumeLanguage = fallbackLanguage === 'bm' ? 'bm' : 'en';
+  if (!isPlainObject(raw) || Object.keys(raw).length === 0) {
+    return getDefaultResumePreferences('ats_friendly', safeFallbackLang);
   }
   const templateId: ResumeTemplateId =
     typeof raw.template_id === 'string' && RESUME_TEMPLATE_SET.has(raw.template_id)
@@ -1839,7 +2049,7 @@ export function normalizeResumePreferences(raw: unknown): ResumePreferences {
   const language: ResumeLanguage =
     typeof raw.language === 'string' && RESUME_LANGUAGE_SET.has(raw.language)
       ? (raw.language as ResumeLanguage)
-      : 'en';
+      : safeFallbackLang;
 
   const defaults = getDefaultResumePreferences(templateId, language);
 
@@ -1850,12 +2060,36 @@ export function normalizeResumePreferences(raw: unknown): ResumePreferences {
       safeSubset[key] = raw[key];
     }
   }
-  const validated = validateResumePreferences(safeSubset);
+  const validated = validateResumePreferences(safeSubset, {
+    strictWrite: false,
+    allowFutureVersionRead: true,
+  });
   if (validated.valid && validated.value) {
-    return validated.value;
+    return { ...validated.value, show_photo: false };
   }
 
   // Fallback field-by-field recovery for partially corrupted legacy JSON
+  const recoveredOrder = Array.isArray(raw.section_order)
+    ? normalizeCanonicalSectionOrder(
+        raw.section_order.filter(
+          (item): item is ResumeSectionId =>
+            typeof item === 'string' && RESUME_SECTION_SET.has(item)
+        ),
+        defaults.section_order
+      )
+    : [...defaults.section_order];
+
+  const recoveredVisibility: Record<ResumeSectionId, boolean> = {
+    ...defaults.section_visibility,
+  };
+  if (isPlainObject(raw.section_visibility)) {
+    for (const sec of RESUME_SECTION_IDS) {
+      if (typeof raw.section_visibility[sec] === 'boolean') {
+        recoveredVisibility[sec] = raw.section_visibility[sec] as boolean;
+      }
+    }
+  }
+
   return {
     schema_version:
       typeof raw.schema_version === 'number' &&
@@ -1880,10 +2114,10 @@ export function normalizeResumePreferences(raw: unknown): ResumePreferences {
       typeof raw.layout === 'string' && RESUME_LAYOUT_SET.has(raw.layout)
         ? (raw.layout as ResumeLayout)
         : defaults.layout,
-    section_order: defaults.section_order,
-    section_visibility: defaults.section_visibility,
+    section_order: recoveredOrder,
+    section_visibility: recoveredVisibility,
     language,
-    show_photo: typeof raw.show_photo === 'boolean' ? raw.show_photo : defaults.show_photo,
+    show_photo: false,
     show_sahara_branding:
       typeof raw.show_sahara_branding === 'boolean'
         ? raw.show_sahara_branding

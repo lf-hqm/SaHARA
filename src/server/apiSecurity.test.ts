@@ -5313,6 +5313,426 @@ test('30. Step 5C.3 (QA-5C-002): Reconciled contract invariants for array limits
   }
 });
 
+test('31. Step 5E (Categories C & D): Owner-only /resume-preferences API, mocked PostgREST persistence, 23505 retry, future-version 409 guard, and zero privacy leakage', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const mock = await startMockPostgrestServer();
+  process.env.SUPABASE_URL = mock.url;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_step5e_prefs_test_key_12345';
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+  const { createCanonicalDefaultPreferences } = await import('../shared/resumeTemplateDefaults.ts');
+
+  try {
+    // Provision admin, employer, and two graduates
+    await provisionInitialAdmin({
+      email: 'cedec.step5e@ums.edu.my',
+      full_name: 'Dr. Step5E Officer',
+      password: 'AdminPassword2026!',
+    });
+    const adminLogin = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'cedec.step5e@ums.edu.my', password: 'AdminPassword2026!' },
+    });
+    const adminToken = adminLogin.json.token as string;
+
+    const empProv = await provisionEmployerAccount({
+      email: 'hr.step5e@example.my',
+      full_name: 'HR Step5E',
+      password: 'EmployerPass2026!',
+      new_company: {
+        name: 'Sabah Verified Tech Sdn Bhd',
+        industry_sector: 'Engineering',
+        location: 'Kota Kinabalu',
+        contact_person: 'HR Step5E',
+        contact_email: 'hr.step5e@example.my',
+      },
+    });
+    await apiRequest(`/api/companies/${empProv.company.id}`, {
+      method: 'PATCH',
+      token: adminToken,
+      body: {
+        action: 'approve',
+        background_checked: true,
+        loi_reference: 'UMS-CEDeC-LOI-2026-550',
+        reviewed_by: 'Dr. Step5E Officer',
+      },
+    });
+    const empLogin = await apiRequest('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'hr.step5e@example.my', password: 'EmployerPass2026!' },
+    });
+    const empToken = empLogin.json.token as string;
+
+    const regA = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Aisyah Owner 5E',
+        email: 'aisyah.5e@example.my',
+        password: 'Password123!',
+        institution: 'Universiti Malaysia Sabah (UMS)',
+        programme: 'Software Engineering',
+        graduation_year: 2026,
+        employer_preview_consent: true,
+        account_consent: true,
+      },
+    });
+    assert.equal(regA.status, 201);
+    const tokenA = regA.json.token as string;
+    const gradAId = regA.json.profile.id as string;
+
+    const regB = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Badrul Other 5E',
+        email: 'badrul.5e@example.my',
+        password: 'Password123!',
+        account_consent: true,
+      },
+    });
+    assert.equal(regB.status, 201);
+    const tokenB = regB.json.token as string;
+
+    // 1. GET before any private row exists returns defaults, Cache-Control: no-store, and creates ZERO rows
+    assert.equal(mock.state.tables.graduate_private_profiles.length, 0);
+    const getInitial = await apiRequest(`/api/graduates/${gradAId}/resume-preferences?lang=bm`, {
+      token: tokenA,
+    });
+    assert.equal(getInitial.status, 200);
+    assert.equal(getInitial.headers.get('cache-control'), 'no-store');
+    assert.equal(getInitial.json.status, 'default');
+    assert.equal(getInitial.json.preferences.language, 'bm');
+    assert.equal(getInitial.json.preferences.show_photo, false);
+    assert.equal(mock.state.tables.graduate_private_profiles.length, 0);
+    assert.deepEqual(
+      Object.keys(getInitial.json).sort(),
+      ['preferences', 'status', 'stored_schema_version', 'updated_at']
+    );
+
+    // 2. Access control: unauthenticated (401), other graduate (403), employer (403), CEDeC admin (403)
+    const validCustom = {
+      ...createCanonicalDefaultPreferences('modern', 'bm'),
+      page_size: 'Letter',
+      spacing: 'compact',
+      show_sahara_branding: true,
+      reference_display_mode: 'hidden',
+    };
+    assert.equal(
+      (await apiRequest(`/api/graduates/${gradAId}/resume-preferences`)).status,
+      401
+    );
+    assert.equal(
+      (await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, { token: tokenB })).status,
+      403
+    );
+    assert.equal(
+      (await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, { token: empToken })).status,
+      403
+    );
+    assert.equal(
+      (await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, { token: adminToken }))
+        .status,
+      403
+    );
+    for (const forbiddenToken of [tokenB, empToken, adminToken]) {
+      const deniedPatch = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+        method: 'PATCH',
+        token: forbiddenToken,
+        body: { preferences: validCustom },
+      });
+      assert.equal(deniedPatch.status, 403);
+    }
+    assert.equal(mock.state.tables.graduate_private_profiles.length, 0);
+
+    // 3. Inactive /private and /private-profile routes MUST remain 404
+    assert.equal(
+      (await apiRequest(`/api/graduates/${gradAId}/private`, { token: tokenA })).status,
+      404
+    );
+    assert.equal(
+      (await apiRequest('/api/private-profile', { token: tokenA })).status,
+      404
+    );
+
+    // 4. Reject invalid payloads with 400 / 413 and ZERO DB mutation
+    const invalidBodies = [
+      {},
+      { preferences: null },
+      { preferences: {} },
+      { preferences: { ...validCustom, show_photo: true } },
+      { preferences: { ...validCustom, schema_version: 2 } },
+      { preferences: { ...validCustom, custom_css: 'body{}' } },
+      { preferences: validCustom, profile_photo_path: 'graduates/x/y.jpg' },
+      { preferences: validCustom, professional_references: [] },
+      {
+        preferences: {
+          ...createCanonicalDefaultPreferences('ats_friendly', 'en'),
+          layout: 'two_column',
+        },
+      },
+      {
+        preferences: {
+          ...createCanonicalDefaultPreferences('ats_friendly', 'en'),
+          color_theme: 'forest_emerald',
+        },
+      },
+      {
+        preferences: {
+          ...createCanonicalDefaultPreferences('ats_friendly', 'en'),
+          show_sahara_branding: true,
+        },
+      },
+    ];
+    for (const badBody of invalidBodies) {
+      const res = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+        method: 'PATCH',
+        token: tokenA,
+        body: badBody,
+      });
+      assert.equal(res.status, 400, `Expected 400 for invalid body: ${JSON.stringify(badBody)}`);
+    }
+    // >32 KB payload rejected with 413
+    const hugeBody = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: validCustom, padding: 'x'.repeat(35000) },
+    });
+    assert.equal(hugeBody.status, 413);
+    assert.equal(mock.state.tables.graduate_private_profiles.length, 0);
+
+    // 5. Concurrent first-save 23505 insert conflict retries via owner-scoped PATCH and succeeds
+    mock.state.simulatePrivateInsertConflictOnce = true;
+    const firstSave = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: validCustom },
+    });
+    assert.equal(firstSave.status, 200);
+    assert.equal(firstSave.headers.get('cache-control'), 'no-store');
+    assert.equal(firstSave.json.status, 'saved');
+    assert.equal(firstSave.json.preferences.template_id, 'modern');
+    assert.equal(firstSave.json.preferences.page_size, 'Letter');
+    assert.equal(mock.state.tables.graduate_private_profiles.length, 1);
+
+    // 6. Sibling column preservation: seed profile_photo_path + save references -> preferences untouched; save preferences -> photo & references untouched
+    mock.state.tables.graduate_private_profiles[0].profile_photo_path =
+      'graduates/grad-a/SECRET_PHOTO_SENTINEL.webp';
+    const saveRefs = await apiRequest(`/api/graduates/${gradAId}/references`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        professional_references: [
+          {
+            id: 'ref-5e-1',
+            name: 'REFEREE_SENTINEL_PROF_TAN',
+            position: 'Professor',
+            organisation: 'UMS',
+            relationship: 'Supervisor',
+            email: 'ref.sentinel@example.invalid',
+            phone: '088-0000199',
+            consent_attested: true,
+          },
+        ],
+      },
+    });
+    assert.equal(saveRefs.status, 200);
+
+    // Preferences still preserved after saving references
+    const afterRefSave = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      token: tokenA,
+    });
+    assert.equal(afterRefSave.status, 200);
+    assert.equal(afterRefSave.json.preferences.template_id, 'modern');
+    assert.equal(afterRefSave.json.preferences.page_size, 'Letter');
+    assert.equal('profile_photo_path' in afterRefSave.json, false);
+    assert.equal('professional_references' in afterRefSave.json, false);
+
+    // Update preferences -> references and profile_photo_path remain intact
+    const secondPrefs = {
+      ...createCanonicalDefaultPreferences('executive', 'en'),
+      color_theme: 'burgundy_ink',
+      spacing: 'relaxed',
+    };
+    const secondSave = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: secondPrefs },
+    });
+    assert.equal(secondSave.status, 200);
+    assert.equal(secondSave.json.preferences.template_id, 'executive');
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].profile_photo_path,
+      'graduates/grad-a/SECRET_PHOTO_SENTINEL.webp'
+    );
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].professional_references[0].name,
+      'REFEREE_SENTINEL_PROF_TAN'
+    );
+
+    // 7. Sentinel leakage audit across employer discovery, employer referrals, CEDeC directory/detail, CSV export, analytics, and /api/auth/me
+    await apiRequest(`/api/referrals`, {
+      method: 'POST',
+      token: adminToken,
+      body: {
+        graduate_id: gradAId,
+        company_id: empProv.company.id,
+        recommended_position: 'Software Engineer',
+      },
+    });
+    const leakChecks = [
+      await apiRequest('/api/graduates', { token: empToken }),
+      await apiRequest('/api/referrals', { token: empToken }),
+      await apiRequest('/api/graduates', { token: adminToken }),
+      await apiRequest(`/api/graduates/${gradAId}`, { token: adminToken }),
+      await apiRequest('/api/export/csv', { token: adminToken }),
+      await apiRequest('/api/analytics', { token: adminToken }),
+      await apiRequest('/api/auth/me', { token: tokenA }),
+    ];
+    for (const resp of leakChecks) {
+      assert.equal(resp.status, 200);
+      for (const sentinel of [
+        'REFEREE_SENTINEL_PROF_TAN',
+        'ref.sentinel@example.invalid',
+        'SECRET_PHOTO_SENTINEL',
+        'burgundy_ink',
+        'resume_preferences',
+        'professional_references',
+        'profile_photo_path',
+      ]) {
+        assert.equal(
+          resp.text.includes(sentinel),
+          false,
+          `Private sentinel "${sentinel}" leaked in API response`
+        );
+      }
+    }
+
+    // 8. Future schema version stored in DB: GET returns status='future_version' without mutating DB; PATCH returns 409 without overwriting DB!
+    mock.state.tables.graduate_private_profiles[0].resume_preferences = {
+      schema_version: 2,
+      template_id: 'stem_technical',
+      future_v2_layout_hint: 'keep_me_intact',
+    };
+    const getFuture = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      token: tokenA,
+    });
+    assert.equal(getFuture.status, 200);
+    assert.equal(getFuture.json.status, 'future_version');
+    assert.equal(getFuture.json.stored_schema_version, 2);
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].resume_preferences.future_v2_layout_hint,
+      'keep_me_intact'
+    );
+
+    const overwriteFuture = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: secondPrefs },
+    });
+    assert.equal(overwriteFuture.status, 409);
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].resume_preferences.future_v2_layout_hint,
+      'keep_me_intact'
+    );
+  } finally {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SECRET_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('32. Step 5E (Category I): Demo workspace resume preferences persistence, Reset Demo restoration, Exit invalidation, and cross-visitor isolation', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const { createCanonicalDefaultPreferences } = await import('../shared/resumeTemplateDefaults.ts');
+
+  try {
+    const visitorA = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(visitorA.status, 200);
+    const tokenA = visitorA.json.token as string;
+    const gradId = visitorA.json.profile.id as string;
+
+    const visitorB = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(visitorB.status, 200);
+    const tokenB = visitorB.json.token as string;
+
+    // Visitor A starts with canonical default preferences
+    const initialA = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      token: tokenA,
+    });
+    assert.equal(initialA.status, 200);
+    assert.equal(initialA.json.status, 'default');
+
+    // Visitor A saves custom preferences
+    const customA = {
+      ...createCanonicalDefaultPreferences('creative', 'bm'),
+      color_theme: 'royal_blue',
+      font_preset: 'ibm_plex',
+      page_size: 'Letter',
+      spacing: 'relaxed',
+      show_sahara_branding: true,
+    };
+    const savedA = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: customA },
+    });
+    assert.equal(savedA.status, 200);
+    assert.equal(savedA.json.status, 'saved');
+    assert.equal(savedA.json.preferences.template_id, 'creative');
+
+    // Visitor B remains completely isolated at defaults
+    const checkB = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      token: tokenB,
+    });
+    assert.equal(checkB.status, 200);
+    assert.equal(checkB.json.status, 'default');
+    assert.equal(checkB.json.preferences.template_id, 'ats_friendly');
+
+    // Demo Reset restores Visitor A's preferences back to default
+    const resetA = await apiRequest('/api/auth/demo/reset', {
+      method: 'POST',
+      token: tokenA,
+    });
+    assert.equal(resetA.status, 200);
+    const afterResetA = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      token: tokenA,
+    });
+    assert.equal(afterResetA.status, 200);
+    assert.equal(afterResetA.json.status, 'default');
+
+    // Exit Demo invalidates Visitor A's session immediately
+    const logoutA = await apiRequest('/api/auth/logout', {
+      method: 'POST',
+      token: tokenA,
+    });
+    assert.equal(logoutA.status, 200);
+    const expiredA = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      token: tokenA,
+    });
+    assert.equal(expiredA.status, 401);
+
+    // Visitor B remains unaffected
+    const stillOkB = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      token: tokenB,
+    });
+    assert.equal(stillOkB.status, 200);
+  } finally {
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+  }
+});
+
+
 
 
 

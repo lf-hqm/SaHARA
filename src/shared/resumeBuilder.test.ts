@@ -1,12 +1,36 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  RESUME_COLOR_THEMES,
+  RESUME_FONT_PRESETS,
+  RESUME_PAGE_SIZES,
   RESUME_SECTION_IDS,
+  RESUME_SPACING_PRESETS,
   RESUME_TEMPLATE_IDS,
   type ExtendedGraduateProfileFields,
+  type ProfessionalReferenceEntry,
 } from './profileContracts.ts';
 import type { GraduateProfile } from './types.ts';
-import { normalizeProfileForResume } from './profileFoundation.ts';
+import {
+  getDefaultResumePreferences,
+  inspectStoredResumePreferences,
+  normalizeProfileForResume,
+  normalizeResumePreferences,
+  validateResumePreferencesForWrite,
+} from './profileFoundation.ts';
+import {
+  applyTemplateSwitch,
+  areResumePreferencesEqual,
+  buildResumeDocumentCssVars,
+  createCanonicalDefaultPreferences,
+  planResumeLayoutSections,
+  resolveEffectiveResumePreferences,
+  RESUME_COLOR_THEME_TOKENS,
+  RESUME_FONT_PRESET_TOKENS,
+  RESUME_PAGE_SIZE_TOKENS,
+  RESUME_SPACING_TOKENS,
+  RESUME_TEMPLATE_DEFAULTS,
+} from './resumeTemplateDefaults.ts';
 import { TRANSLATIONS } from './i18n.ts';
 import {
   buildSafeResumeDocumentData,
@@ -21,8 +45,13 @@ import {
   getVisibleResumeSections,
   hasResumeSectionContent,
   isValidResumeTemplateId,
+  projectVerifiedPrintableReferences,
+  reconcileResumePreferenceSave,
   RESUME_TEMPLATE_METADATA,
   sanitizeResumeExternalUrl,
+  validateExtendedProfileApiEnvelope,
+  validateReferencesApiEnvelope,
+  validateResumePreferencesApiEnvelope,
 } from './resumeBuilder.ts';
 
 const BASE_LEGACY_PROFILE: Partial<GraduateProfile> = {
@@ -812,4 +841,376 @@ describe('Step 5D Final Safeguards — DATA-5D-001: Accurate Graduation Timeline
     assert.equal(formatEducationTimeline(conflictStudent.education[0], 'en'), '2026');
   });
 });
+
+describe('Step 5E — A & B. Canonical Defaults, Design Tokens, Strict Write Validation & ATS Constraints', () => {
+  it('provides single-source canonical defaults and reconciled getDefaultResumePreferences for all 8 templates', () => {
+    for (const tpl of RESUME_TEMPLATE_IDS) {
+      const def = createCanonicalDefaultPreferences(tpl, 'en');
+      const fromFoundation = getDefaultResumePreferences(tpl);
+      assert.deepEqual(fromFoundation, def);
+
+      const spec = RESUME_TEMPLATE_DEFAULTS[tpl];
+      assert.equal(def.schema_version, 1);
+      assert.equal(def.template_id, tpl);
+      assert.equal(def.layout, spec.layout);
+      assert.equal(def.color_theme, spec.color_theme);
+      assert.equal(def.font_preset, spec.font_preset);
+      assert.deepEqual(def.section_order, [...spec.defaultSectionOrder]);
+      assert.equal(def.page_size, 'A4');
+      assert.equal(def.spacing, 'standard');
+      assert.equal(def.language, 'en');
+      assert.equal(def.reference_display_mode, 'upon_request');
+      assert.equal(def.show_photo, false);
+      assert.equal(def.show_sahara_branding, false);
+      for (const sec of RESUME_SECTION_IDS) {
+        assert.equal(def.section_visibility[sec], true);
+      }
+    }
+
+    // All 6 colour themes, 5 font presets, 3 spacing presets, 2 page sizes have complete tokens & EN/BM labels
+    for (const theme of RESUME_COLOR_THEMES) {
+      assert.ok(RESUME_COLOR_THEME_TOKENS[theme].primary.startsWith('#'));
+      assert.ok(TRANSLATIONS.en.resumeBuilder.colorThemes[theme].name.length > 0);
+      assert.ok(TRANSLATIONS.bm.resumeBuilder.colorThemes[theme].name.length > 0);
+    }
+    for (const font of RESUME_FONT_PRESETS) {
+      assert.ok(RESUME_FONT_PRESET_TOKENS[font].fontFamily.length > 0);
+      assert.ok(TRANSLATIONS.en.resumeBuilder.fontPresets[font].name.length > 0);
+      assert.ok(TRANSLATIONS.bm.resumeBuilder.fontPresets[font].name.length > 0);
+    }
+    for (const spacing of RESUME_SPACING_PRESETS) {
+      assert.ok(RESUME_SPACING_TOKENS[spacing].sheetPadY.length > 0);
+      assert.ok(TRANSLATIONS.en.resumeBuilder.spacings[spacing].name.length > 0);
+      assert.ok(TRANSLATIONS.bm.resumeBuilder.spacings[spacing].name.length > 0);
+    }
+    for (const size of RESUME_PAGE_SIZES) {
+      assert.ok(RESUME_PAGE_SIZE_TOKENS[size].cssPageSize.length > 0);
+      assert.ok(TRANSLATIONS.en.resumeBuilder.pageSizes[size].name.length > 0);
+      assert.ok(TRANSLATIONS.bm.resumeBuilder.pageSizes[size].name.length > 0);
+    }
+  });
+
+  it('rejects null/empty, unknown keys, future schema_version, show_photo=true, incomplete sections, and ATS bypasses on strict write', () => {
+    const validClassic = createCanonicalDefaultPreferences('classic', 'en');
+    assert.equal(validateResumePreferencesForWrite(validClassic).valid, true);
+
+    assert.equal(validateResumePreferencesForWrite(null).valid, false);
+    assert.equal(validateResumePreferencesForWrite({}).valid, false);
+    assert.equal(validateResumePreferencesForWrite({ ...validClassic, schema_version: 2 }).valid, false);
+    assert.equal(validateResumePreferencesForWrite({ ...validClassic, schema_version: 0 }).valid, false);
+    assert.equal(validateResumePreferencesForWrite({ ...validClassic, show_photo: true }).valid, false);
+
+    // Unknown property rejected without echoing the untrusted property name
+    const withUnknown = validateResumePreferencesForWrite({
+      ...validClassic,
+      evil_untrusted_prop_999: 'x',
+    });
+    assert.equal(withUnknown.valid, false);
+    assert.equal(withUnknown.error?.includes('evil_untrusted_prop_999'), false);
+
+    // Missing or duplicate section_order / incomplete section_visibility rejected
+    assert.equal(
+      validateResumePreferencesForWrite({
+        ...validClassic,
+        section_order: validClassic.section_order.slice(0, 8),
+      }).valid,
+      false
+    );
+    assert.equal(
+      validateResumePreferencesForWrite({
+        ...validClassic,
+        section_visibility: { summary: true },
+      }).valid,
+      false
+    );
+
+    // ATS-Friendly bypass attempts rejected server-side
+    const validAts = createCanonicalDefaultPreferences('ats_friendly', 'en');
+    assert.equal(validateResumePreferencesForWrite(validAts).valid, true);
+    assert.equal(
+      validateResumePreferencesForWrite({ ...validAts, layout: 'two_column' }).valid,
+      false
+    );
+    assert.equal(
+      validateResumePreferencesForWrite({ ...validAts, color_theme: 'navy_teal' }).valid,
+      false
+    );
+    assert.equal(
+      validateResumePreferencesForWrite({ ...validAts, show_sahara_branding: true }).valid,
+      false
+    );
+    // Allowed ATS changes (font, page_size, spacing, language, section visibility/order, references)
+    assert.equal(
+      validateResumePreferencesForWrite({
+        ...validAts,
+        font_preset: 'system_sans',
+        page_size: 'Letter',
+        spacing: 'compact',
+        language: 'bm',
+      }).valid,
+      true
+    );
+  });
+
+  it('classifies stored preferences honestly as default, saved, future_version, or recovered without throwing', () => {
+    assert.equal(inspectStoredResumePreferences(null, 'en').status, 'default');
+    assert.equal(inspectStoredResumePreferences({}, 'bm').status, 'default');
+    assert.equal(inspectStoredResumePreferences({}, 'bm').preferences.language, 'bm');
+
+    const saved = createCanonicalDefaultPreferences('modern', 'bm');
+    assert.equal(inspectStoredResumePreferences(saved, 'en').status, 'saved');
+
+    const future = inspectStoredResumePreferences(
+      { schema_version: 2, template_id: 'executive', language: 'bm', future_v2_key: true },
+      'en'
+    );
+    assert.equal(future.status, 'future_version');
+    assert.equal(future.storedSchemaVersion, 2);
+    assert.equal(future.preferences.template_id, 'executive');
+    assert.equal(future.preferences.show_photo, false);
+
+    // Corrupted partial stored data recovers safely and forces show_photo=false
+    const recovered = inspectStoredResumePreferences(
+      { template_id: 'creative', color_theme: 'invalid_color', show_photo: true },
+      'en'
+    );
+    assert.equal(recovered.status, 'recovered');
+    assert.equal(recovered.preferences.template_id, 'creative');
+    assert.equal(recovered.preferences.color_theme, RESUME_TEMPLATE_DEFAULTS.creative.color_theme);
+    assert.equal(recovered.preferences.show_photo, false);
+
+    // normalizeResumePreferences also never returns show_photo: true
+    assert.equal(normalizeResumePreferences({ show_photo: true }).show_photo, false);
+  });
+});
+
+describe('Step 5E — E & F. Template Switching, Effective Resolution, Layout Planning & CSS Vars', () => {
+  it('switches templates cleanly while preserving user language, page_size, spacing, visibility, and enforcing ATS clamps', () => {
+    const start = createCanonicalDefaultPreferences('classic', 'bm');
+    const customised = {
+      ...start,
+      page_size: 'Letter' as const,
+      spacing: 'relaxed' as const,
+      show_sahara_branding: true,
+      section_visibility: { ...start.section_visibility, activities_awards: false },
+    };
+
+    const switchedModern = applyTemplateSwitch(customised, 'modern');
+    assert.equal(switchedModern.template_id, 'modern');
+    assert.equal(switchedModern.layout, 'two_column');
+    assert.equal(switchedModern.color_theme, RESUME_TEMPLATE_DEFAULTS.modern.color_theme);
+    assert.equal(switchedModern.language, 'bm');
+    assert.equal(switchedModern.page_size, 'Letter');
+    assert.equal(switchedModern.spacing, 'relaxed');
+    assert.equal(switchedModern.show_sahara_branding, true);
+    assert.equal(switchedModern.section_visibility.activities_awards, false);
+
+    // Switching to ATS clamps layout, color_theme, branding, and photo
+    const switchedAts = applyTemplateSwitch(switchedModern, 'ats_friendly');
+    assert.equal(switchedAts.layout, 'single_column');
+    assert.equal(switchedAts.color_theme, 'charcoal_mono');
+    assert.equal(switchedAts.show_sahara_branding, false);
+    assert.equal(switchedAts.show_photo, false);
+    assert.equal(switchedAts.language, 'bm');
+    assert.equal(switchedAts.page_size, 'Letter');
+
+    const resolved = resolveEffectiveResumePreferences({
+      ...switchedModern,
+      template_id: 'ats_friendly',
+      layout: 'two_column',
+      color_theme: 'forest_emerald',
+      show_sahara_branding: true,
+      show_photo: true,
+    });
+    assert.equal(resolved.atsRestricted, true);
+    assert.equal(resolved.effective.layout, 'single_column');
+    assert.equal(resolved.effective.color_theme, 'charcoal_mono');
+    assert.equal(resolved.effective.show_sahara_branding, false);
+    assert.equal(resolved.effective.show_photo, false);
+  });
+
+  it('plans single-column and two-column sections with zero duplication and preserved relative order', () => {
+    const prefsTwoCol = createCanonicalDefaultPreferences('modern', 'en');
+    const customOrder = [
+      'projects',
+      'languages',
+      'experience',
+      'certifications',
+      'education',
+      'skills',
+      'summary',
+      'activities_awards',
+      'references',
+    ] as const;
+
+    const plan = planResumeLayoutSections(
+      { ...prefsTwoCol, section_order: [...customOrder] },
+      [...customOrder]
+    );
+    assert.deepEqual(plan.sidebarSections, ['languages', 'certifications', 'skills']);
+    assert.deepEqual(plan.primarySections, [
+      'projects',
+      'experience',
+      'education',
+      'summary',
+      'activities_awards',
+      'references',
+    ]);
+    // Union equals all 9 sections with zero duplicates
+    const combined = [...plan.primarySections, ...plan.sidebarSections];
+    assert.equal(combined.length, 9);
+    assert.equal(new Set(combined).size, 9);
+
+    // Single-column puts all visible sections in primary in exact custom order
+    const singlePlan = planResumeLayoutSections(
+      { ...prefsTwoCol, layout: 'single_column', section_order: [...customOrder] },
+      [...customOrder]
+    );
+    assert.deepEqual(singlePlan.primarySections, [...customOrder]);
+    assert.deepEqual(singlePlan.sidebarSections, []);
+
+    // CSS variable map contains strictly allowlisted tokens (no raw CSS injection)
+    const vars = buildResumeDocumentCssVars(prefsTwoCol);
+    assert.equal(vars['--r-primary'], RESUME_COLOR_THEME_TOKENS[prefsTwoCol.color_theme].primary);
+    assert.equal(vars['--r-accent'], RESUME_COLOR_THEME_TOKENS[prefsTwoCol.color_theme].accent);
+  });
+});
+
+describe('Step 5E — G & H. Verified Reference Projection, Envelope Validation & Async Save Reconciliation', () => {
+  it('projects only consent-attested references with valid timestamps and strips consent metadata', () => {
+    const rawRefs: ProfessionalReferenceEntry[] = [
+      {
+        id: 'ref-valid',
+        name: 'Prof. Madya Dr. Lim Wei Jie',
+        position: 'Senior Lecturer',
+        organisation: 'Universiti Malaysia Sabah',
+        relationship: 'FYP Supervisor',
+        email: 'lim.fictional@example.invalid',
+        phone: '088-0000101',
+        consent_attested: true,
+        consent_attested_at: '2026-12-10T08:00:00.000Z',
+      },
+      {
+        id: 'ref-no-consent',
+        name: 'Unconsented Referee',
+        position: 'Manager',
+        organisation: 'Test Co',
+        relationship: 'Supervisor',
+        email: 'no.consent@example.invalid',
+        phone: '088-0000102',
+        consent_attested: false,
+        consent_attested_at: '2026-12-10T08:00:00.000Z',
+      },
+      {
+        id: 'ref-no-timestamp',
+        name: 'Missing Timestamp Referee',
+        position: 'Lead',
+        organisation: 'Test Co',
+        relationship: 'Supervisor',
+        email: 'no.ts@example.invalid',
+        phone: '088-0000103',
+        consent_attested: true,
+        consent_attested_at: '',
+      },
+      {
+        id: 'ref-no-contact',
+        name: 'No Contact Referee',
+        position: 'Lead',
+        organisation: 'Test Co',
+        relationship: 'Supervisor',
+        email: '',
+        phone: '',
+        consent_attested: true,
+        consent_attested_at: '2026-12-10T08:00:00.000Z',
+      },
+    ];
+
+    const { printable, excludedCount } = projectVerifiedPrintableReferences(rawRefs);
+    assert.equal(printable.length, 1);
+    assert.equal(excludedCount, 3);
+    assert.equal(printable[0].name, 'Prof. Madya Dr. Lim Wei Jie');
+    assert.equal('consent_attested' in printable[0], false);
+    assert.equal('consent_attested_at' in printable[0], false);
+    assert.equal(JSON.stringify(printable).includes('2026-12-10T08:00:00.000Z'), false);
+  });
+
+  it('validates extended, preferences, and references API envelopes strictly (Section 28)', () => {
+    assert.equal(validateExtendedProfileApiEnvelope({ extended: { headline: 'Engineer' } }).valid, true);
+    assert.equal(validateExtendedProfileApiEnvelope({ extended: { unknown_key: 1 } }).valid, false);
+    assert.equal(validateExtendedProfileApiEnvelope({ other: {} }).valid, false);
+
+    const validPrefs = createCanonicalDefaultPreferences('classic', 'en');
+    assert.equal(
+      validateResumePreferencesApiEnvelope({
+        preferences: validPrefs,
+        status: 'saved',
+        stored_schema_version: 1,
+        updated_at: '2026-12-20T00:00:00.000Z',
+      }).valid,
+      true
+    );
+    assert.equal(
+      validateResumePreferencesApiEnvelope({
+        preferences: validPrefs,
+        status: 'saved',
+        stored_schema_version: 1,
+        updated_at: null,
+        profile_photo_path: 'secret/photo.jpg',
+      }).valid,
+      false
+    );
+    assert.equal(
+      validateResumePreferencesApiEnvelope({
+        preferences: validPrefs,
+        status: 'bogus',
+        stored_schema_version: 1,
+        updated_at: null,
+      }).valid,
+      false
+    );
+
+    assert.equal(
+      validateReferencesApiEnvelope({
+        references: [],
+        updated_at: null,
+      }).valid,
+      true
+    );
+    assert.equal(
+      validateReferencesApiEnvelope({
+        references: [{ name: 'Bad', consent_attested: false }],
+        updated_at: null,
+      }).valid,
+      false
+    );
+    assert.equal(
+      validateReferencesApiEnvelope({
+        references: [],
+        updated_at: null,
+        extra_secret: 'nope',
+      }).valid,
+      false
+    );
+  });
+
+  it('reconciles delayed preference saves without discarding newer user edits made during in-flight PATCH', () => {
+    const submitted = createCanonicalDefaultPreferences('modern', 'en');
+    const serverCanonical = { ...submitted };
+    const newerUserDraft = { ...submitted, spacing: 'compact' as const, page_size: 'Letter' as const };
+
+    // Case 1: No newer edits -> clean saved state
+    const clean = reconcileResumePreferenceSave(submitted, submitted, serverCanonical);
+    assert.equal(clean.hasNewerUnsavedEdits, false);
+    assert.equal(areResumePreferencesEqual(clean.nextDraft, clean.nextBaseline), true);
+
+    // Case 2: User changed spacing & page_size while PATCH was in flight -> newer edits preserved!
+    const preserved = reconcileResumePreferenceSave(submitted, newerUserDraft, serverCanonical);
+    assert.equal(preserved.hasNewerUnsavedEdits, true);
+    assert.equal(preserved.nextDraft.spacing, 'compact');
+    assert.equal(preserved.nextDraft.page_size, 'Letter');
+    assert.equal(preserved.nextBaseline.spacing, 'standard');
+    assert.equal(areResumePreferencesEqual(preserved.nextDraft, preserved.nextBaseline), false);
+  });
+});
+
 

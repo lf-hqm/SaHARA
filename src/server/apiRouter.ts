@@ -40,11 +40,14 @@ import {
   MAX_EXTENDED_PROFILE_PAYLOAD_BYTES,
   MAX_PRIVATE_PROFILE_PAYLOAD_BYTES,
   type ExtendedGraduateProfileFields,
+  type ResumeLanguage,
 } from '../shared/profileContracts.ts';
 import {
+  inspectStoredResumePreferences,
   measureJsonByteLength,
   validateExtendedProfileFieldsPayload,
   validateProfessionalReferences,
+  validateResumePreferencesForWrite,
 } from '../shared/profileFoundation.ts';
 import {
   parseProfileUpdateConsents,
@@ -67,10 +70,12 @@ import {
   serializeGraduateReferralSummary,
   serializePrivateReferencesForOwner,
   serializePublicUser,
+  serializeResumePreferencesForOwner,
   validateExtendedPatchBodyKeys,
   validateGraduateUpdateBodyKeys,
   validatePrivateReferencesPatchBodyKeys,
   validateRegistrationBodyKeys,
+  validateResumePreferencesPatchBodyKeys,
 } from './privacySerializers.ts';
 import type { StoredUser } from './seedData.ts';
 import {
@@ -1548,6 +1553,151 @@ export function createApiRouter(): express.Router {
         }
 
         res.json(serializePrivateReferencesForOwner(savedPrivate));
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  // ---- GRADUATES: OWNER-ONLY PERSISTENT RESUME DESIGN PREFERENCES (STEP 5E) ----
+  router.get(
+    '/graduates/:id/resume-preferences',
+    requireAuth(['graduate']),
+    async (req: AuthedRequest, res) => {
+      try {
+        res.setHeader('Cache-Control', 'no-store');
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
+        if (authUser.role !== 'graduate') {
+          res.status(403).json({
+            error: 'Only the profile owner can view saved resume design preferences.',
+          });
+          return;
+        }
+
+        const existing = await db.findGraduateById(req.params.id);
+        if (!existing) {
+          res.status(404).json({ error: 'Graduate profile could not be found.' });
+          return;
+        }
+        if (existing.user_id !== authUser.id) {
+          res.status(403).json({
+            error: 'You do not have permission to view another user’s resume preferences.',
+          });
+          return;
+        }
+
+        const fallbackLang: ResumeLanguage = req.query.lang === 'bm' ? 'bm' : 'en';
+        // Never auto-create or mutate a private profile row on read
+        const privateRecord = await db.findPrivateProfileByOwner(existing.id, authUser.id);
+        res.json(serializeResumePreferencesForOwner(privateRecord, fallbackLang));
+      } catch (err) {
+        handleRouteError(res, err);
+      }
+    }
+  );
+
+  router.patch(
+    '/graduates/:id/resume-preferences',
+    requireAuth(['graduate']),
+    async (req: AuthedRequest, res) => {
+      try {
+        res.setHeader('Cache-Control', 'no-store');
+        const authUser = await resolveAuthoritativeUser(req, res);
+        if (!authUser) return;
+
+        if (authUser.role !== 'graduate') {
+          res.status(403).json({
+            error: 'Only the profile owner can update resume design preferences.',
+          });
+          return;
+        }
+
+        const existing = await db.findGraduateById(req.params.id);
+        if (!existing) {
+          res.status(404).json({ error: 'Graduate profile could not be found.' });
+          return;
+        }
+        if (existing.user_id !== authUser.id) {
+          res.status(403).json({
+            error: 'You do not have permission to edit another user’s resume preferences.',
+          });
+          return;
+        }
+
+        const body = req.body;
+        if (measureJsonByteLength(body) > MAX_PRIVATE_PROFILE_PAYLOAD_BYTES) {
+          res.status(413).json({
+            error: `Resume preferences payload exceeds the maximum allowed size (${Math.round(
+              MAX_PRIVATE_PROFILE_PAYLOAD_BYTES / 1024
+            )} KB).`,
+          });
+          return;
+        }
+
+        const keyCheck = validateResumePreferencesPatchBodyKeys(body);
+        if (!keyCheck.valid) {
+          const payload: { error: string; field?: string } = {
+            error: keyCheck.error || 'Invalid resume preferences payload.',
+          };
+          if (keyCheck.field) payload.field = keyCheck.field;
+          res.status(400).json(payload);
+          return;
+        }
+
+        const validated = validateResumePreferencesForWrite(
+          (body as Record<string, unknown>).preferences
+        );
+        if (!validated.valid || !validated.value) {
+          res.status(400).json(
+            sanitizeTrustedValidationError(validated.error, validated.field, 'preferences')
+          );
+          return;
+        }
+
+        if (
+          measureJsonByteLength({ preferences: validated.value }) >
+          MAX_PRIVATE_PROFILE_PAYLOAD_BYTES
+        ) {
+          res.status(400).json({
+            error: `Resume preferences exceed the maximum allowed size (${Math.round(
+              MAX_PRIVATE_PROFILE_PAYLOAD_BYTES / 1024
+            )} KB).`,
+          });
+          return;
+        }
+
+        // Protect stored future-version preferences from accidental overwrite/downgrade
+        const existingPrivate = await db.findPrivateProfileByOwner(existing.id, authUser.id);
+        if (existingPrivate) {
+          const inspectedExisting = inspectStoredResumePreferences(
+            existingPrivate.resume_preferences,
+            validated.value.language
+          );
+          if (inspectedExisting.status === 'future_version') {
+            res.status(409).json({
+              error:
+                'Your saved resume preferences were created by a newer version of SaHARA and cannot be overwritten from this version.',
+              field: 'resume_preferences.schema_version',
+            });
+            return;
+          }
+        }
+
+        const now = new Date().toISOString();
+        const savedPrivate = await db.saveResumePreferencesByOwner(
+          existing.id,
+          authUser.id,
+          validated.value,
+          now
+        );
+        if (!savedPrivate) {
+          res.status(404).json({ error: 'Resume design preferences could not be updated.' });
+          return;
+        }
+
+        res.json(serializeResumePreferencesForOwner(savedPrivate, validated.value.language));
       } catch (err) {
         handleRouteError(res, err);
       }

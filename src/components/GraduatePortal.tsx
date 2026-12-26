@@ -29,8 +29,6 @@ import {
   getFirstName,
   getProfileChecklist,
 } from '../shared/logic';
-import type { ResumeTemplateId } from '../shared/profileContracts';
-import { DEFAULT_RESUME_TEMPLATE_ID } from '../shared/resumeBuilder';
 import type {
   EmploymentStatus,
   GraduateProfile,
@@ -62,7 +60,7 @@ import {
   type GraduateProfileEditorHandle,
   type ProfileEditorSectionId,
 } from './GraduateProfileEditor';
-import { ResumeBuilder } from './resume/ResumeBuilder';
+import { ResumeBuilder, type ResumeBuilderHandle } from './resume/ResumeBuilder';
 import { useModalFocusTrap } from '../lib/useModalFocusTrap';
 
 function mapLegacySubTabToSection(subTab: string | undefined): ProfileEditorSectionId | null {
@@ -126,30 +124,31 @@ export function GraduatePortal({
   const pe = t.profileEditor;
 
   const [activeTab, setActiveTab] = useState<GradTab>('home');
-  const [selectedResumeTemplate, setSelectedResumeTemplate] = useState<ResumeTemplateId>(
-    DEFAULT_RESUME_TEMPLATE_ID
-  );
   const [profileSaveVersion, setProfileSaveVersion] = useState(0);
   const [profile, setProfile] = useState<GraduateProfile | null>(initialProfile);
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
-  // Profile editor navigation, imperative handle & dirty tracking (UX-5C-002 / UX-5C-004 / UX-5C-005)
+  // Profile editor & resume customiser navigation, imperative handles & dirty tracking
   const [profileDirty, setProfileDirty] = useState(false);
   const [profileHasUnfinishedEntry, setProfileHasUnfinishedEntry] = useState(false);
   const [editorSectionDialogOpen, setEditorSectionDialogOpen] = useState(false);
+  const [resumeDirty, setResumeDirty] = useState(false);
+  const [resumeModalOpen, setResumeModalOpen] = useState(false);
   const [profileSection, setProfileSection] = useState<ProfileEditorSectionId>('personal');
   const [showWelcomeGuide, setShowWelcomeGuide] = useState(true);
   const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
   const [navGuardSaving, setNavGuardSaving] = useState(false);
 
   const editorHandleRef = useRef<GraduateProfileEditorHandle | null>(null);
+  const resumeHandleRef = useRef<ResumeBuilderHandle | null>(null);
   const loadGenRef = useRef<number>(0);
   const portalSessionGenRef = useRef<number>(0);
   const navGuardSavingRef = useRef<boolean>(false);
   const profileDirtyRef = useRef<boolean>(false);
   const profileHasUnfinishedEntryRef = useRef<boolean>(false);
+  const resumeDirtyRef = useRef<boolean>(false);
   const navGuardDialogRef = useRef<HTMLDivElement | null>(null);
   const navGuardStayBtnRef = useRef<HTMLButtonElement | null>(null);
   const navGuardRestoreFocusRef = useRef<boolean>(true);
@@ -178,7 +177,9 @@ export function GraduatePortal({
     navGuardSavingRef.current = false;
     setNavGuardSaving(false);
     setPendingNavAction(null);
-    setSelectedResumeTemplate(DEFAULT_RESUME_TEMPLATE_ID);
+    resumeDirtyRef.current = false;
+    setResumeDirty(false);
+    setResumeModalOpen(false);
     setProfileSaveVersion((v) => v + 1);
     return () => {
       portalSessionGenRef.current += 1;
@@ -231,8 +232,14 @@ export function GraduatePortal({
     setProfileHasUnfinishedEntry(hasUnfinished);
   }, []);
 
+  const handleResumeDirtyChange = useCallback((dirty: boolean) => {
+    resumeDirtyRef.current = dirty;
+    setResumeDirty(dirty);
+  }, []);
+
   const statusDirty = Boolean(profile && selectedStatus !== (profile.employment_status || ''));
-  const hasUnsavedGradChanges = profileDirty || profileHasUnfinishedEntry || statusDirty;
+  const hasUnsavedGradChanges =
+    profileDirty || profileHasUnfinishedEntry || statusDirty || resumeDirty;
 
   const activeTabRef = useRef<GradTab>(activeTab);
   activeTabRef.current = activeTab;
@@ -243,11 +250,15 @@ export function GraduatePortal({
         ? editorHandleRef.current.hasUnsavedChanges() ||
           editorHandleRef.current.hasUnfinishedEntry()
         : profileDirtyRef.current || profileHasUnfinishedEntryRef.current;
+    const liveResumeDirty =
+      activeTabRef.current === 'resume' && resumeHandleRef.current
+        ? resumeHandleRef.current.hasUnsavedChanges()
+        : resumeDirtyRef.current;
     const liveStatusDirty = Boolean(
       savedEmploymentStatusRef.current !== null &&
         selectedStatusRef.current !== savedEmploymentStatusRef.current
     );
-    return liveProfileDirty || liveStatusDirty;
+    return liveProfileDirty || liveResumeDirty || liveStatusDirty;
   }, []);
 
   const dismissNavGuardDialog = useCallback(() => {
@@ -362,7 +373,7 @@ export function GraduatePortal({
       role: 'graduate',
       ready: !loading && Boolean(profile),
       activeTab,
-      hasActiveModal: Boolean(pendingNavAction) || editorSectionDialogOpen,
+      hasActiveModal: Boolean(pendingNavAction) || editorSectionDialogOpen || resumeModalOpen,
       hasUnsavedChanges: hasUnsavedGradChanges,
       navigate: handleTourNavigate,
     });
@@ -373,6 +384,7 @@ export function GraduatePortal({
     activeTab,
     pendingNavAction,
     editorSectionDialogOpen,
+    resumeModalOpen,
     hasUnsavedGradChanges,
     handleTourNavigate,
   ]);
@@ -490,6 +502,24 @@ export function GraduatePortal({
         }
       }
 
+      // 1b. Save resume preferences if currently on Resume Builder with unsaved changes
+      if (activeTabRef.current === 'resume' && resumeHandleRef.current) {
+        const resumeOutcome = await resumeHandleRef.current.savePreferences();
+        if (
+          portalSessionGenRef.current !== startGen ||
+          resumeOutcome.reason === 'session_invalidated'
+        ) {
+          navGuardRestoreFocusRef.current = false;
+          setPendingNavAction(null);
+          return;
+        }
+        if (!resumeOutcome.canNavigate) {
+          navGuardRestoreFocusRef.current = false;
+          setPendingNavAction(null);
+          return;
+        }
+      }
+
       // 2. Save employment status if live status draft differs from saved baseline
       const statusDirtyNow = Boolean(
         savedEmploymentStatusRef.current !== null &&
@@ -540,10 +570,13 @@ export function GraduatePortal({
     if (!pendingNavAction || navGuardSavingRef.current) return;
     const actionToRun = pendingNavAction;
     editorHandleRef.current?.discardAllDirty();
+    resumeHandleRef.current?.discardChanges();
     profileDirtyRef.current = false;
     profileHasUnfinishedEntryRef.current = false;
+    resumeDirtyRef.current = false;
     setProfileDirty(false);
     setProfileHasUnfinishedEntry(false);
+    setResumeDirty(false);
     const baselineStatus = savedEmploymentStatusRef.current ?? (profile?.employment_status || '');
     selectedStatusRef.current = baselineStatus;
     setSelectedStatus(baselineStatus);
@@ -722,7 +755,11 @@ export function GraduatePortal({
             </div>
           </header>
 
-          <main className="mx-auto w-full max-w-5xl flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-8">
+          <main
+            className={`mx-auto w-full ${
+              activeTab === 'resume' ? 'max-w-7xl' : 'max-w-5xl'
+            } flex-1 px-4 py-5 sm:px-6 sm:py-6 lg:px-8 lg:py-8 print:max-w-none print:p-0`}
+          >
             {loadError && <ErrorAlert message={loadError} locale={locale} onRetry={loadData} />}
 
             {loading ? (
@@ -1167,16 +1204,17 @@ export function GraduatePortal({
                   </div>
                 )}
 
-                {/* TAB 5: MY RÉSUMÉ (Step 5D Eight Professional Resume Templates) */}
+                {/* TAB 5: MY RÉSUMÉ (Step 5D/5E Eight Templates & Persistent Customisation) */}
                 {activeTab === 'resume' && profile && (
                   <ResumeBuilder
                     profile={profile}
                     locale={locale}
-                    selectedTemplate={selectedResumeTemplate}
-                    onSelectTemplate={setSelectedResumeTemplate}
                     onEditProfile={() => navigateToTab('profile')}
                     profileSaveVersion={profileSaveVersion}
                     sessionResetKey={`${user.id}:${isDemoSession ? 'demo' : 'live'}:${demoVersion}`}
+                    onDirtyChange={handleResumeDirtyChange}
+                    onModalOpenChange={setResumeModalOpen}
+                    builderHandleRef={resumeHandleRef}
                   />
                 )}
 
@@ -1265,7 +1303,7 @@ export function GraduatePortal({
           <PortalSocialFooter
             locale={locale}
             placement="graduate_portal"
-            maxWidthClass="max-w-5xl"
+            maxWidthClass={activeTab === 'resume' ? 'max-w-7xl' : 'max-w-5xl'}
           />
         </div>
       </div>
@@ -1316,78 +1354,98 @@ export function GraduatePortal({
         </div>
       </nav>
 
-      {/* Accessible 3-Choice Unsaved Changes Navigation Guard Dialog (UX-5C-002 / UX-5C-004) */}
-      {pendingNavAction && (
-        <div
-          className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2942]/50 p-4 backdrop-blur-xs"
-          role="presentation"
-          onClick={dismissNavGuardDialog}
-        >
+      {/* Accessible 3-Choice Unsaved Changes Navigation Guard Dialog (UX-5C-002 / UX-5C-004 / Step 5E) */}
+      {pendingNavAction && (() => {
+        const isResumeOnlyGuard =
+          activeTab === 'resume' &&
+          resumeDirty &&
+          !profileDirty &&
+          !profileHasUnfinishedEntry &&
+          !statusDirty;
+        const rb = t.resumeBuilder;
+        return (
           <div
-            ref={navGuardDialogRef}
-            tabIndex={-1}
-            role="alertdialog"
-            aria-modal="true"
-            aria-labelledby="nav-guard-dialog-title"
-            aria-describedby="nav-guard-dialog-desc"
-            onClick={(e) => e.stopPropagation()}
-            className="w-full max-w-md rounded-2xl border border-[#DFE5EB] bg-white p-6 shadow-xl space-y-4 outline-none"
+            className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2942]/50 p-4 backdrop-blur-xs"
+            role="presentation"
+            onClick={dismissNavGuardDialog}
           >
-            <div className="flex items-start gap-3">
-              <AlertCircle className="mt-0.5 h-5 w-5 shrink-0 text-[#B45309]" aria-hidden="true" />
-              <div className="min-w-0">
-                <h2 id="nav-guard-dialog-title" className="text-base font-bold text-[#0D2942]">
-                  {pe.navGuardTitle}
-                </h2>
-                <p
-                  id="nav-guard-dialog-desc"
-                  className="mt-1.5 text-sm leading-relaxed text-[#475569]"
-                >
-                  {pe.navGuardBody}
-                </p>
-                {activeTab === 'profile' && profileHasUnfinishedEntry && (
-                  <p className="mt-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#92400E]">
-                    {pe.navGuardFinishEntryFirst}
+            <div
+              ref={navGuardDialogRef}
+              tabIndex={-1}
+              role="alertdialog"
+              aria-modal="true"
+              aria-labelledby="nav-guard-dialog-title"
+              aria-describedby="nav-guard-dialog-desc"
+              onClick={(e) => e.stopPropagation()}
+              className="w-full max-w-md rounded-2xl border border-[#DFE5EB] bg-white p-6 shadow-xl space-y-4 outline-none"
+            >
+              <div className="flex items-start gap-3">
+                <AlertCircle
+                  className="mt-0.5 h-5 w-5 shrink-0 text-[#B45309]"
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <h2 id="nav-guard-dialog-title" className="text-base font-bold text-[#0D2942]">
+                    {isResumeOnlyGuard ? rb.navGuardResumeTitle : pe.navGuardTitle}
+                  </h2>
+                  <p
+                    id="nav-guard-dialog-desc"
+                    className="mt-1.5 text-sm leading-relaxed text-[#475569]"
+                  >
+                    {isResumeOnlyGuard ? rb.navGuardResumeBody : pe.navGuardBody}
                   </p>
-                )}
+                  {activeTab === 'profile' && profileHasUnfinishedEntry && (
+                    <p className="mt-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#92400E]">
+                      {pe.navGuardFinishEntryFirst}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-2 pt-2">
+                <button
+                  ref={navGuardStayBtnRef}
+                  type="button"
+                  disabled={navGuardSaving}
+                  onClick={dismissNavGuardDialog}
+                  className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#0D2942] hover:bg-[#F5F7FA] disabled:opacity-60 cursor-pointer"
+                >
+                  {isResumeOnlyGuard ? rb.navGuardResumeStayBtn : pe.navGuardStayBtn}
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    navGuardSaving || (activeTab === 'profile' && profileHasUnfinishedEntry)
+                  }
+                  onClick={handleNavGuardSaveAndContinue}
+                  className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#008278] px-4 py-2 text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-50 cursor-pointer"
+                >
+                  {navGuardSaving && (
+                    <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
+                  )}
+                  <span>
+                    {navGuardSaving
+                      ? pe.navGuardSavingBtn
+                      : isResumeOnlyGuard
+                      ? rb.navGuardResumeSaveContinueBtn
+                      : pe.navGuardSaveContinueBtn}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  disabled={navGuardSaving}
+                  onClick={handleNavGuardDiscardAndContinue}
+                  className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#FCA5A5] bg-white px-4 py-2 text-sm font-semibold text-[#C24141] hover:bg-[#FEF2F2] disabled:opacity-60 cursor-pointer"
+                >
+                  {isResumeOnlyGuard
+                    ? rb.navGuardResumeDiscardContinueBtn
+                    : pe.navGuardDiscardContinueBtn}
+                </button>
               </div>
             </div>
-
-            <div className="flex flex-col gap-2 pt-2">
-              <button
-                ref={navGuardStayBtnRef}
-                type="button"
-                disabled={navGuardSaving}
-                onClick={dismissNavGuardDialog}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#0D2942] hover:bg-[#F5F7FA] disabled:opacity-60 cursor-pointer"
-              >
-                {pe.navGuardStayBtn}
-              </button>
-              <button
-                type="button"
-                disabled={
-                  navGuardSaving || (activeTab === 'profile' && profileHasUnfinishedEntry)
-                }
-                onClick={handleNavGuardSaveAndContinue}
-                className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#008278] px-4 py-2 text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-50 cursor-pointer"
-              >
-                {navGuardSaving && <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />}
-                <span>
-                  {navGuardSaving ? pe.navGuardSavingBtn : pe.navGuardSaveContinueBtn}
-                </span>
-              </button>
-              <button
-                type="button"
-                disabled={navGuardSaving}
-                onClick={handleNavGuardDiscardAndContinue}
-                className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#FCA5A5] bg-white px-4 py-2 text-sm font-semibold text-[#C24141] hover:bg-[#FEF2F2] disabled:opacity-60 cursor-pointer"
-              >
-                {pe.navGuardDiscardContinueBtn}
-              </button>
-            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 }

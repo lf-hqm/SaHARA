@@ -2,10 +2,11 @@ export const RESUME_BUILDER_EN = {
   kicker: 'Résumé Builder',
   title: 'Reusable Graduate/Student Résumé',
   subtitle:
-    'Automatically populated from your saved profile. Choose from eight professional templates and print or save as PDF from your browser.',
+    'Automatically populated from your saved profile. Customise the template, layout, colours, typography, and sections with immediate live preview, then print or save as PDF from your browser.',
   editProfileBtn: 'Edit Profile',
   printBtn: 'Print / Save as PDF',
-  printHint: 'Tip: Use Print / Save as PDF in your browser and select A4 paper for crisp results.',
+  printHint:
+    'Tip: Use Print / Save as PDF in your browser. Your selected paper size is applied to the print sheet, though your browser print dialog may allow overriding paper settings.',
   selectorTitle: 'Choose a Résumé Template',
   selectorAria: 'Select a résumé template',
   selectedBadge: 'Selected',
@@ -18,12 +19,14 @@ export const RESUME_BUILDER_EN = {
     'Your work experience, projects, education history, links, or activities could not be loaded right now. Retry to ensure your résumé is complete before printing.',
   retryBtn: 'Retry Loading',
   printBlockedErrorHint:
-    'The Print button is disabled and partial previews are excluded from print output until extended profile details load successfully.',
+    'The Print button is disabled and partial previews are excluded from print output until required details load successfully.',
   printIncompleteTitle: 'Incomplete Résumé — Not Ready to Print',
   printIncompleteBody:
     'Your extended profile details (work experience, projects, education history, links, or activities) could not be loaded. Return to SaHARA, retry loading your full profile, and print again once complete.',
   printIncompleteLoadingBody:
     'Your full profile details are still loading in SaHARA. Wait for the preview to finish loading before printing.',
+  printIncompleteReferencesBody:
+    'The private professional references you selected to include could not be loaded or are still loading. Return to SaHARA to retry loading references, or switch to "References available upon request" or "Hidden" before printing.',
   showPartialPreviewBtn: 'Preview saved core details only',
   hidePartialPreviewBtn: 'Hide partial preview',
   partialPreviewBanner:
@@ -33,7 +36,248 @@ export const RESUME_BUILDER_EN = {
     'Add your name, education, skills, or projects in My Profile and they will appear here automatically across all eight templates.',
   goToProfileBtn: 'Go to My Profile',
   previewAria: 'Live résumé preview',
-  referencesNotice: 'Private professional references are kept confidential and are never displayed here.',
+  referencesNotice:
+    'Private professional references stay confidential unless you explicitly confirm showing details for this session.',
+  brandingAttribution: 'Created with SaHARA',
+
+  // Step 5E Customisation Panel & Persistence Controls
+  customiserHeading: 'Customise Design & Content',
+  customiserSubtitle:
+    'Preview changes update immediately without altering your saved profile. Save Preferences to keep your design across sessions.',
+  groupDesignTitle: 'Design Settings',
+  groupContentTitle: 'Content & Section Order',
+  groupReferencesBrandingTitle: 'References, Branding & Photo',
+
+  // Persistence status & actions
+  savePreferencesBtn: 'Save Preferences',
+  savingPreferencesBtn: 'Saving…',
+  discardChangesBtn: 'Discard Changes',
+  resetDefaultsBtn: 'Reset to Template Defaults',
+  retrySaveBtn: 'Retry Save',
+  statusLoading: 'Loading preferences…',
+  statusDefault: 'Default design',
+  statusSaved: 'Saved',
+  statusUnsaved: 'Unsaved changes',
+  statusSaving: 'Saving…',
+  statusSaveFailed: 'Save failed',
+  statusFutureVersion: 'Read-only compatibility mode',
+  statusRecovered: 'Recovered defaults',
+  saveSuccessAnnouncement: 'Résumé design preferences saved.',
+  newerEditsPreservedNotice:
+    'Your earlier design changes were saved, and newer edits made during saving were kept as unsaved changes.',
+  unsavedDraftPrintNotice:
+    'Printing now will use your current preview design. Your design preferences have not been saved yet.',
+  prefsLoadErrorTitle: 'Could not load saved résumé preferences',
+  prefsLoadErrorBody:
+    'Using safe default design settings for now. You can retry loading your saved preferences or continue customising.',
+  futureVersionTitle: 'Saved preferences use a newer SaHARA format',
+  futureVersionBody:
+    'Your existing stored preferences use a newer schema version than this app supports. To protect your saved configuration, saving is disabled here and safe fallback settings are shown.',
+  recoveredDefaultsNotice:
+    'Some saved design settings could not be read and were safely restored to defaults in this preview. Save Preferences if you want to store the repaired configuration.',
+  allSectionsHiddenTitle: 'All résumé content sections are currently hidden',
+  allSectionsHiddenBody:
+    'Your saved profile information is safe and has not been deleted. Re-enable at least one section with saved content to display it in your résumé.',
+
+  // Design Controls
+  colorThemeLabel: 'Colour Theme',
+  colorThemeAria: 'Select a résumé colour theme',
+  fontPresetLabel: 'Font Style',
+  fontPresetAria: 'Select a résumé font style',
+  pageSizeLabel: 'Paper Size',
+  pageSizeAria: 'Select paper size',
+  layoutLabel: 'Column Layout',
+  layoutAria: 'Select column layout',
+  docLanguageLabel: 'Résumé Document Language',
+  docLanguageAria: 'Select résumé document language',
+  docLanguageHint:
+    'Changes document headings, dates, and labels independently from the website language. Your entered profile text is never auto-translated.',
+  docLanguageEn: 'English',
+  docLanguageBm: 'Bahasa Melayu',
+  spacingLabel: 'Content Spacing',
+  spacingAria: 'Select content spacing',
+
+  // Colour themes (6 exact RESUME_COLOR_THEMES)
+  colorThemes: {
+    navy_teal: {
+      name: 'Navy & Teal',
+      desc: 'Deep navy headings with teal accents.',
+    },
+    classic_slate: {
+      name: 'Classic Slate',
+      desc: 'Restrained charcoal-slate editorial palette.',
+    },
+    forest_emerald: {
+      name: 'Forest Emerald',
+      desc: 'Dark forest green with emerald highlights.',
+    },
+    burgundy_ink: {
+      name: 'Burgundy Ink',
+      desc: 'Rich burgundy primary with muted rose accents.',
+    },
+    charcoal_mono: {
+      name: 'Charcoal Mono',
+      desc: 'Neutral dark charcoal and monochrome tones.',
+    },
+    royal_blue: {
+      name: 'Royal Blue',
+      desc: 'Corporate navy-blue with crisp blue accents.',
+    },
+  },
+
+  // Font presets (5 exact RESUME_FONT_PRESETS — honest local/system stack descriptions)
+  fontPresets: {
+    inter_clean: {
+      name: 'Clean Sans',
+      desc: 'Modern geometric sans-serif using available local/bundled sans fonts.',
+    },
+    source_serif: {
+      name: 'Editorial Serif',
+      desc: 'Refined serif styling using local serif or Georgia fallback fonts.',
+    },
+    ibm_plex: {
+      name: 'Technical Sans',
+      desc: 'Structured sans-serif paired with crisp technical readability.',
+    },
+    georgia_classic: {
+      name: 'Georgia Classic',
+      desc: 'Traditional Georgia and Times serif typography for formal roles.',
+    },
+    system_sans: {
+      name: 'System Sans',
+      desc: 'Standard Arial / Helvetica system sans-serif for wide compatibility.',
+    },
+  },
+
+  // Paper sizes
+  pageSizes: {
+    A4: {
+      name: 'A4',
+      dimensions: '210 × 297 mm',
+    },
+    Letter: {
+      name: 'US Letter',
+      dimensions: '215.9 × 279.4 mm',
+    },
+  },
+
+  // Layout options
+  layouts: {
+    single_column: {
+      name: 'Single Column',
+      desc: 'Straightforward top-to-bottom reading flow.',
+    },
+    two_column: {
+      name: 'Two Columns',
+      desc: 'Places Skills, Languages, and Certifications in a side column.',
+    },
+  },
+  twoColumnOrderNote:
+    'In two-column layout, Skills, Languages, and Certifications appear in the side column while other sections stay in the main column. Moving sections preserves their relative order within their column.',
+
+  // Spacing options
+  spacings: {
+    compact: {
+      name: 'Compact',
+      desc: 'Tighter spacing to fit more detail comfortably.',
+    },
+    standard: {
+      name: 'Standard',
+      desc: 'Balanced spacing for everyday readability.',
+    },
+    relaxed: {
+      name: 'Relaxed',
+      desc: 'More open vertical breathing room.',
+    },
+  },
+
+  // ATS-Friendly restrictions
+  atsBannerTitle: 'ATS-Friendly Safeguards Active',
+  atsBannerBody:
+    'ATS-Friendly enforces a single-column, neutral charcoal layout without branding or photographs to keep reading order clean for recruitment screening. It does not guarantee ATS outcomes.',
+  atsLockedShort: 'Fixed for ATS-Friendly',
+
+  // Section visibility & ordering
+  sectionsHelp:
+    'Toggle sections on or off without deleting your saved profile data, and use Up/Down buttons to adjust order. Empty sections stay hidden automatically.',
+  sectionEmptyTag: 'No saved data',
+  sectionVisibleLabel: 'Visible',
+  sectionHiddenLabel: 'Hidden',
+  sectionMoveUpAria: 'Move section up',
+  sectionMoveDownAria: 'Move section down',
+  resetOrderBtn: 'Reset Section Order',
+
+  // Reference display modes & confirmation
+  referenceModeLabel: 'Professional References Display',
+  referenceModeAria: 'Select how professional references appear on your résumé',
+  referenceModes: {
+    upon_request: {
+      name: 'Available Upon Request',
+      desc: 'Shows a brief statement only. Private referee details are not loaded.',
+    },
+    hidden: {
+      name: 'Hidden',
+      desc: 'Omits the References section completely without loading referee details.',
+    },
+    show_details: {
+      name: 'Include Referee Details',
+      desc: 'Includes your consent-attested referees after confirmation for this session.',
+    },
+  },
+  refSessionConfirmRequiredTitle: 'Confirmation required to display referee details',
+  refSessionConfirmRequiredBody:
+    'Your saved preference uses Include Referee Details, but private referee contact information stays hidden until you confirm again for this session. Preview currently shows "References available upon request."',
+  refConfirmNowBtn: 'Review Warning & Confirm',
+  refLoadingText: 'Loading your consent-attested professional references…',
+  refErrorTitle: 'Could not load private professional references',
+  refErrorBody:
+    'Complete-résumé printing is paused while Include Referee Details is selected and references could not be loaded. Retry, or switch to "Available Upon Request" or "Hidden" to print without referee details.',
+  refRetryBtn: 'Retry Loading References',
+  refSwitchUponRequestBtn: 'Use "Upon Request"',
+  refNoEligibleTitle: 'No eligible consent-attested references available',
+  refNoEligibleBody:
+    'Add referees with confirmed permission in My Profile -> References to display them here. Preview is showing "References available upon request."',
+  refPartialExcludedNotice:
+    'One or more stored referees lack valid permission attestation or required contact details and were excluded from the résumé.',
+  refSectionHiddenNote:
+    'Enable the References section above to show references on your résumé.',
+  refModalTitle: 'Confirm Showing Private Referee Contact Details',
+  refModalIntro:
+    'Before loading your private professional references into this résumé session, please review and acknowledge these privacy points:',
+  refModalPoints: [
+    'Your referees’ names, roles, organisations, emails, and phone numbers will appear in the résumé preview and printed document.',
+    'Anyone who receives your printed or shared résumé will be able to see that contact information.',
+    'Please confirm that each referee has permitted you to share their contact details on your résumé.',
+    'Previously recorded permission in SaHARA is your own declaration, not independently verified consent from the referee.',
+    'Removing a referee from your profile later cannot retract résumés you have already distributed.',
+  ],
+  refModalCancelBtn: 'Cancel',
+  refModalConfirmBtn: 'I Understand — Show Details for This Session',
+
+  // Optional SaHARA branding & deferred photo
+  brandingLabel: 'Optional SaHARA Attribution',
+  brandingToggleLabel: 'Show discreet "Created with SaHARA" footer on résumé',
+  brandingHint:
+    'Optional and off by default. Hidden automatically in ATS-Friendly.',
+  photoLabel: 'Profile Photograph',
+  photoDeferredBadge: 'Available in a later update',
+  photoDeferredBody:
+    'Profile photograph uploads and optional résumé photos are planned for a later update. No photograph placeholder is added to your résumé.',
+
+  // Reset confirmation modal
+  resetModalTitle: 'Reset to Template Defaults?',
+  resetModalBody:
+    'This restores the default colour theme, font, layout, spacing, section order, and visibility for the selected template in your current preview. Your saved profile information and professional references will not be deleted. Save Preferences afterward to keep the reset.',
+  resetModalCancelBtn: 'Cancel',
+  resetModalConfirmBtn: 'Reset Preview to Defaults',
+
+  // Navigation guard copy (used by GraduatePortal when leaving My Résumé with unsaved design changes)
+  navGuardResumeTitle: 'Unsaved résumé design changes',
+  navGuardResumeBody:
+    'You have unsaved changes to your résumé design preferences. Save them before leaving, stay to keep editing, or discard them.',
+  navGuardResumeStayBtn: 'Stay and Continue Editing',
+  navGuardResumeSaveContinueBtn: 'Save Preferences & Continue',
+  navGuardResumeDiscardContinueBtn: 'Discard Preference Changes & Continue',
 
   // Template metadata (8 exact templates)
   templates: {
@@ -190,11 +434,11 @@ export const RESUME_BUILDER_BM = {
   kicker: 'Pembina Resume',
   title: 'Resume Graduan/Pelajar Boleh Guna Semula',
   subtitle:
-    'Diisi secara automatik daripada profil tersimpan anda. Pilih daripada lapan templat profesional dan cetak atau simpan sebagai PDF melalui pelayar anda.',
+    'Diisi secara automatik daripada profil tersimpan anda. Sesuaikan templat, susun atur, warna, tipografi, dan bahagian dengan pratonton langsung, kemudian cetak atau simpan sebagai PDF melalui pelayar anda.',
   editProfileBtn: 'Sunting Profil',
   printBtn: 'Cetak / Simpan sebagai PDF',
   printHint:
-    'Tip: Gunakan Cetak / Simpan sebagai PDF dalam pelayar anda dan pilih kertas A4 untuk hasil yang kemas.',
+    'Tip: Gunakan Cetak / Simpan sebagai PDF dalam pelayar anda. Saiz kertas pilihan anda digunakan pada helaian cetakan, namun dialog cetakan pelayar masih boleh mengatasi tetapan kertas.',
   selectorTitle: 'Pilih Templat Resume',
   selectorAria: 'Pilih templat resume',
   selectedBadge: 'Dipilih',
@@ -207,12 +451,14 @@ export const RESUME_BUILDER_BM = {
     'Pengalaman kerja, projek, sejarah pendidikan, pautan, atau aktiviti anda tidak dapat dimuatkan buat masa ini. Cuba lagi supaya resume anda lengkap sebelum dicetak.',
   retryBtn: 'Cuba Muat Semula',
   printBlockedErrorHint:
-    'Butang Cetak dinyahdayakan dan pratonton separa dikecualikan daripada output cetakan sehingga butiran profil lanjutan berjaya dimuatkan.',
+    'Butang Cetak dinyahdayakan dan pratonton separa dikecualikan daripada output cetakan sehingga butiran yang diperlukan berjaya dimuatkan.',
   printIncompleteTitle: 'Resume Tidak Lengkap — Belum Sedia Dicetak',
   printIncompleteBody:
     'Butiran profil lanjutan anda (pengalaman kerja, projek, sejarah pendidikan, pautan, atau aktiviti) tidak dapat dimuatkan. Kembali ke SaHARA, cuba muat semula profil penuh anda, dan cetak semula apabila lengkap.',
   printIncompleteLoadingBody:
     'Butiran penuh profil anda masih dimuatkan dalam SaHARA. Sila tunggu pratonton selesai dimuatkan sebelum mencetak.',
+  printIncompleteReferencesBody:
+    'Rujukan profesional peribadi yang anda pilih untuk dipaparkan tidak dapat dimuatkan atau masih dimuatkan. Kembali ke SaHARA untuk cuba muat semula rujukan, atau tukar kepada "Tersedia Atas Permintaan" atau "Disembunyikan" sebelum mencetak.',
   showPartialPreviewBtn: 'Pratonton butiran teras tersimpan sahaja',
   hidePartialPreviewBtn: 'Sembunyikan pratonton separa',
   partialPreviewBanner:
@@ -223,7 +469,247 @@ export const RESUME_BUILDER_BM = {
   goToProfileBtn: 'Ke Profil Saya',
   previewAria: 'Pratonton langsung resume',
   referencesNotice:
-    'Rujukan profesional peribadi disimpan secara sulit dan tidak pernah dipaparkan di sini.',
+    'Rujukan profesional peribadi kekal sulit melainkan anda mengesahkan secara khusus untuk memaparkan butiran bagi sesi ini.',
+  brandingAttribution: 'Dihasilkan dengan SaHARA',
+
+  // Step 5E Customisation Panel & Persistence Controls
+  customiserHeading: 'Sesuaikan Reka Bentuk & Kandungan',
+  customiserSubtitle:
+    'Perubahan pratonton dikemas kini serta-merta tanpa mengubah profil tersimpan anda. Simpan Pilihan untuk mengekalkan reka bentuk anda merentas sesi.',
+  groupDesignTitle: 'Tetapan Reka Bentuk',
+  groupContentTitle: 'Kandungan & Susunan Bahagian',
+  groupReferencesBrandingTitle: 'Rujukan, Penjenamaan & Foto',
+
+  // Persistence status & actions
+  savePreferencesBtn: 'Simpan Pilihan',
+  savingPreferencesBtn: 'Menyimpan…',
+  discardChangesBtn: 'Buang Perubahan',
+  resetDefaultsBtn: 'Tetap Semula ke Lalai Templat',
+  retrySaveBtn: 'Cuba Simpan Semula',
+  statusLoading: 'Memuatkan pilihan…',
+  statusDefault: 'Reka bentuk lalai',
+  statusSaved: 'Disimpan',
+  statusUnsaved: 'Perubahan belum disimpan',
+  statusSaving: 'Menyimpan…',
+  statusSaveFailed: 'Gagal disimpan',
+  statusFutureVersion: 'Mod keserasian baca sahaja',
+  statusRecovered: 'Lalai dipulihkan',
+  saveSuccessAnnouncement: 'Pilihan reka bentuk resume telah disimpan.',
+  newerEditsPreservedNotice:
+    'Perubahan reka bentuk terdahulu anda telah disimpan, dan suntingan baharu semasa penyimpanan dikekalkan sebagai perubahan belum disimpan.',
+  unsavedDraftPrintNotice:
+    'Cetakan sekarang akan menggunakan pratonton reka bentuk semasa anda. Pilihan reka bentuk anda belum disimpan lagi.',
+  prefsLoadErrorTitle: 'Tidak dapat memuatkan pilihan resume tersimpan',
+  prefsLoadErrorBody:
+    'Menggunakan tetapan reka bentuk lalai yang selamat buat masa ini. Anda boleh cuba memuat semula pilihan tersimpan atau meneruskan penyesuaian.',
+  futureVersionTitle: 'Pilihan tersimpan menggunakan format SaHARA lebih baharu',
+  futureVersionBody:
+    'Pilihan tersimpan anda menggunakan versi skema lebih baharu daripada yang disokong versi ini. Untuk melindungi konfigurasi anda, penyimpanan dinyahdayakan di sini dan tetapan sandaran selamat dipaparkan.',
+  recoveredDefaultsNotice:
+    'Sebahagian tetapan reka bentuk tersimpan tidak dapat dibaca dan telah dipulihkan ke nilai lalai dalam pratonton ini. Simpan Pilihan jika anda mahu menyimpan konfigurasi yang dibaiki.',
+  allSectionsHiddenTitle: 'Semua bahagian kandungan resume sedang disembunyikan',
+  allSectionsHiddenBody:
+    'Maklumat profil tersimpan anda selamat dan tidak dipadamkan. Aktifkan semula sekurang-kurangnya satu bahagian yang mempunyai data tersimpan untuk memaparkannya dalam resume anda.',
+
+  // Design Controls
+  colorThemeLabel: 'Tema Warna',
+  colorThemeAria: 'Pilih tema warna resume',
+  fontPresetLabel: 'Gaya Fon',
+  fontPresetAria: 'Pilih gaya fon resume',
+  pageSizeLabel: 'Saiz Kertas',
+  pageSizeAria: 'Pilih saiz kertas',
+  layoutLabel: 'Susun Atur Lajur',
+  layoutAria: 'Pilih susun atur lajur',
+  docLanguageLabel: 'Bahasa Dokumen Resume',
+  docLanguageAria: 'Pilih bahasa dokumen resume',
+  docLanguageHint:
+    'Menukar tajuk bahagian, tarikh, dan label dokumen secara bebas daripada bahasa laman web. Teks profil yang anda masukkan tidak diterjemah secara automatik.',
+  docLanguageEn: 'English',
+  docLanguageBm: 'Bahasa Melayu',
+  spacingLabel: 'Jarak Kandungan',
+  spacingAria: 'Pilih jarak kandungan',
+
+  // Colour themes (6 exact RESUME_COLOR_THEMES)
+  colorThemes: {
+    navy_teal: {
+      name: 'Biru Laut & Teal',
+      desc: 'Tajuk biru laut gelap dengan aksen teal.',
+    },
+    classic_slate: {
+      name: 'Batu Tulis Klasik',
+      desc: 'Palet editorial arang-batu tulis yang kemas.',
+    },
+    forest_emerald: {
+      name: 'Zamrud Rimba',
+      desc: 'Hijau rimba gelap dengan sorotan zamrud.',
+    },
+    burgundy_ink: {
+      name: 'Dakwat Burgundi',
+      desc: 'Warna utama burgundi dengan aksen mawar lembut.',
+    },
+    charcoal_mono: {
+      name: 'Arang Monokrom',
+      desc: 'Tona arang neutral dan monokrom.',
+    },
+    royal_blue: {
+      name: 'Biru Diraja',
+      desc: 'Biru korporat dengan aksen biru jelas.',
+    },
+  },
+
+  // Font presets (5 exact RESUME_FONT_PRESETS)
+  fontPresets: {
+    inter_clean: {
+      name: 'Sans Kemas',
+      desc: 'Sans-serif moden menggunakan fon sans tempatan/terbina yang tersedia.',
+    },
+    source_serif: {
+      name: 'Serif Editorial',
+      desc: 'Gaya serif halus menggunakan fon serif tempatan atau sandaran Georgia.',
+    },
+    ibm_plex: {
+      name: 'Sans Teknikal',
+      desc: 'Sans-serif tersusun dengan kebolehbacaan teknikal yang jelas.',
+    },
+    georgia_classic: {
+      name: 'Georgia Klasik',
+      desc: 'Tipografi serif tradisional Georgia dan Times untuk peranan formal.',
+    },
+    system_sans: {
+      name: 'Sans Sistem',
+      desc: 'Sans-serif sistem Arial / Helvetica untuk keserasian meluas.',
+    },
+  },
+
+  // Paper sizes
+  pageSizes: {
+    A4: {
+      name: 'A4',
+      dimensions: '210 × 297 mm',
+    },
+    Letter: {
+      name: 'US Letter',
+      dimensions: '215.9 × 279.4 mm',
+    },
+  },
+
+  // Layout options
+  layouts: {
+    single_column: {
+      name: 'Satu Lajur',
+      desc: 'Aliran bacaan terus dari atas ke bawah.',
+    },
+    two_column: {
+      name: 'Dua Lajur',
+      desc: 'Meletakkan Kemahiran, Bahasa, dan Pensijilan di lajur sisi.',
+    },
+  },
+  twoColumnOrderNote:
+    'Dalam susun atur dua lajur, Kemahiran, Bahasa, dan Pensijilan dipaparkan di lajur sisi manakala bahagian lain kekal di lajur utama. Mengalih bahagian mengekalkan susunan relatif dalam lajurnya.',
+
+  // Spacing options
+  spacings: {
+    compact: {
+      name: 'Padat',
+      desc: 'Jarak lebih rapat untuk memuatkan lebih banyak butiran dengan selesa.',
+    },
+    standard: {
+      name: 'Standard',
+      desc: 'Jarak seimbang untuk kebolehbacaan harian.',
+    },
+    relaxed: {
+      name: 'Longgar',
+      desc: 'Ruang menegak lebih luas dan lapang.',
+    },
+  },
+
+  // ATS-Friendly restrictions
+  atsBannerTitle: 'Perlindungan Mesra ATS Aktif',
+  atsBannerBody:
+    'Mesra ATS menetapkan susun atur satu lajur warna arang neutral tanpa penjenamaan atau gambar bagi memastikan susunan bacaan jelas untuk saringan pengambilan. Ia tidak menjamin keputusan ATS.',
+  atsLockedShort: 'Ditetapkan untuk Mesra ATS',
+
+  // Section visibility & ordering
+  sectionsHelp:
+    'Togol bahagian hidup atau mati tanpa memadamkan data profil tersimpan anda, dan gunakan butang Atas/Bawah untuk melaras susunan. Bahagian kosong kekal tersembunyi secara automatik.',
+  sectionEmptyTag: 'Tiada data tersimpan',
+  sectionVisibleLabel: 'Dipaparkan',
+  sectionHiddenLabel: 'Disembunyikan',
+  sectionMoveUpAria: 'Alih bahagian ke atas',
+  sectionMoveDownAria: 'Alih bahagian ke bawah',
+  resetOrderBtn: 'Tetap Semula Susunan Bahagian',
+
+  // Reference display modes & confirmation
+  referenceModeLabel: 'Paparan Rujukan Profesional',
+  referenceModeAria: 'Pilih cara rujukan profesional dipaparkan pada resume anda',
+  referenceModes: {
+    upon_request: {
+      name: 'Tersedia Atas Permintaan',
+      desc: 'Memaparkan kenyataan ringkas sahaja. Butiran perujuk peribadi tidak dimuatkan.',
+    },
+    hidden: {
+      name: 'Disembunyikan',
+      desc: 'Menyembunyikan bahagian Rujukan sepenuhnya tanpa memuatkan butiran perujuk.',
+    },
+    show_details: {
+      name: 'Sertakan Butiran Perujuk',
+      desc: 'Menyertakan perujuk anda yang disahkan kebenarannya selepas pengesahan untuk sesi ini.',
+    },
+  },
+  refSessionConfirmRequiredTitle: 'Pengesahan diperlukan untuk memaparkan butiran perujuk',
+  refSessionConfirmRequiredBody:
+    'Pilihan tersimpan anda menggunakan Sertakan Butiran Perujuk, tetapi maklumat hubungan perujuk peribadi kekal tersembunyi sehingga anda mengesahkan semula untuk sesi ini. Pratonton kini memaparkan "Rujukan profesional tersedia atas permintaan."',
+  refConfirmNowBtn: 'Semak Amaran & Sahkan',
+  refLoadingText: 'Memuatkan rujukan profesional anda yang disahkan kebenarannya…',
+  refErrorTitle: 'Tidak dapat memuatkan rujukan profesional peribadi',
+  refErrorBody:
+    'Cetakan resume lengkap dijeda semasa Sertakan Butiran Perujuk dipilih dan rujukan gagal dimuatkan. Cuba semula, atau tukar kepada "Tersedia Atas Permintaan" atau "Disembunyikan" untuk mencetak tanpa butiran perujuk.',
+  refRetryBtn: 'Cuba Muat Semula Rujukan',
+  refSwitchUponRequestBtn: 'Guna "Atas Permintaan"',
+  refNoEligibleTitle: 'Tiada rujukan disahkan kebenaran yang layak tersedia',
+  refNoEligibleBody:
+    'Tambah perujuk dengan pengesahan kebenaran di Profil Saya -> Rujukan untuk memaparkannya di sini. Pratonton memaparkan "Rujukan profesional tersedia atas permintaan."',
+  refPartialExcludedNotice:
+    'Satu atau lebih perujuk tersimpan tidak mempunyai bukti pengesahan kebenaran atau maklumat hubungan lengkap yang sah dan telah dikecualikan daripada resume.',
+  refSectionHiddenNote:
+    'Aktifkan bahagian Rujukan di atas untuk memaparkan rujukan pada resume anda.',
+  refModalTitle: 'Sahkan Paparan Maklumat Hubungan Perujuk Peribadi',
+  refModalIntro:
+    'Sebelum memuatkan rujukan profesional peribadi anda ke dalam sesi resume ini, sila semak dan akui perkara privasi berikut:',
+  refModalPoints: [
+    'Nama, jawatan, organisasi, e-mel, dan nombor telefon perujuk anda akan dipaparkan dalam pratonton resume dan dokumen cetakan.',
+    'Sesiapa yang menerima resume bercetak atau dikongsi anda boleh melihat maklumat hubungan tersebut.',
+    'Sila pastikan setiap perujuk telah memberi kebenaran untuk anda berkongsi maklumat hubungan mereka pada resume anda.',
+    'Kebenaran yang direkodkan sebelum ini dalam SaHARA ialah perakuan pengguna anda sendiri, bukan persetujuan yang disahkan secara bebas daripada perujuk.',
+    'Memadamkan perujuk daripada profil anda kemudian tidak dapat menarik balik resume yang telah diedarkan.',
+  ],
+  refModalCancelBtn: 'Batal',
+  refModalConfirmBtn: 'Saya Faham — Papar Butiran untuk Sesi Ini',
+
+  // Optional SaHARA branding & deferred photo
+  brandingLabel: 'Atribusi SaHARA Pilihan',
+  brandingToggleLabel: 'Paparkan pengaki ringkas "Dihasilkan dengan SaHARA" pada resume',
+  brandingHint:
+    'Pilihan dan dimatikan secara lalai. Disembunyikan secara automatik dalam Mesra ATS.',
+  photoLabel: 'Gambar Profil',
+  photoDeferredBadge: 'Tersedia dalam kemas kini akan datang',
+  photoDeferredBody:
+    'Muat naik gambar profil dan gambar resume pilihan dirancang untuk kemas kini akan datang. Tiada ruang gambar kosong ditambah pada resume anda.',
+
+  // Reset confirmation modal
+  resetModalTitle: 'Tetap Semula ke Lalai Templat?',
+  resetModalBody:
+    'Tindakan ini memulihkan tema warna, fon, susun atur, jarak, susunan bahagian, dan keterlihatan lalai bagi templat yang dipilih dalam pratonton semasa anda. Maklumat profil tersimpan dan rujukan profesional anda tidak akan dipadamkan. Simpan Pilihan selepas itu untuk mengekalkan tetapan semula.',
+  resetModalCancelBtn: 'Batal',
+  resetModalConfirmBtn: 'Tetap Semula Pratonton ke Lalai',
+
+  // Navigation guard copy
+  navGuardResumeTitle: 'Perubahan reka bentuk resume belum disimpan',
+  navGuardResumeBody:
+    'Anda mempunyai perubahan belum disimpan pada pilihan reka bentuk resume anda. Simpan sebelum keluar, kekal untuk terus menyunting, atau buang perubahan.',
+  navGuardResumeStayBtn: 'Kekal dan Terus Menyunting',
+  navGuardResumeSaveContinueBtn: 'Simpan Pilihan & Teruskan',
+  navGuardResumeDiscardContinueBtn: 'Buang Perubahan Pilihan & Teruskan',
 
   // Template metadata (8 exact templates)
   templates: {

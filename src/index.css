@@ -410,6 +410,79 @@
   }
 }
 
+/* ==========================================================================
+   7. Step 5E Controlled Resume Document Design Tokens & Print Pagination
+   ========================================================================== */
+.resume-sheet-root {
+  font-family: var(--r-font-body, var(--font-sans));
+  letter-spacing: var(--r-letter-spacing, 0em);
+  line-height: var(--r-line-height, 1.52);
+}
+
+.resume-sheet-pad {
+  padding: 1.25rem;
+}
+
+@media (min-width: 640px) {
+  .resume-sheet-pad {
+    padding: var(--r-sheet-pad-y, 1.75rem) var(--r-sheet-pad-x, 2.25rem);
+  }
+}
+
+.resume-sections-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--r-section-gap, 1.25rem);
+}
+
+.resume-entry-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--r-entry-gap, 0.85rem);
+}
+
+.resume-para-gap {
+  margin-top: var(--r-para-mt, 0.35rem);
+}
+
+.resume-bullet-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--r-bullet-gap, 0.25rem);
+  margin-top: var(--r-para-mt, 0.35rem);
+}
+
+.resume-section-heading {
+  margin-bottom: var(--r-heading-mb, 0.55rem);
+}
+
+.resume-body-text {
+  line-height: var(--r-line-height, 1.52);
+  letter-spacing: var(--r-letter-spacing, 0em);
+}
+
+.resume-font-mono {
+  font-family: var(--r-font-mono, var(--font-mono));
+}
+
+.resume-font-heading {
+  font-family: var(--r-font-heading, var(--r-font-body, var(--font-sans)));
+}
+
+.resume-ref-statement-section {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  break-before: avoid;
+  page-break-before: avoid;
+}
+
+.resume-branding-footer {
+  break-inside: avoid;
+  page-break-inside: avoid;
+  break-before: avoid;
+  page-break-before: avoid;
+}
+
 @page {
   size: A4;
   margin: 12mm 14mm;
@@ -472,6 +545,18 @@
     padding-bottom: 0 !important;
   }
 
+  .resume-sheet-pad {
+    padding: 0.15rem 0.2rem !important;
+  }
+
+  .resume-sections-stack {
+    gap: calc(var(--r-section-gap, 1.25rem) * 0.82) !important;
+  }
+
+  .resume-entry-list {
+    gap: calc(var(--r-entry-gap, 0.85rem) * 0.88) !important;
+  }
+
   .resume-section-heading {
     break-after: avoid;
     page-break-after: avoid;
@@ -482,41 +567,69 @@
     page-break-inside: avoid;
   }
 
-  /* Print-safe two-column handling for Modern & Creative templates:
-     Use clean block flow with clear dividers across multi-page breaks so neither column
-     clips or gets stranded on an overflowing grid row in Chromium/Safari/Firefox print engines. */
-  .resume-two-col-modern,
-  .resume-two-col-creative {
-    display: block !important;
+  /* True side-by-side two-column print grids for Modern, Creative, and two-column adaptations
+     so two_column layouts remain visibly two-column in actual printed/PDF output and the
+     candidate header stays at the top of Page 1. */
+  .resume-two-col-modern {
+    display: grid !important;
+    grid-template-columns: 30% minmax(0, 1fr) !important;
+    column-gap: 0 !important;
+    align-items: start !important;
   }
 
-  .resume-two-col-modern .resume-sidebar-col,
-  .resume-two-col-creative .resume-sidebar-col {
-    border-left: none !important;
-    border-right: none !important;
-    border-top: 1px solid #CBD5E1 !important;
-    border-bottom: 1px solid #CBD5E1 !important;
+  .resume-two-col-creative {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 31% !important;
+    column-gap: 0 !important;
+    align-items: start !important;
+  }
+
+  .resume-two-col-adaptive {
+    display: grid !important;
+    grid-template-columns: minmax(0, 1fr) 32% !important;
+    column-gap: 18px !important;
+    align-items: start !important;
+  }
+
+  .resume-two-col-modern .resume-sidebar-col {
+    border-right: 1px solid #CBD5E1 !important;
+    border-top: none !important;
+    border-bottom: none !important;
     background: #F8FAFC !important;
-    padding: 14px 16px !important;
+    padding: 12px 12px !important;
+  }
+
+  .resume-two-col-creative .resume-sidebar-col,
+  .resume-two-col-adaptive .resume-sidebar-col {
+    border-left: 1px solid #CBD5E1 !important;
+    border-right: none !important;
+    border-top: none !important;
+    border-bottom: none !important;
+    background: #F8FAFC !important;
+    padding: 10px 12px !important;
   }
 
   .resume-two-col-modern .resume-primary-col,
   .resume-two-col-creative .resume-primary-col {
-    padding: 16px 4px !important;
+    padding: 12px 14px !important;
+  }
+
+  .resume-two-col-adaptive .resume-primary-col {
+    padding: 4px 0 !important;
   }
 
   /* Guaranteed print-safe contrast for dark corporate headers even when browser
      background graphics are disabled or printed in grayscale. */
   .resume-dark-banner {
     background: #FFFFFF !important;
-    color: #0D2942 !important;
-    border-top: 3px solid #0D2942 !important;
-    border-bottom: 1.5px solid #0D2942 !important;
-    padding: 14px 4px 12px 4px !important;
+    color: var(--r-primary, #0D2942) !important;
+    border-top: 3px solid var(--r-primary, #0D2942) !important;
+    border-bottom: 1.5px solid var(--r-primary, #0D2942) !important;
+    padding: 12px 4px 10px 4px !important;
   }
 
   .resume-dark-banner-name {
-    color: #0D2942 !important;
+    color: var(--r-primary, #0D2942) !important;
   }
 
   .resume-dark-banner-headline {
@@ -529,11 +642,11 @@
 
   .resume-dark-banner-links {
     border-top-color: #CBD5E1 !important;
-    color: #0D2942 !important;
+    color: var(--r-primary, #0D2942) !important;
   }
 
   .resume-dark-banner-link {
-    color: #0D2942 !important;
+    color: var(--r-primary, #0D2942) !important;
     text-decoration-color: #475569 !important;
   }
 
@@ -548,4 +661,5 @@
     text-decoration: underline !important;
   }
 }
+
 

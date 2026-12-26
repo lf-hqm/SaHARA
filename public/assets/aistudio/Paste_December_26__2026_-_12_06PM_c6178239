@@ -1,0 +1,1903 @@
+# SaHARA — Step 5E: Resume Customisation and Persistent Design Preferences
+
+Implement Step 5E of the approved SaHARA development roadmap.
+
+Expand the completed eight-template Resume Builder into a functional, customisable resume design tool with immediate visual previews and secure, persistent, owner-only design preferences.
+
+Use the existing database foundation and ResumePreferences contract.
+
+Implement working controls, actual rendering changes and persistent saving. Do not create visual-only controls that have no effect on the resume.
+
+Stop after Step 5E and await review before proceeding to Step 5F.
+
+## 1. Current project status
+
+SaHARA (Sabah Hiring & Alignment for Ready Academics) is an existing functional web application developed by KiNaTECH.
+
+Completed stages:
+
+- Step 0: Source code audit.
+- Step 1: Confirm password validation.
+- Step 1.1: Application-wide inline validation.
+- Step 1.2: Login error placement.
+- Step 2: Official social media integration.
+- Step 3: Interactive onboarding.
+- Step 5A: Profile and resume audit.
+- Step 5B.1: Existing profile improvements.
+- Step 5B.2: Profile database foundation preparation.
+- Step 5B.3: Database migration and verification.
+- Step 5C: Comprehensive graduate/student profile editor, privacy safeguards and final navigation corrections.
+- Step 5D: Eight professional resume templates and final resume validation/print safeguards.
+
+Step 4 was intentionally skipped.
+
+The latest approved source baseline is SaHARA-main (2).zip following the Step 5D Final Resume Validation and Print Safeguards implementation.
+
+Previous verification results:
+
+- 104/104 live database verification checks passed.
+- 13/13 local database functional safety tests passed.
+- 107/107 application automated tests reported passing.
+- 78/78 shared tests independently reproduced.
+- Zero reported TypeScript errors.
+- Successful reported production build.
+- 13 reported Chromium-generated PDF verification outputs.
+
+Preserve these completed improvements.
+
+## 2. Mandatory preservation requirements
+
+Preserve all existing functionality, including:
+
+- Existing landing page and website design.
+- SaHARA logos, photographs, illustrations and animations.
+- Responsive desktop and mobile layouts.
+- English and Bahasa Melayu support.
+- Graduate/Student dashboard.
+- CEDeC Officer dashboard.
+- Employer dashboard.
+- Registration and authentication.
+- Confirm password validation.
+- Application-wide inline validation.
+- Login error placement.
+- Interactive onboarding.
+- Official social media integrations.
+- Existing matching and referral workflows.
+- Existing CSV exports and analytics.
+- Application health endpoint.
+- Comprehensive nine-section graduate/student profile editor.
+- All 15 extended profile fields.
+- Owner-only professional references.
+- Strict referee consent validation.
+- Existing profile navigation guards.
+- Existing save lifecycle and stale-response protection.
+- Isolated demo workspaces.
+- All eight resume templates.
+- Existing resume data projection and deduplication.
+- Safe external URL validation.
+- Correct academic graduation timeline.
+- Incomplete-preview print protection.
+- Dark-header print contrast safeguards.
+- Native browser printing.
+
+Preserve SaHARA branding:
+
+- Navy: #0D2942.
+- Teal: #008278.
+- Gold: #FFBF24.
+- Tagline: “Local Talent. Connected Opportunities. Stronger Sabah.”
+
+Preserve internal role identifiers:
+
+- graduate
+- cedec_admin
+- employer
+
+Preserve the approved user-facing terminology:
+
+- Graduate/Student.
+- Graduan/Pelajar.
+
+Do not redesign unrelated pages, introduce new account roles or reintroduce Step 4.
+
+## 3. Inspect the actual source code
+
+Before implementation, inspect:
+
+- src/shared/profileContracts.ts
+- src/shared/profileFoundation.ts
+- src/shared/resumeBuilder.ts
+- src/shared/resumeBuilderI18n.ts
+- src/shared/profileSaveLifecycle.ts
+- src/shared/profileValidationMap.ts
+- src/shared/i18n.ts
+- src/components/GraduatePortal.tsx
+- src/components/GraduateProfileEditor.tsx
+- src/components/resume/ResumeBuilder.tsx
+- src/components/resume/ResumePreview.tsx
+- src/components/resume/ResumeTemplateSelector.tsx
+- src/components/resume/ResumeDocumentBlocks.tsx
+- src/components/resume/templateRegistry.ts
+- src/components/resume/templates/SingleColumnTemplates.tsx
+- src/components/resume/templates/TwoColumnTemplates.tsx
+- src/lib/apiClient.ts
+- src/lib/useModalFocusTrap.ts
+- src/server/apiRouter.ts
+- src/server/db.ts
+- src/server/privacySerializers.ts
+- src/server/seedData.ts
+- src/index.css
+- Existing automated tests.
+
+Review the actual ResumePreferences contract, validators and normalisation helpers.
+
+Identify:
+
+1. Existing template defaults.
+2. Existing template-specific section ordering.
+3. Existing layout and font styling.
+4. Existing profile and extended-profile retrieval.
+5. Existing private profile persistence helpers.
+6. Existing reference consent handling.
+7. Existing print safeguards.
+8. Existing dashboard navigation guards.
+9. Any conflict between prepared Step 5B.2 preference defaults and completed Step 5D behaviour.
+
+Reuse the existing shared contracts.
+
+Do not introduce a duplicate or conflicting resume preference system.
+
+## 4. Existing ResumePreferences contract
+
+Use the existing ResumePreferences interface exactly:
+
+- schema_version
+- template_id
+- color_theme
+- font_preset
+- page_size
+- layout
+- section_order
+- section_visibility
+- language
+- show_photo
+- show_sahara_branding
+- reference_display_mode
+- spacing
+
+Use the existing CURRENT_RESUME_PREFERENCES_VERSION.
+
+The current supported schema version is 1.
+
+Do not introduce new preference keys or increment the schema version unnecessarily.
+
+Reuse:
+
+- getDefaultResumePreferences
+- validateResumePreferences
+- normalizeResumePreferences
+- RESUME_TEMPLATE_IDS
+- RESUME_COLOR_THEMES
+- RESUME_FONT_PRESETS
+- RESUME_PAGE_SIZES
+- RESUME_LAYOUTS
+- RESUME_LANGUAGES
+- RESUME_REFERENCE_DISPLAY_MODES
+- RESUME_SPACING_PRESETS
+- RESUME_SECTION_IDS
+
+Where existing prepared helpers are incomplete or inconsistent with the implemented resume builder, make focused compatibility improvements.
+
+Do not change the database schema.
+
+## 5. Resume template selection
+
+Preserve all eight existing template identifiers:
+
+- ats_friendly
+- classic
+- modern
+- professional
+- executive
+- creative
+- fresh_graduate
+- stem_technical
+
+Continue using the existing template registry and selector.
+
+Every template must remain genuinely distinct.
+
+Do not replace the eight templates with a single generic document whose colour changes.
+
+Ensure the selected template becomes part of the editable ResumePreferences draft.
+
+Selecting a template must update the preview immediately without mutating the graduate's saved profile.
+
+Persist template selection only when the user explicitly saves resume preferences.
+
+## 6. Reconcile template-specific defaults
+
+The existing getDefaultResumePreferences helper currently:
+
+- Uses single_column for every template.
+- Uses navy_teal and inter_clean for every template.
+- Uses the same section order for every template.
+- Sets show_sahara_branding to true.
+
+These prepared defaults predate the completed Step 5D designs.
+
+Reconcile defaults with the actual implemented templates.
+
+Requirements:
+
+- New accounts initially use ats_friendly.
+- ATS-Friendly defaults to a plain single-column, neutral-colour design.
+- Modern and Creative retain their distinctive two-column default layouts.
+- Other templates retain their implemented single-column defaults.
+- Each template retains its appropriate default section order.
+- Default font choices reflect the existing template design as closely as possible using supported font presets.
+- Default colour themes reflect the implemented template design using supported theme identifiers.
+- Default show_sahara_branding is false.
+- Default show_photo is false.
+- Default reference_display_mode is upon_request.
+- Default page size is A4.
+- Default spacing is standard.
+- All content sections are enabled by default, subject to whether meaningful content exists.
+
+Use the current application language for a user's initial unsaved preference configuration when no existing preference is stored.
+
+Once a resume language preference is saved, preserve it independently of website language changes.
+
+Use a single reliable template-default definition shared by frontend and backend.
+
+Do not create circular module dependencies between the template registry, profileFoundation.ts and resumeBuilder.ts.
+
+Do not silently overwrite existing stored preferences.
+
+## 7. Colour theme customisation
+
+Use exactly these existing RESUME_COLOR_THEMES identifiers:
+
+- navy_teal
+- classic_slate
+- forest_emerald
+- burgundy_ink
+- charcoal_mono
+- royal_blue
+
+Display six accessible colour palette selectors.
+
+Suggested palette values:
+
+### navy_teal
+
+- Primary: #0D2942
+- Accent: #008278
+- Light surface: #E6F4F1
+
+### classic_slate
+
+- Primary: #334155
+- Accent: #64748B
+- Light surface: #F1F5F9
+
+### forest_emerald
+
+- Primary: #14532D
+- Accent: #047857
+- Light surface: #ECFDF5
+
+### burgundy_ink
+
+- Primary: #581C35
+- Accent: #9D3659
+- Light surface: #FDF2F8
+
+### charcoal_mono
+
+- Primary: #171717
+- Accent: #525252
+- Light surface: #F5F5F5
+
+### royal_blue
+
+- Primary: #1E3A8A
+- Accent: #2563EB
+- Light surface: #EFF6FF
+
+The specific token values may be refined for readability and contrast while retaining the approved theme identifiers.
+
+Use a central theme token registry.
+
+Apply colour selections to the actual resume document, including appropriate:
+
+- Candidate header.
+- Section headings.
+- Dividers.
+- Accent lines.
+- Sidebar surfaces.
+- Links.
+- Other template-specific design elements.
+
+Do not recolour the surrounding SaHARA application.
+
+Do not rely on colour alone to indicate which theme is selected.
+
+Ensure selected colour combinations remain readable in grayscale and when browser background graphics are disabled.
+
+Do not accept arbitrary user-provided CSS, HTML, colour expressions or stylesheet URLs.
+
+Use only approved theme identifiers and controlled local style values.
+
+## 8. Font preset customisation
+
+Use exactly these existing RESUME_FONT_PRESETS:
+
+- inter_clean
+- source_serif
+- ibm_plex
+- georgia_classic
+- system_sans
+
+Provide meaningful bilingual descriptions for each preset.
+
+Use locally available fonts and appropriate system fallback stacks.
+
+Suggested stacks:
+
+- inter_clean: Inter, Arial, sans-serif.
+- source_serif: Source Serif 4, Georgia, serif.
+- ibm_plex: IBM Plex Sans, Arial, sans-serif.
+- georgia_classic: Georgia, Times New Roman, serif.
+- system_sans: Arial, Helvetica, sans-serif.
+
+Inspect the current font assets and stylesheet before choosing final stacks.
+
+Do not claim a particular font is installed or bundled when it is unavailable.
+
+Preserve the technical identity of STEM / Technical where appropriate, including existing monospaced heading treatments as a controlled template characteristic.
+
+Font selection must visibly affect the resume document.
+
+Do not change the typography of the surrounding dashboard.
+
+Do not load arbitrary remote fonts supplied by users.
+
+Do not introduce paid font services.
+
+## 9. Document size
+
+Use the existing RESUME_PAGE_SIZES:
+
+- A4
+- Letter
+
+Dimensions:
+
+A4: 210 × 297 mm.
+
+US Letter: 215.9 × 279.4 mm.
+
+The selected paper size must affect:
+
+- Screen preview proportions.
+- Printable content width.
+- Browser print page configuration.
+- Actual generated native browser print-to-PDF dimensions.
+
+Do not implement a selector that changes only the preview label.
+
+Use controlled, allowlisted print CSS for A4 and Letter.
+
+If implementing a dynamic @page rule, ensure it:
+
+- Accepts only approved page size identifiers.
+- Is scoped to the active resume printing experience.
+- Does not interfere with unrelated application printing.
+- Is removed or restored appropriately after the resume builder is closed or the user changes accounts.
+
+Preserve appropriate print margins.
+
+Do not implement fixed page heights that clip long resumes.
+
+Do not use screen-preview scaling as a substitute for actual print page sizing.
+
+The browser may still allow users to override paper settings in its native print dialog. Do not claim universal control over printer hardware or browser settings.
+
+## 10. Layout customisation
+
+Use the existing RESUME_LAYOUTS:
+
+- single_column
+- two_column
+
+The actual resume layout must respond to the selected setting.
+
+Maintain a meaningful template identity when changing layout.
+
+For example:
+
+- Modern and Creative retain their distinct header, section styling and visual hierarchy when adapted to a single-column arrangement.
+- Other compatible templates may use a secondary column for skills, languages, links or certifications while preserving their own visual identity.
+
+Create a reusable layout-planning approach.
+
+Do not duplicate content across columns.
+
+Do not drop content when switching layouts.
+
+Ensure each section appears at most once.
+
+Keep section visibility and section ordering consistent with the active layout.
+
+For two-column arrangements, define clearly how the user's global section order maps into the primary and secondary columns.
+
+The controls must accurately describe the actual ordering behaviour.
+
+If a global ordering cannot be represented identically across two independent columns, preserve relative order within each column and clearly explain this limitation in the UI.
+
+Do not claim that moving a section automatically moves it between columns unless that functionality is actually implemented.
+
+Do not introduce unsupported per-column preference keys.
+
+Print layout may use a documented single-flow adaptation when necessary for reliable multi-page pagination.
+
+## 11. ATS-Friendly restrictions
+
+ATS-Friendly must preserve its simple, recruitment-system-oriented design.
+
+Enforce:
+
+- Single-column layout.
+- Neutral charcoal/black colour theme.
+- No photograph.
+- No SaHARA branding.
+- No decorative graphics.
+- No essential information conveyed solely through icons.
+- No skill progress bars.
+- No table-based page layout.
+- Logical text reading order.
+- Visible text contact information.
+- Readable font presets.
+
+Ensure these constraints are enforced by:
+
+1. The customisation UI.
+2. Shared effective preference logic.
+3. Server-side validation or canonicalisation.
+4. The actual preview renderer.
+5. The actual print renderer.
+
+Do not rely solely on disabled frontend controls.
+
+Provide a bilingual explanation when a control is restricted by ATS-Friendly.
+
+Allow appropriate customisation of:
+
+- Supported readable fonts.
+- A4 or Letter.
+- Resume language.
+- Optional section visibility.
+- Section ordering.
+- Content spacing.
+- Reference statement visibility.
+
+Do not claim guaranteed ATS compatibility or recruitment success.
+
+## 12. Resume section visibility
+
+Use exactly these existing RESUME_SECTION_IDS:
+
+- summary
+- education
+- experience
+- projects
+- skills
+- certifications
+- activities_awards
+- languages
+- references
+
+Provide individual section visibility controls.
+
+Requirements:
+
+- Hiding a section removes it from the resume preview.
+- Hiding a section removes it from native print output.
+- Hiding a section does not delete its saved profile information.
+- Re-enabling the section restores its available content.
+- Empty sections remain omitted even when enabled.
+- Section visibility settings remain consistent across template changes.
+- Candidate identity and basic document header remain present.
+- Do not invent unsupported visibility keys for individual contact fields.
+
+Use the existing section_visibility map.
+
+Every stored section visibility value must be an actual Boolean.
+
+Reject unknown section identifiers.
+
+Provide a helpful warning if the user hides all meaningful resume sections.
+
+Do not create a misleading claim that a resume contains complete profile information when the user intentionally hides sections.
+
+Distinguish intentional content customisation from a failed/incomplete profile retrieval.
+
+## 13. Resume section ordering
+
+Use the existing section_order array.
+
+Provide accessible controls to move sections up or down.
+
+Drag-and-drop may be added only if it is straightforward, accessible and does not require unnecessary dependencies.
+
+Up/down controls are mandatory.
+
+Requirements:
+
+- Each approved section identifier appears exactly once in the canonical order.
+- Duplicate identifiers are rejected.
+- Unknown identifiers are rejected.
+- Missing identifiers are handled according to a documented safe normalisation rule.
+- Hidden sections retain their relative ordering information.
+- Re-enabling a hidden section restores it at its chosen location.
+- Empty sections do not create unwanted blank space.
+- The actual document follows the selected ordering within the supported layout rules.
+
+Preserve each template's appropriate default section order.
+
+Provide a reset-order action that restores the selected template's default ordering.
+
+Do not overwrite other preference values when only section order is reset.
+
+## 14. Content spacing
+
+Use the existing RESUME_SPACING_PRESETS:
+
+- compact
+- standard
+- relaxed
+
+Implement meaningful spacing differences using controlled design tokens.
+
+Apply appropriate changes to:
+
+- Document section gaps.
+- Entry gaps.
+- Paragraph spacing.
+- Bullet spacing.
+- Heading margins.
+
+Do not reduce text to unreadable sizes.
+
+Do not clip content to fit a target number of pages.
+
+Do not remove meaningful information merely to create a shorter resume.
+
+Use compact spacing to improve efficient pagination while preserving readability.
+
+Review the Step 5D observation that Modern, Creative and Fresh Graduate sometimes produce a final page containing only a short references statement.
+
+Improve pagination where practical through:
+
+- Appropriate reference statement placement.
+- Avoiding isolated reference-only blocks.
+- Balanced page-break rules.
+- Sensible spacing.
+- Avoidance of unnecessary fixed-height elements.
+
+Do not guarantee a specific page count for every profile.
+
+Do not introduce blank pages or lose final entries.
+
+## 15. Independent resume language
+
+Use the existing RESUME_LANGUAGES:
+
+- en
+- bm
+
+Provide an independent resume language selector.
+
+Website language controls application navigation and interface labels.
+
+Resume language controls the generated document's:
+
+- Section headings.
+- Template-specific document labels.
+- Month and date formatting.
+- Expected graduation wording.
+- Current experience wording.
+- Reference statements.
+- Optional platform attribution.
+
+Changing the website language must not automatically overwrite an explicitly selected resume language.
+
+Changing the resume language must not change the entire website language.
+
+Do not automatically translate user-entered names, organisations, descriptions, achievements or technical terms.
+
+Preserve the saved resume language preference across sign-out and subsequent sign-in.
+
+Ensure all eight templates use the selected document language consistently.
+
+## 16. Optional SaHARA branding
+
+Implement the existing show_sahara_branding Boolean preference.
+
+Default: false.
+
+When enabled for a compatible template, display only discreet platform attribution, such as:
+
+“Created with SaHARA”
+
+Provide an appropriate Bahasa Melayu equivalent.
+
+Requirements:
+
+- Small and professional.
+- No promotional slogan.
+- No large watermark.
+- No unnecessary extra page.
+- No repeated attribution on every content entry.
+- Included in preview and print consistently.
+- Hidden when the preference is false.
+- Always hidden in ATS-Friendly.
+
+Do not modify the main application's branding.
+
+Do not make platform attribution mandatory.
+
+## 17. Profile photograph setting
+
+The existing ResumePreferences contract contains show_photo.
+
+Profile photo upload and private storage are reserved for Step 5F.
+
+During Step 5E:
+
+- Keep show_photo false for all effective preferences.
+- Do not permit newly saved show_photo: true.
+- Provide a disabled control or concise “Available in a later update” explanation if appropriate.
+- Do not request existing photo paths.
+- Do not create photo placeholders inside the actual resume.
+- Do not create storage buckets.
+- Do not upload photographs.
+- Do not generate signed URLs.
+- Do not retrieve remote profile photographs.
+- Do not introduce photo-related dependencies.
+
+ATS-Friendly must continue excluding photographs.
+
+Do not destroy an existing unrelated private profile photo path when saving preferences.
+
+If a previously stored preference contains show_photo: true, render it safely as false in Step 5E without silently modifying the database merely because the preference was loaded.
+
+## 18. Professional reference display modes
+
+Use the existing RESUME_REFERENCE_DISPLAY_MODES:
+
+- upon_request
+- hidden
+- show_details
+
+### upon_request
+
+Default mode.
+
+Display only the general bilingual statement:
+
+“References available upon request.”
+
+Do not retrieve or display private referee contact details.
+
+### hidden
+
+Omit the references section completely.
+
+Do not retrieve referee details.
+
+### show_details
+
+Allow the graduate/student to deliberately include valid, consent-attested professional references in their own resume.
+
+Use the existing owner-only reference API:
+
+GET /api/graduates/:id/references
+
+Existing response:
+
+{ references, updated_at }
+
+Do not create a new unrestricted reference endpoint.
+
+Retrieve reference details only when the owner has explicitly selected and confirmed this mode for the current resume editing session and the references section is enabled.
+
+Before displaying details, show a clear bilingual warning explaining:
+
+- The references will be included in the resume preview and printed document.
+- Anyone receiving the resume may see the included contact information.
+- The graduate should confirm that the referee has permitted this use.
+- Previously attested permission is a user declaration, not independently verified referee consent.
+- Removing a referee from the profile cannot retract resumes already distributed.
+
+Require explicit confirmation for the current session.
+
+A previously saved show_details preference must not automatically reveal referee details when the resume builder opens.
+
+Instead:
+
+- Load the preference.
+- Display a clear confirmation requirement.
+- Keep referee contact details absent until the user confirms.
+- Use a safe interim preview state.
+
+Do not treat confirmation for the current session as a new persisted referee consent record.
+
+Use only professional references with:
+
+- Actual Boolean consent_attested === true.
+- Valid existing server-generated consent_attested_at.
+- Valid required identity and contact fields under existing contracts.
+
+Do not display:
+
+- Internal reference IDs.
+- consent_attested.
+- consent_attested_at.
+- Owner identifiers.
+- Private profile metadata.
+
+If a reference lacks valid consent evidence, exclude it and explain the issue to the owner without fabricating consent.
+
+If all references are missing or ineligible, display a safe empty-state explanation outside the document and use upon_request or hidden as appropriate.
+
+Do not silently present an unsuccessful reference request as a complete reference-inclusive resume.
+
+While explicitly requested references are loading or failed, clearly indicate the incomplete state and prevent printing an apparently complete reference-inclusive document.
+
+The user may explicitly choose upon_request or hidden to continue without the unavailable reference details.
+
+### Reference privacy requirements
+
+- Never expose reference data to employers, CEDeC officers or public routes.
+- Never fetch reference details for template thumbnails.
+- Never store referee details inside resume_preferences.
+- Never store referee details in localStorage, sessionStorage or URLs.
+- Clear loaded reference details when switching away from show_details.
+- Clear loaded references and confirmation when the references section is hidden.
+- Clear them when the account or demo workspace changes.
+- Clear them when the resume builder is closed.
+- Ignore late reference responses from an obsolete request.
+- Do not log referee data.
+- Preserve the existing reference editing workflow in My Profile.
+
+Do not create public sharing links or employer resume download endpoints.
+
+The intentional inclusion of reference details in the owner's exported document must remain distinct from unauthorised platform disclosure.
+
+## 19. Persistent resume preferences
+
+Use the existing private table:
+
+public.graduate_private_profiles
+
+Existing columns:
+
+- graduate_id
+- user_id
+- professional_references
+- profile_photo_path
+- resume_preferences
+- updated_at
+
+Store only the validated ResumePreferences configuration in resume_preferences.
+
+Do not store rendered HTML, PDF data, profile snapshots, professional reference records or arbitrary CSS in resume_preferences.
+
+One saved preference configuration per graduate/student is sufficient for Step 5E.
+
+Do not introduce multiple saved resume versions, named resume collections or a new resume_documents table.
+
+## 20. Owner-only preference API endpoints
+
+Implement dedicated owner-only endpoints.
+
+Recommended routes:
+
+GET /api/graduates/:id/resume-preferences
+
+PATCH /api/graduates/:id/resume-preferences
+
+Use the existing API routing conventions.
+
+Recommended response:
+
+{
+  preferences: ResumePreferences,
+  updated_at: string | null
+}
+
+Document the exact final request and response contracts.
+
+For PATCH, accept an explicitly allowlisted body containing preferences.
+
+Use a complete validated preference configuration rather than an arbitrary unrestricted private-profile PATCH.
+
+Every endpoint must:
+
+1. Require an authenticated graduate role.
+2. Resolve the authoritative current account.
+3. Verify the target graduate record belongs to that account.
+4. Scope database reads and writes using graduate_id and authenticated user_id.
+5. Use explicit database column selections.
+6. Use explicit response serialization.
+7. Apply existing session and CSRF protections.
+8. Use no-store response caching.
+9. Reject unknown, protected and unrelated fields.
+10. Return safe, localisable errors.
+
+Reject:
+
+- Employer requests.
+- CEDeC requests.
+- Unauthenticated requests.
+- Requests targeting another graduate.
+- Client-supplied ownership manipulation.
+- Requests attempting to change professional_references.
+- Requests attempting to change profile_photo_path.
+- Requests attempting to change server-managed timestamps.
+
+Do not activate generic private profile endpoints.
+
+The existing /api/graduates/:id/private and /api/private-profile routes should remain inactive.
+
+## 21. Safe database persistence
+
+Use the existing Supabase/PostgREST backend architecture.
+
+No database migration is required.
+
+### Read behaviour
+
+If the private profile record does not exist:
+
+- Return the appropriate safe default preferences.
+- Do not insert a database record merely because the resume builder was opened.
+
+If resume_preferences is the existing empty JSON object:
+
+- Treat it as no saved design.
+- Return safe template defaults.
+- Do not mutate the database during retrieval.
+
+If valid supported preferences exist:
+
+- Return the explicitly serialised configuration.
+- Preserve valid recognised values.
+
+### Update behaviour
+
+For an existing private record:
+
+- Update only resume_preferences and server-managed updated_at.
+- Scope using graduate_id and user_id.
+- Preserve professional_references exactly.
+- Preserve profile_photo_path exactly.
+
+For a missing private record:
+
+- Verify ownership first.
+- Create the record only following an explicit valid save.
+- Derive graduate_id and user_id on the server.
+- Use existing database defaults for unrelated private fields.
+
+Reuse the existing safe owner-scoped private reference persistence pattern where appropriate.
+
+Handle concurrent record insertion conflicts safely.
+
+Do not use an unrestricted upsert that overwrites reference data or photo paths.
+
+If a concurrent insertion occurs, retry only the owner-scoped preference update.
+
+Verify that a successful operation actually affects the intended owned record.
+
+Do not report success for zero-row updates without appropriate handling.
+
+### Concurrent preference editing
+
+Review the risk of simultaneous edits from separate browser sessions.
+
+Where practical, use an appropriate existing-row version or preference-specific concurrency mechanism without introducing a database migration.
+
+Do not treat the shared updated_at column as exclusively belonging to resume preferences; professional references also update the same private record.
+
+If implementing optimistic concurrency using existing timestamps, account for legitimate reference updates.
+
+If separate-session preference conflicts remain last-write-wins, document this limitation honestly and preserve all unrelated private data.
+
+Do not claim atomicity across separate database requests.
+
+## 22. Preference validation and schema versions
+
+Reuse validateResumePreferences.
+
+Strengthen the write boundary where necessary.
+
+The current helper accepts positive integer schema versions greater than the supported version. This must not permit unsupported future-version writes.
+
+Requirements:
+
+- Accept only the currently supported schema version for new writes.
+- Reject unsupported future schema versions.
+- Reject invalid numeric schema versions.
+- Reject unknown preference keys.
+- Reject unknown nested section keys.
+- Reject invalid enum values.
+- Reject malformed arrays and objects.
+- Reject non-Boolean visibility values.
+- Reject duplicate section identifiers.
+- Reject unknown section identifiers.
+- Reject client attempts to enable photographs in Step 5E.
+- Apply ATS-Friendly restrictions consistently.
+- Enforce the existing private payload budget of 32 KB.
+- Preserve the 512 KB global request body limit.
+
+For the new save endpoint, require a complete valid canonical preference object.
+
+Do not allow a null or missing preferences payload to silently reset the user's saved design.
+
+Resetting a design must be an explicit UI action followed by an appropriate validated save.
+
+### Stored future-version preferences
+
+If a stored preference uses an unsupported future version:
+
+- Do not silently overwrite or downgrade the original record.
+- Provide an appropriate safe read-only fallback or compatibility notice.
+- Prevent ordinary saves from unintentionally replacing unsupported data.
+- Document the chosen handling.
+
+### Partially corrupted supported preferences
+
+Safely normalise recognised fields where possible.
+
+Clearly distinguish recovered defaults from successfully loaded saved preferences.
+
+Do not write repaired preferences automatically without user action.
+
+### Error handling
+
+Do not echo arbitrary untrusted property names or values in error messages.
+
+Map trusted preference validation errors to appropriate UI controls.
+
+Provide English and Bahasa Melayu messages.
+
+## 23. Demo workspace support
+
+Implement preference persistence in the existing isolated demo workspace architecture.
+
+Use the existing privateProfiles in-memory store.
+
+Do not introduce a global shared preferences store.
+
+Requirements:
+
+- Each demo visitor has isolated preferences.
+- Demo graduate preferences persist during the current workspace session.
+- Switching dashboard tabs does not discard saved preferences.
+- Demo reset restores default fictional preferences.
+- Demo exit invalidates workspace access as intended.
+- Expired demo sessions remain rejected.
+- Employer and CEDeC demo roles cannot access graduate preference endpoints.
+- References and preference writes preserve unrelated fields in the demo private record.
+- No demo operation falls back to real Supabase.
+- No real private data is inserted into fictional demo fixtures.
+
+Preserve the existing signed demo token and expiration architecture.
+
+## 24. Resume customisation interface
+
+Expand the existing My Résumé interface without redesigning the surrounding dashboard.
+
+Recommended organisation:
+
+### Template selection
+
+Preserve the existing eight template cards.
+
+### Design settings
+
+Include:
+
+- Colour theme.
+- Font preset.
+- Paper size.
+- Layout.
+- Resume language.
+- Spacing.
+
+### Content settings
+
+Include:
+
+- Section visibility.
+- Section ordering.
+- Reference display mode.
+- Optional SaHARA branding.
+- Deferred photo control.
+
+### Persistence controls
+
+Include:
+
+- Save Preferences.
+- Discard Changes.
+- Reset to Template Defaults.
+- Clear save-status indicator.
+
+### Preview
+
+Display the actual customised document using the currently selected template and effective preferences.
+
+Desktop:
+
+- Provide readable settings and preview areas.
+- Avoid excessively narrow resume previews.
+- Use sensible collapsible setting groups where appropriate.
+- Keep the interface organised and uncluttered.
+
+Mobile:
+
+- Use responsive single-column controls.
+- Keep touch targets accessible.
+- Avoid horizontal page overflow.
+- Use compact section-order controls.
+- Ensure the resume remains readable.
+
+Preserve the existing onboarding anchor:
+
+data-tour="grad-resume-section"
+
+Do not introduce excessive animations.
+
+Respect reduced-motion settings.
+
+## 25. Draft and saved preference state
+
+Maintain separate:
+
+1. Persisted preference baseline.
+2. Current editable preference draft.
+3. Effective rendered preferences.
+
+Changing controls must update the draft and preview immediately.
+
+Do not send a database request for every colour selection or section toggle.
+
+Save only when the user explicitly selects Save Preferences.
+
+Track whether the draft differs from the saved baseline.
+
+Provide accurate states:
+
+- Loading preferences.
+- Default design.
+- Saved.
+- Unsaved changes.
+- Saving.
+- Save failed.
+
+After successful saving:
+
+- Update the saved baseline using the canonical server response.
+- Preserve any newer edits made during the request.
+- Keep newer unsaved edits marked dirty.
+- Do not show a false fully-saved state.
+
+After failed saving:
+
+- Preserve draft values.
+- Preserve the previously saved baseline.
+- Display a retry action.
+- Do not silently reset the design.
+
+Do not confuse the existing profile completion score with resume design completion.
+
+Resume preference updates must never change profile completion score.
+
+## 26. Template switching and reset behaviour
+
+Define a consistent, predictable template-switching policy.
+
+When switching templates:
+
+- Preserve common user-selected settings where compatible.
+- Preserve document language and page size.
+- Preserve intentional section visibility.
+- Apply the appropriate template-specific default layout and ordering when the user has not customised those settings.
+- Preserve customised ordering where practical.
+- Clearly communicate any required ATS-Friendly restrictions.
+
+Do not silently erase every preference each time the template changes.
+
+Do not silently alter profile data.
+
+If switching to ATS-Friendly requires incompatible preferences to be restricted, ensure the effective values are shown accurately.
+
+Do not maintain a misleading discrepancy between displayed settings and printed results.
+
+Reset to Template Defaults must:
+
+- Restore the selected template's canonical default configuration.
+- Show the changes immediately.
+- Be clearly distinguished from saving.
+- Require explicit confirmation when appropriate.
+- Never delete the user's profile or reference records.
+- Never alter unrelated private table columns.
+
+Discard Changes must restore the last successfully loaded or saved preference baseline.
+
+If there is no saved configuration, discard should restore the initial safe defaults.
+
+## 27. Integrate existing navigation safeguards
+
+The completed Step 5C.3 implementation protects profile edits from accidental navigation.
+
+Extend the existing approach to unsaved resume preference changes.
+
+Protect:
+
+- Leaving My Résumé for another dashboard tab.
+- Edit Profile shortcuts.
+- Relevant onboarding tour transitions.
+- Demo role switching.
+- Demo reset.
+- Sign-out.
+- Browser refresh and page exit where supported.
+
+Use the existing accessible modal focus trap and navigation architecture.
+
+Provide appropriate choices:
+
+- Stay and continue editing.
+- Save Preferences and continue.
+- Discard preference changes and continue.
+
+Do not introduce conflicting simultaneous navigation dialogs.
+
+Do not forcibly clear resume preference dirty state merely because an API request succeeded.
+
+After an asynchronous save, recheck:
+
+- Latest current draft.
+- Persisted baseline.
+- Any newer edits.
+- Session identity.
+- Pending navigation action.
+
+Navigate only when the appropriate current changes are saved or explicitly discarded.
+
+Do not allow a late save response from an old account or workspace to trigger navigation for the current user.
+
+Native browser refresh/tab-close behaviour must use the browser's supported beforeunload mechanism.
+
+Do not claim custom three-choice dialogs can replace the browser's native exit prompt.
+
+## 28. Strengthen extended-profile loading validation
+
+Step 5D introduced isValidExtendedPayload, which currently checks whether the response contains at least one recognised extended field.
+
+Strengthen this boundary before rendering or printing customised resumes.
+
+Requirements:
+
+- Verify the response is a valid object.
+- Verify the expected extended response envelope.
+- Verify the actual required response shape returned by the current owner-only API.
+- Validate recognised scalar field types.
+- Validate nullable values.
+- Validate structured arrays and their relevant nested fields.
+- Reject malformed responses that would crash the renderer.
+- Reject missing required response structure.
+- Preserve valid legacy-only profiles represented by legitimately empty/default extended fields.
+- Preserve safe handling of historically absent optional values where the API contract permits them.
+
+Reuse existing read normalisation and validation utilities where appropriate.
+
+Do not automatically rewrite stored profile data.
+
+Do not accidentally expose arbitrary unknown properties by passing raw API objects into the document renderer.
+
+If extended-profile data cannot be safely interpreted:
+
+- Display the existing honest error state.
+- Preserve the safe partial preview option.
+- Keep complete-resume printing disabled.
+- Display the existing native-print incomplete notice.
+
+Apply equivalent robust envelope validation to preference and reference API responses.
+
+Do not allow malformed preference data to activate arbitrary CSS, renderer options or unsafe document content.
+
+## 29. Effective preference and document rendering architecture
+
+Update the existing template registry and document components to consume one consistent effective preference model.
+
+The actual preview and print document must share:
+
+- Selected template.
+- Colour tokens.
+- Font preset.
+- Paper size.
+- Layout.
+- Section order.
+- Section visibility.
+- Document language.
+- Spacing.
+- Reference mode.
+- Branding setting.
+
+Do not implement one visual system for the preview and a different unrelated system for printing.
+
+Use controlled CSS variables or explicitly allowlisted design tokens where suitable.
+
+Do not insert raw user-provided CSS.
+
+Do not use dangerouslySetInnerHTML.
+
+Keep the existing safe resume data projection and privacy safeguards.
+
+For optional reference details, use a dedicated explicitly allowlisted printable reference model rather than passing complete private profile rows into template renderers.
+
+Keep referee consent metadata outside the document model.
+
+Do not modify the original profile or reference objects during rendering.
+
+Retain stable section and entry identifiers internally without printing database IDs.
+
+## 30. Print safeguards and native printing
+
+Preserve the completed Step 5D print improvements.
+
+Requirements:
+
+- Correct A4 and Letter page sizes.
+- No application navigation.
+- No design controls.
+- No save-status indicators.
+- No template cards.
+- No unexpected blank pages.
+- No duplicated resume sheets.
+- No clipping of long content.
+- No lost final entries.
+- Readable text without background graphics.
+- Correct selected font and theme.
+- Correct selected section ordering.
+- Correct section visibility.
+- Correct document language.
+- Correct reference display mode.
+- Correct optional platform attribution.
+- Selectable document text.
+
+If the user prints an unsaved customisation draft, clearly communicate that the printed design uses the current preview and that the preferences have not yet been saved.
+
+It is acceptable to print a valid unsaved design draft because resume design saving and profile data saving are separate operations.
+
+Do not print an apparently complete document when required profile data or deliberately requested reference details failed to load.
+
+Preserve the existing print-only incomplete notice.
+
+Do not claim that the website can prevent the browser from invoking native printing.
+
+Keep user-facing direct PDF downloads reserved for Step 5G.
+
+Development-only Chromium PDF generation is allowed for verification.
+
+Do not introduce a runtime PDF generation library.
+
+## 31. Privacy and security preservation
+
+Preserve all previous Step 5C.1 and Step 5C.1a safeguards.
+
+Verify that resume preferences never appear in:
+
+- Employer discovery.
+- Employer referrals.
+- CEDeC directory.
+- CEDeC graduate detail responses.
+- CSV exports.
+- Analytics.
+- Public routes.
+- General authentication responses.
+
+Professional references must remain private unless intentionally included by the authenticated owner in their own resume through the approved reference mode.
+
+Never expose:
+
+- Raw storage paths.
+- Password hashes.
+- Session tokens.
+- Supabase secret keys.
+- Private profile rows.
+- Internal ownership metadata.
+- Referee consent timestamps in documents.
+- Future unknown private profile properties.
+
+Do not create public resume URLs.
+
+Do not create employer resume download endpoints.
+
+Do not introduce institutional tenancy or new permissions.
+
+Do not store complete resume document contents or referee data in browser persistent storage.
+
+Use safe diagnostic errors and avoid logging sensitive preference or reference payloads.
+
+## 32. English and Bahasa Melayu support
+
+Extend the existing resumeBuilderI18n.ts and application translation architecture.
+
+Provide full bilingual support for:
+
+- Design settings.
+- Colour theme names and descriptions.
+- Font descriptions.
+- Paper size descriptions.
+- Layout options.
+- Spacing presets.
+- Section visibility.
+- Section ordering.
+- Move up/down labels.
+- Reference modes.
+- Referee privacy warnings.
+- Confirmation dialogs.
+- Save and discard actions.
+- Reset actions.
+- Loading and error states.
+- Unsaved preference indicators.
+- ATS restrictions.
+- Deferred photograph explanation.
+- Future-version compatibility notices.
+- Partial resume warnings.
+
+Maintain translation key parity.
+
+Ensure website language changes do not discard unsaved preferences.
+
+Ensure independent resume language selection affects the actual document.
+
+Preserve user-entered content.
+
+## 33. Accessibility
+
+Maintain and extend accessibility.
+
+Include:
+
+- Visible control labels.
+- Keyboard-accessible template and theme selectors.
+- Accessible selected states.
+- Keyboard-accessible section ordering.
+- Visible focus indicators.
+- Sufficient colour contrast.
+- Accessible disabled-state explanations.
+- Accessible reference confirmation dialogs.
+- Modal focus containment and restoration.
+- Screen-reader announcements for saving and errors.
+- Touch-friendly mobile controls.
+
+Do not rely on drag-and-drop alone.
+
+Do not rely on colour alone to identify selected options.
+
+Do not rely solely on visual layout for the document reading order.
+
+## 34. Required automated tests
+
+Retain the existing 107-test baseline unless a documented correction requires updating an incorrect expectation.
+
+Add meaningful tests covering the following.
+
+### A. Preference defaults
+
+- Exactly eight template IDs.
+- Correct template-specific default layout.
+- Correct template-specific section order.
+- Default branding false.
+- Default photo false.
+- Default reference mode upon_request.
+- Appropriate ATS defaults.
+- Safe initial document language.
+- Empty stored preference handling.
+
+### B. Preference validation
+
+- All supported colour themes.
+- All supported font presets.
+- A4 and Letter.
+- Valid layouts.
+- Valid document languages.
+- Valid spacing presets.
+- Valid reference modes.
+- Strict Boolean settings.
+- Unknown fields.
+- Duplicate sections.
+- Invalid section identifiers.
+- Invalid schema versions.
+- Unsupported future schema versions.
+- Null and missing save payloads.
+- Excessive private payload size.
+- Inactive photo setting.
+- ATS restriction enforcement.
+
+Verify rejected writes cause zero database mutation.
+
+### C. Preference persistence
+
+Using mocked PostgREST and isolated demo adapters, verify:
+
+- Owner can retrieve preferences.
+- Owner can save preferences.
+- Saved preferences are correctly retrieved.
+- No automatic row creation on read.
+- Valid explicit save creates a missing private record.
+- Existing references remain unchanged.
+- Existing photo paths remain unchanged.
+- Existing ownership fields remain unchanged.
+- Concurrent private record insertion conflict is handled safely.
+- Failed writes do not falsely report success.
+- Unsupported future-version preferences are not silently overwritten.
+- Reference updates do not erase preferences.
+- Preference updates do not erase references.
+
+### D. Ownership and privacy
+
+Verify all new endpoints reject:
+
+- Unauthenticated callers.
+- Employers.
+- CEDeC officers.
+- Other graduate accounts.
+- Ownership manipulation.
+- Unrelated private field updates.
+
+Use synthetic sentinel values to verify preferences and references do not leak through existing non-owner routes.
+
+### E. Effective rendering
+
+Verify:
+
+- Theme changes alter controlled document tokens.
+- Font changes alter document typography.
+- Paper size changes affect effective document size.
+- Supported layout changes affect the actual layout.
+- Hidden sections are omitted.
+- Reordered sections follow the documented layout rules.
+- Hidden sections retain order metadata.
+- Spacing changes affect document spacing.
+- Branding visibility follows the preference.
+- ATS restrictions remain effective.
+- Every visible meaningful section appears at most once.
+
+### F. Reference modes
+
+Verify:
+
+- upon_request does not request private reference details.
+- hidden does not request private reference details.
+- show_details requires current-session confirmation.
+- Valid consent-attested references can be projected into the owner's document.
+- Invalid or missing consent evidence cannot produce printable reference details.
+- Internal reference IDs and consent evidence never appear in output.
+- Reference fetch errors fail safely.
+- Changing mode clears loaded private reference state.
+- Hiding the section clears loaded reference state.
+- Obsolete reference responses are ignored.
+- Account and demo workspace changes clear reference confirmation and data.
+
+### G. Save lifecycle
+
+Verify:
+
+- Draft changes do not immediately persist.
+- Explicit saving persists validated preferences.
+- Duplicate saves are prevented.
+- Newer edits during saving are preserved.
+- Failed saves retain dirty state.
+- Discard restores saved preferences.
+- Reset restores selected template defaults.
+- Save and Continue does not discard newer edits.
+- Late responses after session changes are ignored.
+
+### H. Extended response validation
+
+Verify:
+
+- Malformed scalar values.
+- Malformed nested arrays.
+- Invalid response envelopes.
+- Missing required response fields.
+- Valid legacy-only data.
+- Safe fallback states.
+- Incomplete-document print protection.
+
+### I. Regression
+
+Re-run all existing tests covering:
+
+- Registration.
+- Authentication.
+- Profile validation.
+- Profile ownership.
+- Strict consent.
+- Private references.
+- Navigation guards.
+- Save lifecycle.
+- Employer privacy.
+- CEDeC workflows.
+- CSV exports.
+- Demo isolation.
+- Onboarding.
+- Eight template registry.
+- Resume normalisation.
+- URL validation.
+- Academic timelines.
+- Existing print protections.
+
+Do not weaken tests merely to obtain passing results.
+
+Document any changed existing expectation and the reason.
+
+## 35. Required real-browser verification
+
+Perform actual browser tests in isolated demo workspaces.
+
+Test:
+
+- Desktop: 1440 × 900.
+- Mobile: 390 × 844.
+- Mobile: 360 × 780.
+
+Test both English and Bahasa Melayu.
+
+Verify all eight templates remain functional.
+
+Exercise the following workflows.
+
+### Workflow A — Customisation
+
+1. Open My Résumé.
+2. Select a template.
+3. Change colour theme.
+4. Change font.
+5. Change paper size.
+6. Change supported layout.
+7. Change spacing.
+8. Hide a section.
+9. Reorder another section.
+10. Change resume language.
+11. Toggle optional branding.
+12. Verify each control changes the actual document.
+
+### Workflow B — Persistence
+
+1. Change several preferences.
+2. Verify the draft is dirty.
+3. Save Preferences.
+4. Navigate away.
+5. Return to My Résumé.
+6. Verify all saved settings are restored.
+7. Change settings again.
+8. Discard changes.
+9. Verify the saved configuration is restored.
+10. Reset to Template Defaults.
+11. Verify reset does not erase saved profile information.
+
+### Workflow C — ATS constraints
+
+1. Select a two-column non-ATS template.
+2. Enable a supported colour theme and optional branding.
+3. Switch to ATS-Friendly.
+4. Verify single-column neutral styling.
+5. Verify branding and photograph exclusion.
+6. Verify restricted controls are explained.
+7. Verify direct API requests cannot bypass the restrictions.
+
+### Workflow D — Independent language
+
+1. Set website language to English.
+2. Set resume language to Bahasa Melayu.
+3. Verify document labels are in Bahasa Melayu while controls remain English.
+4. Switch website language.
+5. Verify the chosen document language persists.
+6. Verify user-entered content remains unchanged.
+
+### Workflow E — Professional references
+
+Use fictional references only.
+
+1. Select upon_request.
+2. Verify no reference request occurs.
+3. Select hidden.
+4. Verify the section is omitted.
+5. Select show_details.
+6. Verify explicit confirmation is required.
+7. Confirm the mode.
+8. Verify only valid consent-attested details appear.
+9. Verify internal consent evidence is absent.
+10. Switch back to upon_request.
+11. Verify reference details disappear and sensitive state is cleared.
+12. Reopen a saved show_details design.
+13. Verify details remain hidden until current-session confirmation.
+14. Trigger a reference retrieval failure.
+15. Verify incomplete print protection.
+
+### Workflow F — Navigation and failed saving
+
+1. Modify preferences.
+2. Attempt to leave My Résumé.
+3. Verify Stay, Save and Continue, and Discard behaviours.
+4. Introduce a delayed save.
+5. Verify newer unsaved changes are not lost.
+6. Introduce a failed save.
+7. Verify the draft remains available for retry.
+8. Reset or switch the demo workspace.
+9. Verify stale data and responses cannot affect the new session.
+
+### Workflow G — Existing functionality
+
+Verify:
+
+- Comprehensive profile editor remains functional.
+- Saved profile updates appear in the resume.
+- Existing profile navigation safeguards work.
+- Employer portal loads.
+- CEDeC portal loads.
+- Existing referrals remain restricted correctly.
+- Onboarding anchors remain functional.
+- No horizontal page overflow.
+- No unexpected browser console errors.
+
+Distinguish intentional negative-test HTTP failures from unexpected runtime errors.
+
+## 36. Actual print-output verification
+
+Use development-only Chromium native page.pdf() or equivalent existing browser verification capabilities.
+
+Do not implement user-facing direct PDF downloads.
+
+Use a rich fictional profile with long descriptions and multiple structured entries.
+
+Generate and inspect representative outputs covering:
+
+- All eight templates.
+- Both A4 and Letter paper sizes.
+- All supported layout arrangements.
+- Compact and relaxed spacing.
+- Hidden sections.
+- Custom section ordering.
+- English and Bahasa Melayu.
+- Branding enabled and disabled.
+- Reference statement mode.
+- Hidden reference mode.
+- Explicitly confirmed reference detail mode using fictional details.
+- Background printing enabled and disabled.
+- Incomplete reference or profile retrieval state.
+
+Use a practical verification matrix rather than generating every possible combination.
+
+Verify actual PDF dimensions, not merely the preview label.
+
+Expected approximate portrait dimensions:
+
+- A4: 595 × 842 PDF points.
+- Letter: 612 × 792 PDF points.
+
+Inspect:
+
+- Page counts.
+- Blank pages.
+- Nearly empty final pages where practical.
+- First and last meaningful entries.
+- Correct section visibility.
+- Correct order within supported layout rules.
+- Selectable text.
+- Readable candidate information.
+- No unintended duplicate documents.
+- No application controls.
+- No internal database identifiers.
+- No consent metadata.
+- No unsafe URL content.
+- No unauthorised reference disclosure.
+
+Improve the short references-only final page issue where practical.
+
+Do not sacrifice readability or omit meaningful content simply to reduce page count.
+
+Retain a small representative set of fictional test PDF files or screenshots in a temporary verification output location if the environment supports exporting them.
+
+Do not commit temporary PDFs to the production repository.
+
+Do not include real personal data.
+
+If files cannot be exported, report the actual inspection results and explain the limitation.
+
+Do not fabricate page counts, extracted text results or screenshot evidence.
+
+## 37. Performance and dependency restrictions
+
+Use the existing application stack:
+
+- React.
+- TypeScript.
+- Tailwind.
+- Express.
+- Existing Supabase/PostgREST adapter.
+
+Avoid unnecessary API calls.
+
+Do not reload extended profile data on every design change.
+
+Do not fetch private references unless explicitly required by the approved mode.
+
+Use shared rendering components and controlled design tokens.
+
+Do not install unnecessary packages.
+
+Do not introduce:
+
+- Paid design services.
+- Paid font services.
+- Paid PDF services.
+- External resume-building APIs.
+- Canvas screenshot generation dependencies.
+- User-facing PDF generation libraries.
+- New analytics services.
+
+Maintain the RM0 additional operating-cost objective.
+
+## 38. Database and deployment restrictions
+
+Do not:
+
+- Execute live SQL.
+- Modify the existing database migration files.
+- Create new tables.
+- Create new columns.
+- Create new indexes.
+- Change RLS policies.
+- Change database grants.
+- Create storage buckets.
+- Change Supabase credentials.
+- Create live test accounts.
+- Mutate real live Supabase records during implementation or testing.
+- Implement profile photo uploads.
+- Implement signed photo URLs.
+- Implement direct downloadable PDF generation.
+- Create public resume-sharing links.
+- Create employer resume download endpoints.
+- Reintroduce Step 4.
+- Automatically publish or deploy.
+- Automatically push to GitHub.
+
+Use mocked adapters and isolated demo workspaces for testing.
+
+Live persistence verification requires separate approval.
+
+## 39. Verification commands
+
+Inspect the actual package.json.
+
+Run:
+
+npm test
+
+npm run lint
+
+npm run build
+
+Include any new automated test files in the actual repository test command.
+
+Report:
+
+- Exact commands.
+- Actual test files.
+- Total test count.
+- Passed tests.
+- Failed tests.
+- Skipped tests.
+- Exit codes.
+- Relevant output excerpts.
+- TypeScript errors.
+- Production build result.
+
+Do not fabricate test counts.
+
+Do not report unexecuted checks as successful.
+
+## 40. Required implementation report
+
+After completing Step 5E, provide a comprehensive implementation report containing:
+
+1. Executive summary.
+2. Initial source audit findings.
+3. Exact files created and modified.
+4. Resume customisation architecture.
+5. Template-specific default preferences.
+6. Actual colour theme registry.
+7. Actual font preset registry.
+8. Paper size implementation.
+9. Layout implementation and ordering behaviour.
+10. Section visibility and ordering.
+11. Spacing implementation.
+12. Independent resume language.
+13. Optional branding.
+14. ATS-Friendly restrictions.
+15. Private reference modes and confirmation safeguards.
+16. Persistent preference API routes.
+17. Exact request and response contracts.
+18. Ownership and privacy enforcement.
+19. Safe database persistence.
+20. Schema version handling.
+21. Reference and photo path preservation.
+22. Demo workspace persistence.
+23. Draft, save, discard and reset behaviour.
+24. Navigation and stale-response safeguards.
+25. Extended-profile response validation improvements.
+26. Desktop/mobile usability.
+27. English and Bahasa Melayu support.
+28. Accessibility.
+29. Actual print-output verification.
+30. Exact automated test results.
+31. TypeScript and production build results.
+32. Known limitations.
+33. Confirmation of no live SQL or schema modifications.
+34. Confirmation of no additional paid services.
+35. Confirmation of no deployment or GitHub push.
+36. Recommendation on readiness for Step 5F.
+
+For each new API route, document:
+
+- HTTP method and path.
+- Permitted role.
+- Authoritative ownership checks.
+- Accepted fields.
+- Returned fields.
+- Database operation.
+- Demo equivalent.
+- Relevant automated tests.
+
+Provide a requirement verification matrix using:
+
+- PASS
+- FAIL
+- PARTIAL
+- NOT RUN
+
+Clearly distinguish:
+
+- Source-code inspection.
+- Executed unit tests.
+- Executed mocked API tests.
+- Executed demo tests.
+- Actual browser checks.
+- Print-media emulation.
+- Actual PDF generation and inspection.
+- Live Supabase testing intentionally not performed.
+
+Do not declare Step 5E complete if:
+
+- Any customisation control is merely decorative.
+- Preferences cannot be securely persisted.
+- Preferences leak into non-owner responses.
+- Preference updates overwrite professional references or photo paths.
+- Private reference details appear without explicit current-session confirmation.
+- ATS safeguards can be bypassed.
+- Significant data-loss or stale-session bugs remain.
+- Meaningful resume content is lost during printing.
+
+Stop after Step 5E and await review.
+
+Do not automatically proceed to Step 5F.

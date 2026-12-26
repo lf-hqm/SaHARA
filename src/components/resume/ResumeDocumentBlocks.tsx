@@ -1,4 +1,5 @@
 import React from 'react';
+import type { ResumePreferences } from '../../shared/profileContracts';
 import {
   formatCertificationDates,
   formatCgpaDisplay,
@@ -7,6 +8,8 @@ import {
   getActivityCategoryLabel,
   getProjectCategoryLabel,
   getWorkExperienceTypeLabel,
+  type EffectiveReferenceDisplayState,
+  type SafePrintableReferenceItem,
   type SafeResumeActivityItem,
   type SafeResumeCertificationItem,
   type SafeResumeDocumentData,
@@ -34,13 +37,17 @@ export type ResumeBlockVariant =
 
 export interface ResumeTemplateProps {
   data: SafeResumeDocumentData;
+  /** Independent document language from effectivePrefs.language (NOT website UI locale). */
   locale: Locale;
+  effectivePrefs: ResumePreferences;
+  printableReferences: SafePrintableReferenceItem[];
+  referenceDisplayState: EffectiveReferenceDisplayState;
 }
 
 function getDateClass(variant: ResumeBlockVariant): string {
   if (variant === 'ats') return 'text-[12.5px] text-[#374151] shrink-0';
   if (variant === 'stem') {
-    return 'font-mono text-[11.5px] tabular-nums text-[#475569] shrink-0';
+    return 'resume-font-mono text-[11.5px] tabular-nums text-[#475569] shrink-0';
   }
   if (variant === 'classic' || variant === 'executive') {
     return 'text-[12.5px] italic text-[#475569] shrink-0';
@@ -49,27 +56,24 @@ function getDateClass(variant: ResumeBlockVariant): string {
 }
 
 function getTitleClass(variant: ResumeBlockVariant): string {
-  if (variant === 'ats') return 'text-[13.5px] font-bold text-[#111827]';
-  if (variant === 'executive') return 'text-[14px] font-bold text-[#0F172A]';
-  if (variant === 'stem') return 'text-[13.5px] font-bold text-[#0D2942]';
-  return 'text-[13.5px] font-bold text-[#102536]';
+  if (variant === 'ats') return 'text-[13.5px] font-bold text-[#171717]';
+  if (variant === 'executive') return 'text-[14px] font-bold text-[color:var(--r-primary)]';
+  if (variant === 'stem') return 'text-[13.5px] font-bold text-[color:var(--r-primary)]';
+  return 'text-[13.5px] font-bold text-[color:var(--r-primary)]';
 }
 
 function getSubtitleClass(variant: ResumeBlockVariant): string {
-  if (variant === 'ats') return 'text-[13px] font-medium text-[#1F2937]';
+  if (variant === 'ats') return 'text-[13px] font-medium text-[#262626]';
   if (variant === 'modern' || variant === 'creative' || variant === 'fresh') {
-    return 'text-[13px] font-semibold text-[#006B63]';
+    return 'text-[13px] font-semibold text-[color:var(--r-accent-text)]';
   }
-  if (variant === 'stem') return 'text-[12.5px] font-semibold text-[#006B63]';
+  if (variant === 'stem') return 'text-[12.5px] font-semibold text-[color:var(--r-accent-text)]';
   return 'text-[13px] font-medium text-[#334155]';
 }
 
 function getBodyClass(variant: ResumeBlockVariant): string {
-  if (variant === 'ats') return 'text-[13px] leading-[1.5] text-[#1F2937]';
-  if (variant === 'classic' || variant === 'executive') {
-    return 'text-[13px] leading-[1.55] text-[#1E293B]';
-  }
-  return 'text-[13px] leading-[1.5] text-[#1E293B]';
+  if (variant === 'ats') return 'resume-body-text text-[13px] text-[#1F2937]';
+  return 'resume-body-text text-[13px] text-[#1E293B]';
 }
 
 export function ResumeSafeLink({
@@ -127,7 +131,7 @@ export function ResumeEducationList({
   const bodyCls = getBodyClass(variant);
 
   return (
-    <div className="space-y-3.5">
+    <div className="resume-entry-list">
       {items.map((edu) => {
         const qual = edu.qualification_level
           ? getQualificationLabel(edu.qualification_level, locale)
@@ -158,7 +162,7 @@ export function ResumeEducationList({
             ) : null}
 
             {(cgpaText || edu.honours_or_awards || transcriptText) && (
-              <p className={`mt-1 ${bodyCls} text-[12.5px] text-[#334155] break-words`}>
+              <p className={`resume-para-gap ${bodyCls} text-[12.5px] text-[#334155] break-words`}>
                 {[
                   cgpaText,
                   edu.honours_or_awards
@@ -172,7 +176,7 @@ export function ResumeEducationList({
             )}
 
             {edu.relevant_coursework.length > 0 && (
-              <p className={`mt-1 ${bodyCls} text-[12.5px] break-words`}>
+              <p className={`resume-para-gap ${bodyCls} text-[12.5px] break-words`}>
                 <span className="font-semibold">{rb.labels.courseworkPrefix}</span>{' '}
                 {edu.relevant_coursework.join(', ')}
               </p>
@@ -199,7 +203,7 @@ export function ResumeExperienceList({
   const bodyCls = getBodyClass(variant);
 
   return (
-    <div className="space-y-4">
+    <div className="resume-entry-list">
       {items.map((exp) => {
         const range = formatResumeDateRange(
           exp.start_month,
@@ -223,10 +227,10 @@ export function ResumeExperienceList({
             </div>
             {orgMeta && <p className={`${subCls} mt-0.5 break-words`}>{orgMeta}</p>}
             {exp.summary && (
-              <p className={`mt-1.5 ${bodyCls} break-words`}>{exp.summary}</p>
+              <p className={`resume-para-gap ${bodyCls} break-words`}>{exp.summary}</p>
             )}
             {exp.highlights.length > 0 && (
-              <ul className={`mt-1.5 list-disc pl-4 space-y-1 ${bodyCls}`}>
+              <ul className={`resume-bullet-list list-disc pl-4 ${bodyCls}`}>
                 {exp.highlights.map((hl, idx) => (
                   <li key={`${exp.id}-hl-${idx}`} className="break-words">
                     {hl}
@@ -259,7 +263,7 @@ export function ResumeProjectsList({
   const bodyCls = getBodyClass(variant);
 
   return (
-    <div className={showcase ? 'space-y-4' : 'space-y-3.5'}>
+    <div className="resume-entry-list">
       {items.map((proj) => {
         const range = formatResumeDateRange(
           proj.start_month,
@@ -276,7 +280,7 @@ export function ResumeProjectsList({
             key={proj.id}
             className={`resume-entry break-inside-avoid ${
               showcase
-                ? 'rounded-lg border border-[#DCE7E6] bg-[#FAFDFC] p-3.5 print:bg-white'
+                ? 'rounded-lg border border-[color:var(--r-subtle-border)] bg-[color:var(--r-surface)] p-3.5 print:bg-white'
                 : ''
             }`}
           >
@@ -286,10 +290,10 @@ export function ResumeProjectsList({
             </div>
             {metaLine && <p className={`${subCls} mt-0.5 break-words`}>{metaLine}</p>}
             {proj.summary && (
-              <p className={`mt-1.5 ${bodyCls} break-words`}>{proj.summary}</p>
+              <p className={`resume-para-gap ${bodyCls} break-words`}>{proj.summary}</p>
             )}
             {proj.highlights.length > 0 && (
-              <ul className={`mt-1.5 list-disc pl-4 space-y-1 ${bodyCls}`}>
+              <ul className={`resume-bullet-list list-disc pl-4 ${bodyCls}`}>
                 {proj.highlights.map((hl, idx) => (
                   <li key={`${proj.id}-hl-${idx}`} className="break-words">
                     {hl}
@@ -299,13 +303,13 @@ export function ResumeProjectsList({
             )}
             {proj.technologies.length > 0 && (
               <p
-                className={`mt-1.5 break-words ${
+                className={`resume-para-gap break-words ${
                   variant === 'stem'
-                    ? 'font-mono text-[11.5px] text-[#0D2942]'
+                    ? 'resume-font-mono text-[11.5px] text-[color:var(--r-primary)]'
                     : 'text-[12px] text-[#475569]'
                 }`}
               >
-                <span className="font-semibold text-[#102536]">
+                <span className="font-semibold text-[color:var(--r-primary)]">
                   {rb.labels.technologiesPrefix}
                 </span>{' '}
                 {variant === 'stem'
@@ -314,7 +318,7 @@ export function ResumeProjectsList({
               </p>
             )}
             {proj.url && (
-              <p className="mt-1 text-[12px] text-[#0D2942] break-all">
+              <p className="mt-1 text-[12px] break-all">
                 <ResumeSafeLink
                   href={proj.url}
                   displayUrl={proj.displayUrl}
@@ -322,8 +326,8 @@ export function ResumeProjectsList({
                   plainTextUrl={variant === 'ats'}
                   className={
                     variant === 'ats'
-                      ? 'text-[#111827]'
-                      : 'text-[#006B63] hover:text-[#0D2942]'
+                      ? 'text-[#171717]'
+                      : 'text-[color:var(--r-accent-text)] hover:text-[color:var(--r-primary)]'
                   }
                 />
               </p>
@@ -357,15 +361,15 @@ export function ResumeSkillsBlock({
 
   if (groups.length === 0) return null;
 
-  if (variant === 'stem') {
+  if (variant === 'stem' && !compact) {
     return (
-      <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-[150px_1fr] sm:gap-y-2">
+      <div className="grid grid-cols-1 gap-2 sm:grid-cols-[150px_1fr] sm:gap-y-2">
         {groups.map((group) => (
           <React.Fragment key={group.key}>
-            <div className="font-mono text-[11.5px] font-semibold uppercase tracking-wide text-[#0D2942]">
+            <div className="resume-font-mono text-[11.5px] font-semibold uppercase tracking-wide text-[color:var(--r-primary)]">
               {group.label.replace(/:$/, '')}
             </div>
-            <div className="font-mono text-[12px] leading-relaxed text-[#1E293B] break-words">
+            <div className="resume-font-mono text-[12px] leading-relaxed text-[#1E293B] break-words">
               {group.items.join(' · ')}
             </div>
           </React.Fragment>
@@ -376,13 +380,13 @@ export function ResumeSkillsBlock({
 
   if (compact) {
     return (
-      <div className="space-y-3">
+      <div className="resume-entry-list">
         {groups.map((group) => (
           <div key={group.key} className="resume-entry break-inside-avoid">
-            <p className="text-[11.5px] font-bold uppercase tracking-wide text-[#0D2942]">
+            <p className="text-[11.5px] font-bold uppercase tracking-wide text-[color:var(--r-primary)]">
               {group.label.replace(/:$/, '')}
             </p>
-            <p className="mt-1 text-[12.5px] leading-relaxed text-[#334155] break-words">
+            <p className="mt-1 resume-body-text text-[12.5px] text-[#334155] break-words">
               {group.items.join(', ')}
             </p>
           </div>
@@ -395,7 +399,13 @@ export function ResumeSkillsBlock({
     <div className="space-y-1.5">
       {groups.map((group) => (
         <p key={group.key} className={`${bodyCls} break-words`}>
-          <span className="font-semibold text-[#111827]">{group.label}</span>{' '}
+          <span
+            className={`font-semibold ${
+              variant === 'ats' ? 'text-[#171717]' : 'text-[color:var(--r-primary)]'
+            }`}
+          >
+            {group.label}
+          </span>{' '}
           {group.items.join(', ')}
         </p>
       ))}
@@ -419,14 +429,14 @@ export function ResumeCertificationsList({
   const dateCls = getDateClass(variant);
 
   return (
-    <div className={compact ? 'space-y-2.5' : 'space-y-2'}>
+    <div className="resume-entry-list">
       {items.map((cert) => {
         const dates = formatCertificationDates(cert, locale);
         return (
           <div key={cert.id} className="resume-entry break-inside-avoid">
             {compact ? (
               <div>
-                <p className="text-[12.5px] font-semibold text-[#102536] break-words">
+                <p className="text-[12.5px] font-semibold text-[color:var(--r-primary)] break-words">
                   {cert.name}
                 </p>
                 {(cert.issuer || dates) && (
@@ -439,7 +449,7 @@ export function ResumeCertificationsList({
                     <ResumeSafeLink
                       href={cert.credential_url}
                       displayUrl={cert.displayUrl}
-                      className="text-[#006B63]"
+                      className="text-[color:var(--r-accent-text)]"
                     />
                   </p>
                 )}
@@ -447,7 +457,11 @@ export function ResumeCertificationsList({
             ) : (
               <div>
                 <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
-                  <p className={`${bodyCls} font-semibold text-[#111827] break-words`}>
+                  <p
+                    className={`${bodyCls} font-semibold ${
+                      variant === 'ats' ? 'text-[#171717]' : 'text-[color:var(--r-primary)]'
+                    } break-words`}
+                  >
                     {cert.name}
                     {cert.issuer ? (
                       <span className="font-normal text-[#334155]"> — {cert.issuer}</span>
@@ -462,7 +476,11 @@ export function ResumeCertificationsList({
                       displayUrl={cert.displayUrl}
                       label={variant === 'ats' ? rb.labels.credentialLinkLabel : undefined}
                       plainTextUrl={variant === 'ats'}
-                      className={variant === 'ats' ? 'text-[#111827]' : 'text-[#006B63]'}
+                      className={
+                        variant === 'ats'
+                          ? 'text-[#171717]'
+                          : 'text-[color:var(--r-accent-text)]'
+                      }
                     />
                   </p>
                 )}
@@ -490,7 +508,7 @@ export function ResumeActivitiesList({
   const bodyCls = getBodyClass(variant);
 
   return (
-    <div className="space-y-3">
+    <div className="resume-entry-list">
       {items.map((act) => {
         const range = formatResumeDateRange(
           act.start_month,
@@ -512,12 +530,12 @@ export function ResumeActivitiesList({
             </div>
             {meta && <p className={`${subCls} mt-0.5 break-words`}>{meta}</p>}
             {act.achievement && (
-              <p className={`mt-1 ${bodyCls} font-medium break-words`}>
+              <p className={`resume-para-gap ${bodyCls} font-medium break-words`}>
                 {act.achievement}
               </p>
             )}
             {act.summary && (
-              <p className={`mt-1 ${bodyCls} break-words`}>{act.summary}</p>
+              <p className={`resume-para-gap ${bodyCls} break-words`}>{act.summary}</p>
             )}
           </div>
         );
@@ -538,7 +556,7 @@ export function ResumeLanguagesBlock({
   if (languages.length === 0) return null;
   if (compact) {
     return (
-      <p className="text-[12.5px] leading-relaxed text-[#334155] break-words">
+      <p className="resume-body-text text-[12.5px] text-[#334155] break-words">
         {languages.join(', ')}
       </p>
     );
@@ -550,18 +568,103 @@ export function ResumeLanguagesBlock({
   );
 }
 
+/**
+ * Renders either the standard bilingual "References available upon request." statement
+ * OR explicitly owner-confirmed, consent-attested printable referee entries.
+ * NEVER outputs internal IDs, `consent_attested`, or `consent_attested_at`.
+ */
 export function ResumeReferencesBlock({
   locale,
   variant,
+  referenceDisplayState,
+  printableReferences,
 }: {
   locale: Locale;
   variant: ResumeBlockVariant;
+  referenceDisplayState: EffectiveReferenceDisplayState;
+  printableReferences: SafePrintableReferenceItem[];
 }) {
   const rb = TRANSLATIONS[locale].resumeBuilder;
+  const titleCls = getTitleClass(variant);
+  const subCls = getSubtitleClass(variant);
+  const bodyCls = getBodyClass(variant);
+
+  if (referenceDisplayState === 'hidden') {
+    return null;
+  }
+
+  if (referenceDisplayState === 'details' && printableReferences.length > 0) {
+    return (
+      <div
+        data-resume-references-mode="details"
+        className={
+          variant === 'ats'
+            ? 'resume-entry-list'
+            : 'grid grid-cols-1 gap-3 sm:grid-cols-2'
+        }
+      >
+        {printableReferences.map((ref) => {
+          const contactParts = [ref.email, ref.phone].filter(Boolean);
+          return (
+            <div key={ref.id} className="resume-entry break-inside-avoid">
+              <p className={`${titleCls} break-words`}>{ref.name}</p>
+              <p className={`${subCls} mt-0.5 break-words`}>
+                {[ref.position, ref.organisation].filter(Boolean).join(' · ')}
+              </p>
+              {ref.relationship && (
+                <p className={`${bodyCls} text-[12px] text-[#475569] break-words`}>
+                  {ref.relationship}
+                </p>
+              )}
+              {contactParts.length > 0 && (
+                <p className={`mt-0.5 ${bodyCls} text-[12px] text-[#334155] break-words`}>
+                  {contactParts.join(variant === 'ats' ? ' | ' : ' · ')}
+                </p>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    );
+  }
+
   return (
-    <p className={`${getBodyClass(variant)} italic text-[#475569]`}>
+    <p
+      data-resume-references-mode="upon_request"
+      className={`${getBodyClass(variant)} italic text-[#475569]`}
+    >
       {rb.labels.referencesUponRequest}
     </p>
+  );
+}
+
+/**
+ * Discreet optional platform attribution rendered ONLY when `show_sahara_branding === true`
+ * and `template_id !== 'ats_friendly'`. Small, clean, no slogans/watermarks, never adds an
+ * unnecessary extra page.
+ */
+export function ResumeBrandingFooter({
+  effectivePrefs,
+  locale,
+  padded = false,
+}: {
+  effectivePrefs: ResumePreferences;
+  locale: Locale;
+  padded?: boolean;
+}) {
+  if (!effectivePrefs.show_sahara_branding || effectivePrefs.template_id === 'ats_friendly') {
+    return null;
+  }
+  const rb = TRANSLATIONS[locale].resumeBuilder;
+  return (
+    <footer
+      data-resume-branding="true"
+      className={`resume-branding-footer border-t border-[color:var(--r-subtle-border)] text-right text-[10.5px] font-medium text-[#64748B] ${
+        padded ? 'px-5 pb-3 pt-2 sm:px-9' : 'mt-2 pt-2'
+      }`}
+    >
+      {rb.brandingAttribution}
+    </footer>
   );
 }
 
@@ -579,7 +682,7 @@ export function ResumeSidebarLinksList({
         <li key={link.url} className="[overflow-wrap:anywhere]">
           <span
             className={`block text-[10.5px] font-semibold uppercase tracking-wide ${
-              dark ? 'text-[#BEECE8]' : 'text-[#64748B]'
+              dark ? 'text-[color:var(--r-header-muted)]' : 'text-[#64748B]'
             }`}
           >
             {link.label}
@@ -591,7 +694,7 @@ export function ResumeSidebarLinksList({
             className={
               dark
                 ? 'text-white underline decoration-white/40 underline-offset-2'
-                : 'text-[#006B63] underline decoration-[#008278]/40 underline-offset-2 hover:text-[#0D2942]'
+                : 'text-[color:var(--r-accent-text)] underline decoration-[color:var(--r-border)] underline-offset-2 hover:text-[color:var(--r-primary)]'
             }
           >
             {link.displayUrl}

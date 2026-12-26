@@ -13,7 +13,15 @@ import type {
 import type {
   ExtendedGraduateProfileFields,
   ProfessionalReferenceEntry,
+  ResumeLanguage,
+  ResumePreferences,
 } from '../shared/profileContracts';
+import type { StoredResumePreferencesStatus } from '../shared/profileFoundation';
+import {
+  validateExtendedProfileApiEnvelope,
+  validateReferencesApiEnvelope,
+  validateResumePreferencesApiEnvelope,
+} from '../shared/resumeBuilder';
 
 export interface ExtendedProfileResponse extends Required<ExtendedGraduateProfileFields> {
   updated_at: string;
@@ -22,6 +30,13 @@ export interface ExtendedProfileResponse extends Required<ExtendedGraduateProfil
 export interface PrivateReferencesResponse {
   references: ProfessionalReferenceEntry[];
   updated_at: string | null;
+}
+
+export interface ResumePreferencesResponse {
+  preferences: ResumePreferences;
+  updated_at: string | null;
+  status: StoredResumePreferencesStatus;
+  stored_schema_version: number | null;
 }
 
 // Keep auth token strictly in memory (never localStorage or sessionStorage)
@@ -207,52 +222,94 @@ export const api = {
   },
 
   async getGraduateExtended(id: string): Promise<ExtendedProfileResponse> {
-    const res = await request<{ extended?: ExtendedProfileResponse }>(
+    const res = await request<unknown>(
       `/api/graduates/${encodeURIComponent(id)}/extended`
     );
-    if (
-      !res ||
-      typeof res !== 'object' ||
-      !res.extended ||
-      typeof res.extended !== 'object' ||
-      Array.isArray(res.extended)
-    ) {
+    const validated = validateExtendedProfileApiEnvelope(res, { requireEnvelope: true });
+    if (!validated.valid || !validated.value) {
       throw new ApiError('Invalid extended profile response from server.', 502);
     }
-    return res.extended;
+    return validated.value;
   },
 
   async patchGraduateExtended(
     id: string,
     payload: Partial<ExtendedGraduateProfileFields>
   ): Promise<ExtendedProfileResponse> {
-    const res = await request<{ extended: ExtendedProfileResponse }>(
+    const res = await request<unknown>(
       `/api/graduates/${encodeURIComponent(id)}/extended`,
       {
         method: 'PATCH',
         body: JSON.stringify(payload),
       }
     );
-    return res.extended;
+    const validated = validateExtendedProfileApiEnvelope(res, { requireEnvelope: true });
+    if (!validated.valid || !validated.value) {
+      throw new ApiError('Invalid extended profile response from server.', 502);
+    }
+    return validated.value;
   },
 
   async getGraduateReferences(id: string): Promise<PrivateReferencesResponse> {
-    return request<PrivateReferencesResponse>(
+    const res = await request<unknown>(
       `/api/graduates/${encodeURIComponent(id)}/references`
     );
+    const validated = validateReferencesApiEnvelope(res);
+    if (!validated.valid || !validated.value) {
+      throw new ApiError('Invalid professional references response from server.', 502);
+    }
+    return validated.value;
   },
 
   async patchGraduateReferences(
     id: string,
     professional_references: ProfessionalReferenceEntry[]
   ): Promise<PrivateReferencesResponse> {
-    return request<PrivateReferencesResponse>(
+    const res = await request<unknown>(
       `/api/graduates/${encodeURIComponent(id)}/references`,
       {
         method: 'PATCH',
         body: JSON.stringify({ professional_references }),
       }
     );
+    const validated = validateReferencesApiEnvelope(res);
+    if (!validated.valid || !validated.value) {
+      throw new ApiError('Invalid professional references response from server.', 502);
+    }
+    return validated.value;
+  },
+
+  async getGraduateResumePreferences(
+    id: string,
+    fallbackLang: ResumeLanguage = 'en'
+  ): Promise<ResumePreferencesResponse> {
+    const langParam = fallbackLang === 'bm' ? 'bm' : 'en';
+    const res = await request<unknown>(
+      `/api/graduates/${encodeURIComponent(id)}/resume-preferences?lang=${langParam}`
+    );
+    const validated = validateResumePreferencesApiEnvelope(res, langParam);
+    if (!validated.valid || !validated.value) {
+      throw new ApiError('Invalid resume preferences response from server.', 502);
+    }
+    return validated.value;
+  },
+
+  async patchGraduateResumePreferences(
+    id: string,
+    preferences: ResumePreferences
+  ): Promise<ResumePreferencesResponse> {
+    const res = await request<unknown>(
+      `/api/graduates/${encodeURIComponent(id)}/resume-preferences`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ preferences }),
+      }
+    );
+    const validated = validateResumePreferencesApiEnvelope(res, preferences.language);
+    if (!validated.valid || !validated.value) {
+      throw new ApiError('Invalid resume preferences response from server.', 502);
+    }
+    return validated.value;
   },
 
   async listCompanies(): Promise<Company[]> {

@@ -4,11 +4,9 @@ import type {
   ExtendedGraduateProfileFields,
   GraduatePrivateProfile,
   ProfessionalReferenceEntry,
+  ResumePreferences,
 } from '../shared/profileContracts.ts';
-import {
-  createEmptyExtendedProfileFields,
-  getDefaultResumePreferences,
-} from '../shared/profileFoundation.ts';
+import { createEmptyExtendedProfileFields } from '../shared/profileFoundation.ts';
 import type {
   Company,
   DatabaseHealthStatus,
@@ -1461,7 +1459,113 @@ export const db = {
       user_id: userId,
       professional_references: cloneJson(references),
       profile_photo_path: null,
-      resume_preferences: getDefaultResumePreferences(),
+      // Mirrors PostgreSQL `'{}'::jsonb` default so saving references alone does not
+      // falsely mark resume_preferences as explicitly customised.
+      resume_preferences: {} as unknown as ResumePreferences,
+      updated_at: updatedAt,
+    };
+    active.store.privateProfiles.push(created);
+    return cloneJson(created);
+  },
+
+  /**
+   * Owner-scoped persistence for `graduate_private_profiles.resume_preferences`.
+   * - If a private row already exists, updates ONLY `resume_preferences` and `updated_at`
+   *   via owner-scoped PATCH (`graduate_id` + `user_id`), preserving `professional_references`
+   *   and `profile_photo_path`.
+   * - If no private row exists yet, inserts a new row with server-derived ownership keys so
+   *   database defaults populate `professional_references` and `profile_photo_path`.
+   * - If a concurrent insert triggers a uniqueness conflict (409/23505), safely retries ONLY
+   *   the owner-scoped PATCH without overwriting unrelated private fields.
+   */
+  async saveResumePreferencesByOwner(
+    graduateId: string,
+    userId: string,
+    preferences: ResumePreferences,
+    updatedAt: string
+  ): Promise<GraduatePrivateProfile | null> {
+    if (!graduateId || !userId) return null;
+    const active = resolveActiveStorageMode();
+
+    if (active.mode === 'supabase') {
+      const patchQuery = `graduate_id=eq.${encodeURIComponent(graduateId)}&user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_PRIVATE_PROFILE_COLUMNS}`;
+      const patchBody = {
+        resume_preferences: preferences,
+        updated_at: updatedAt,
+      };
+
+      // 1. Update existing owner-scoped row without touching references or photo path
+      const patched = await supabaseFetch<GraduatePrivateProfile[]>(
+        'graduate_private_profiles',
+        {
+          method: 'PATCH',
+          query: patchQuery,
+          body: patchBody,
+          prefer: 'return=representation',
+        }
+      );
+      if (patched[0]) {
+        return patched[0];
+      }
+
+      // 2. Insert new private row when absent (never uses unrestricted upsert)
+      try {
+        const inserted = await supabaseFetch<GraduatePrivateProfile[]>(
+          'graduate_private_profiles',
+          {
+            method: 'POST',
+            query: `select=${GRADUATE_PRIVATE_PROFILE_COLUMNS}`,
+            body: {
+              graduate_id: graduateId,
+              user_id: userId,
+              resume_preferences: preferences,
+              updated_at: updatedAt,
+            },
+            prefer: 'return=representation',
+          }
+        );
+        return inserted[0] || null;
+      } catch (err) {
+        // 3. Handle concurrent insert conflict (23505) safely by retrying owner-scoped PATCH
+        if (err instanceof DuplicateRecordError) {
+          const retried = await supabaseFetch<GraduatePrivateProfile[]>(
+            'graduate_private_profiles',
+            {
+              method: 'PATCH',
+              query: patchQuery,
+              body: patchBody,
+              prefer: 'return=representation',
+            }
+          );
+          return retried[0] || null;
+        }
+        throw err;
+      }
+    }
+
+    const ownerProfile = active.store.graduates.find(
+      (g) => g.id === graduateId && g.user_id === userId
+    );
+    if (!ownerProfile) return null;
+
+    const existingIdx = active.store.privateProfiles.findIndex(
+      (p) => p.graduate_id === graduateId && p.user_id === userId
+    );
+    if (existingIdx >= 0) {
+      active.store.privateProfiles[existingIdx] = {
+        ...active.store.privateProfiles[existingIdx],
+        resume_preferences: cloneJson(preferences),
+        updated_at: updatedAt,
+      };
+      return cloneJson(active.store.privateProfiles[existingIdx]);
+    }
+
+    const created: GraduatePrivateProfile = {
+      graduate_id: graduateId,
+      user_id: userId,
+      professional_references: [],
+      profile_photo_path: null,
+      resume_preferences: cloneJson(preferences),
       updated_at: updatedAt,
     };
     active.store.privateProfiles.push(created);

@@ -19,21 +19,24 @@ import {
   scrubContactInfoFromText,
   type EmployerMaskedGraduatePreview,
 } from '../shared/logic.ts';
-import type {
-  AcademicStage,
-  ActivityAwardEntry,
-  AdditionalEducationEntry,
-  DetailedCertificationEntry,
-  ExtendedGraduateProfileFields,
-  GraduatePrivateProfile,
-  OpportunityPreference,
-  OtherProfessionalLink,
-  ProfessionalReferenceEntry,
-  ProjectEntry,
-  ResumePreferences,
-  WorkExperienceEntry,
+import {
+  RESUME_SECTION_IDS,
+  type AcademicStage,
+  type ActivityAwardEntry,
+  type AdditionalEducationEntry,
+  type DetailedCertificationEntry,
+  type ExtendedGraduateProfileFields,
+  type GraduatePrivateProfile,
+  type OpportunityPreference,
+  type OtherProfessionalLink,
+  type ProfessionalReferenceEntry,
+  type ProjectEntry,
+  type ResumeLanguage,
+  type ResumePreferences,
+  type WorkExperienceEntry,
 } from '../shared/profileContracts.ts';
 import {
+  inspectStoredResumePreferences,
   normalizeResumePreferences,
   serializeActivityAwardItem,
   serializeAdditionalEducationItem,
@@ -42,6 +45,7 @@ import {
   serializeProfessionalReferenceItem,
   serializeProjectItem,
   serializeWorkExperienceItem,
+  type StoredResumePreferencesStatus,
 } from '../shared/profileFoundation.ts';
 import type {
   AnalyticsSummary,
@@ -1263,6 +1267,111 @@ export function validatePrivateReferencesPatchBodyKeys(
   return { valid: true };
 }
 
+export interface ResumePreferencesOwnerDto {
+  preferences: ResumePreferences;
+  updated_at: string | null;
+  status: StoredResumePreferencesStatus;
+  stored_schema_version: number | null;
+}
+
+/**
+ * Explicit owner-only serializer for `graduate_private_profiles.resume_preferences`.
+ * Never exposes `professional_references`, `profile_photo_path`, `user_id`, or unknown columns.
+ * Distinguishes unsaved defaults, saved preferences, recovered preferences, and unsupported
+ * future-version stored preferences without mutating the database on read.
+ */
+export function serializeResumePreferencesForOwner(
+  privateRecord: GraduatePrivateProfile | null | undefined,
+  fallbackLanguage: ResumeLanguage = 'en'
+): ResumePreferencesOwnerDto {
+  const inspected = inspectStoredResumePreferences(
+    privateRecord?.resume_preferences,
+    fallbackLanguage
+  );
+
+  return {
+    preferences: inspected.preferences,
+    updated_at:
+      privateRecord && inspected.status !== 'default' && privateRecord.updated_at
+        ? String(privateRecord.updated_at)
+        : null,
+    status: inspected.status,
+    stored_schema_version: inspected.storedSchemaVersion,
+  };
+}
+
+/**
+ * Validates top-level keys on `PATCH /api/graduates/:id/resume-preferences`.
+ * Accepts ONLY `{ preferences: { ... } }`; rejects `professional_references`,
+ * `profile_photo_path`, ownership fields, server timestamps, null/missing preferences,
+ * and unknown properties without echoing untrusted key names.
+ */
+export function validateResumePreferencesPatchBodyKeys(
+  body: unknown
+): PayloadKeyValidationResult {
+  if (!body || typeof body !== 'object' || Array.isArray(body)) {
+    return { valid: false, error: 'Resume preferences payload must be a valid JSON object.' };
+  }
+
+  const record = body as Record<string, unknown>;
+  for (const key of Object.keys(record)) {
+    if (record[key] === undefined) continue;
+    if (key === 'preferences') continue;
+
+    if (
+      key === 'professional_references' ||
+      key === 'profile_photo_path' ||
+      key === 'graduate_id' ||
+      key === 'user_id' ||
+      key === 'updated_at' ||
+      PROTECTED_FORBIDDEN_MUTATION_KEYS.has(key)
+    ) {
+      return {
+        valid: false,
+        error: 'Only resume design preferences may be updated via this endpoint.',
+      };
+    }
+
+    return {
+      valid: false,
+      error: 'One or more unsupported fields are not permitted in the resume preferences payload.',
+    };
+  }
+
+  if (
+    !Object.prototype.hasOwnProperty.call(record, 'preferences') ||
+    !record.preferences ||
+    typeof record.preferences !== 'object' ||
+    Array.isArray(record.preferences)
+  ) {
+    return {
+      valid: false,
+      field: 'resume_preferences',
+      error: 'A complete resume preferences object must be provided.',
+    };
+  }
+
+  return { valid: true };
+}
+
+const TRUSTED_RESUME_PREF_KEYS = new Set<string>([
+  'schema_version',
+  'template_id',
+  'color_theme',
+  'font_preset',
+  'page_size',
+  'layout',
+  'section_order',
+  'section_visibility',
+  'language',
+  'show_photo',
+  'show_sahara_branding',
+  'reference_display_mode',
+  'spacing',
+]);
+
+const TRUSTED_RESUME_SECTION_SET = new Set<string>(RESUME_SECTION_IDS);
+
 /**
  * Sanitises validation error payloads so untrusted property names or user-supplied
  * identifiers are never echoed back in API responses, while preserving trusted field
@@ -1271,14 +1380,16 @@ export function validatePrivateReferencesPatchBodyKeys(
 export function sanitizeTrustedValidationError(
   error: string | undefined,
   field: string | undefined,
-  scope: 'extended' | 'references'
+  scope: 'extended' | 'references' | 'preferences'
 ): { error: string; field?: string } {
   let safeError = error || 'Please check the highlighted profile fields and try again.';
 
-  if (/Unexpected (extended profile )?field/i.test(safeError)) {
+  if (/Unexpected (extended profile |resume preference )?field/i.test(safeError)) {
     safeError = 'One or more unsupported fields are not permitted.';
   } else if (/Duplicate .* ID/i.test(safeError)) {
     safeError = 'Duplicate entry identifier detected. Each record must have a unique ID.';
+  } else if (/Unknown section/i.test(safeError)) {
+    safeError = 'Resume preferences contain an unsupported section identifier.';
   }
 
   let safeField: string | undefined;
@@ -1288,6 +1399,25 @@ export function sanitizeTrustedValidationError(
       safeField = f;
     } else if (scope === 'references' && f === 'professional_references') {
       safeField = f;
+    } else if (scope === 'preferences') {
+      if (f === 'resume_preferences') {
+        safeField = f;
+      } else {
+        const prefMatch = /^resume_preferences\.([a-z_]+)(?:\.([a-z_]+))?$/.exec(f);
+        if (prefMatch) {
+          const [, prefKey, nestedSection] = prefMatch;
+          if (TRUSTED_RESUME_PREF_KEYS.has(prefKey)) {
+            if (!nestedSection) {
+              safeField = f;
+            } else if (
+              prefKey === 'section_visibility' &&
+              TRUSTED_RESUME_SECTION_SET.has(nestedSection)
+            ) {
+              safeField = f;
+            }
+          }
+        }
+      }
     } else {
       const match = /^([a-z_]+)\[(\d+)\](?:\.([a-z_]+))?$/.exec(f);
       if (match) {

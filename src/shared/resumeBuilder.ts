@@ -1,21 +1,52 @@
 import type { GraduateProfile } from './types.ts';
 import {
+  ACADEMIC_STAGE_VALUES,
+  ACTIVITY_AWARD_CATEGORIES,
   ACTIVITY_AWARD_CATEGORY_LABELS,
+  OPPORTUNITY_PREFERENCE_VALUES,
+  PROJECT_CATEGORIES,
   PROJECT_CATEGORY_LABELS,
   RESUME_TEMPLATE_IDS,
+  WORK_EXPERIENCE_TYPES,
   WORK_EXPERIENCE_TYPE_LABELS,
+  type AcademicStage,
   type ActivityAwardCategory,
+  type ActivityAwardEntry,
+  type AdditionalEducationEntry,
+  type DetailedCertificationEntry,
   type ExtendedGraduateProfileFields,
+  type OpportunityPreference,
+  type OtherProfessionalLink,
+  type ProfessionalReferenceEntry,
   type ProjectCategory,
+  type ProjectEntry,
+  type ResumePreferences,
+  type ResumeReferenceDisplayMode,
   type ResumeSectionId,
   type ResumeTemplateId,
+  type WorkExperienceEntry,
   type WorkExperienceType,
 } from './profileContracts.ts';
 import {
+  inspectStoredResumePreferences,
   normalizeProfileForResume,
+  serializeActivityAwardItem,
+  serializeAdditionalEducationItem,
+  serializeDetailedCertificationItem,
+  serializeOtherLinkItem,
+  serializeProfessionalReferenceItem,
+  serializeProjectItem,
+  serializeWorkExperienceItem,
+  validateResumePreferences,
   type NormalizedResumeDocumentData,
+  type StoredResumePreferencesStatus,
 } from './profileFoundation.ts';
-import { validatePortfolioUrl } from './logic.ts';
+import {
+  areResumePreferencesEqual,
+  RESUME_COLOR_THEME_TOKENS,
+  RESUME_TEMPLATE_DEFAULTS,
+} from './resumeTemplateDefaults.ts';
+import { isValidEmailAddress, validatePortfolioUrl } from './logic.ts';
 import { getQualificationLabel, TRANSLATIONS, type Locale } from './i18n.ts';
 
 export type ResumeTemplateLayout = 'single_column' | 'two_column';
@@ -30,6 +61,23 @@ export interface ResumeTemplateMetadata {
   accentColor: string;
   fontClass: 'sans' | 'serif' | 'technical';
 }
+
+/**
+ * Explicitly allowlisted printable reference item for the owner's resume document.
+ * NEVER includes `consent_attested`, `consent_attested_at`, `user_id`, or private metadata.
+ * `id` is used strictly as an internal React key and is NEVER printed in the document.
+ */
+export interface SafePrintableReferenceItem {
+  id: string;
+  name: string;
+  position: string;
+  organisation: string;
+  relationship: string;
+  email: string;
+  phone: string;
+}
+
+export type EffectiveReferenceDisplayState = 'hidden' | 'upon_request' | 'details';
 
 export interface SafeResumeLink {
   label: string;
@@ -138,165 +186,25 @@ export interface SafeResumeDocumentData {
 }
 
 /**
- * Single source of truth for the eight Step 5D resume templates.
+ * Single source of truth for the eight resume templates, derived from
+ * RESUME_TEMPLATE_DEFAULTS (src/shared/resumeTemplateDefaults.ts).
  * Order and IDs match RESUME_TEMPLATE_IDS from src/shared/profileContracts.ts.
  */
-export const RESUME_TEMPLATE_METADATA: readonly ResumeTemplateMetadata[] = [
-  {
-    id: 'ats_friendly',
-    layout: 'single_column',
-    atsSafe: true,
-    defaultSectionOrder: [
-      'summary',
-      'experience',
-      'education',
-      'projects',
-      'skills',
-      'certifications',
-      'activities_awards',
-      'languages',
-      'references',
-    ],
-    primaryColor: '#111827',
-    accentColor: '#1F2937',
-    fontClass: 'sans',
-  },
-  {
-    id: 'classic',
-    layout: 'single_column',
-    atsSafe: true,
-    defaultSectionOrder: [
-      'summary',
-      'education',
-      'experience',
-      'skills',
-      'projects',
-      'certifications',
-      'activities_awards',
-      'languages',
-      'references',
-    ],
-    primaryColor: '#0D2942',
-    accentColor: '#334155',
-    fontClass: 'serif',
-  },
-  {
-    id: 'modern',
-    layout: 'two_column',
-    atsSafe: false,
-    defaultSectionOrder: [
-      'summary',
-      'experience',
-      'education',
-      'projects',
-      'activities_awards',
-      'skills',
-      'certifications',
-      'languages',
-      'references',
-    ],
-    sidebarSections: ['skills', 'languages', 'certifications'],
-    primaryColor: '#0D2942',
-    accentColor: '#008278',
-    fontClass: 'sans',
-  },
-  {
-    id: 'professional',
-    layout: 'single_column',
-    atsSafe: true,
-    defaultSectionOrder: [
-      'summary',
-      'experience',
-      'education',
-      'skills',
-      'certifications',
-      'projects',
-      'activities_awards',
-      'languages',
-      'references',
-    ],
-    primaryColor: '#0D2942',
-    accentColor: '#008278',
-    fontClass: 'sans',
-  },
-  {
-    id: 'executive',
-    layout: 'single_column',
-    atsSafe: true,
-    defaultSectionOrder: [
-      'summary',
-      'experience',
-      'activities_awards',
-      'skills',
-      'education',
-      'certifications',
-      'projects',
-      'languages',
-      'references',
-    ],
-    primaryColor: '#0F172A',
-    accentColor: '#1E3A5F',
-    fontClass: 'serif',
-  },
-  {
-    id: 'creative',
-    layout: 'two_column',
-    atsSafe: false,
-    defaultSectionOrder: [
-      'summary',
-      'projects',
-      'experience',
-      'education',
-      'activities_awards',
-      'skills',
-      'certifications',
-      'languages',
-      'references',
-    ],
-    sidebarSections: ['skills', 'languages', 'certifications'],
-    primaryColor: '#0D2942',
-    accentColor: '#008278',
-    fontClass: 'sans',
-  },
-  {
-    id: 'fresh_graduate',
-    layout: 'single_column',
-    atsSafe: true,
-    defaultSectionOrder: [
-      'summary',
-      'education',
-      'experience',
-      'projects',
-      'skills',
-      'activities_awards',
-      'certifications',
-      'languages',
-      'references',
-    ],
-    primaryColor: '#0D2942',
-    accentColor: '#008278',
-    fontClass: 'sans',
-  },
-  {
-    id: 'stem_technical',
-    layout: 'single_column',
-    atsSafe: true,
-    defaultSectionOrder: [
-      'summary',
-      'skills',
-      'projects',
-      'experience',
-      'education',
-      'certifications',
-      'activities_awards',
-      'languages',
-      'references',
-    ],
-    primaryColor: '#0D2942',
-    accentColor: '#006B63',
-    fontClass: 'technical',
-  },
-] as const;
+export const RESUME_TEMPLATE_METADATA: readonly ResumeTemplateMetadata[] =
+  RESUME_TEMPLATE_IDS.map((id) => {
+    const spec = RESUME_TEMPLATE_DEFAULTS[id];
+    const theme = RESUME_COLOR_THEME_TOKENS[spec.color_theme];
+    return {
+      id: spec.id,
+      layout: spec.layout,
+      atsSafe: spec.atsSafe,
+      defaultSectionOrder: spec.defaultSectionOrder,
+      ...(spec.sidebarSections ? { sidebarSections: spec.sidebarSections } : {}),
+      primaryColor: theme.primary,
+      accentColor: theme.accent,
+      fontClass: spec.fontClass,
+    };
+  });
 
 export const DEFAULT_RESUME_TEMPLATE_ID: ResumeTemplateId = 'ats_friendly';
 
@@ -946,7 +854,9 @@ export function buildSafeResumeDocumentData(
 
 export function hasResumeSectionContent(
   doc: SafeResumeDocumentData,
-  section: ResumeSectionId
+  section: ResumeSectionId,
+  referenceDisplayState: EffectiveReferenceDisplayState = 'upon_request',
+  printableReferencesCount = 0
 ): boolean {
   switch (section) {
     case 'summary':
@@ -970,6 +880,10 @@ export function hasResumeSectionContent(
     case 'languages':
       return doc.languages.length > 0;
     case 'references':
+      if (referenceDisplayState === 'hidden') return false;
+      if (referenceDisplayState === 'details') {
+        return printableReferencesCount > 0;
+      }
       return doc.hasAnyProfileContent;
     default:
       return false;
@@ -978,7 +892,573 @@ export function hasResumeSectionContent(
 
 export function getVisibleResumeSections(
   doc: SafeResumeDocumentData,
-  order: readonly ResumeSectionId[]
+  order: readonly ResumeSectionId[],
+  referenceDisplayState: EffectiveReferenceDisplayState = 'upon_request',
+  printableReferencesCount = 0,
+  sectionVisibility?: Readonly<Record<ResumeSectionId, boolean>>
 ): ResumeSectionId[] {
-  return order.filter((sec) => hasResumeSectionContent(doc, sec));
+  return order.filter(
+    (sec) =>
+      (!sectionVisibility || sectionVisibility[sec] !== false) &&
+      hasResumeSectionContent(doc, sec, referenceDisplayState, printableReferencesCount)
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Step 5E: Strict Printable Reference Projection (Owner-Only, Consent-Gated)
+// ---------------------------------------------------------------------------
+
+const ISO_TIMESTAMP_RE = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
+const PHONE_SIMPLE_RE = /^[0-9+\-\s()]{7,30}$/;
+
+function isValidConsentTimestamp(value: unknown): boolean {
+  if (typeof value !== 'string') return false;
+  const trimmed = value.trim();
+  if (!trimmed || !ISO_TIMESTAMP_RE.test(trimmed)) return false;
+  return !Number.isNaN(Date.parse(trimmed));
+}
+
+export interface PrintableReferencesProjectionResult {
+  printable: SafePrintableReferenceItem[];
+  excludedCount: number;
+}
+
+/**
+ * Projects raw private reference records into a strict, explicitly allowlisted
+ * printable document model ONLY for entries with:
+ * - Actual Boolean `consent_attested === true`
+ * - Valid server-generated ISO `consent_attested_at`
+ * - Valid required identity (`name`, `position`, `organisation`, `relationship`)
+ *   and at least one valid contact detail (`email` or `phone`).
+ *
+ * Strictly strips `consent_attested`, `consent_attested_at`, owner metadata,
+ * and all unknown properties. Never mutates input objects.
+ */
+export function projectVerifiedPrintableReferences(
+  rawRefs: unknown
+): PrintableReferencesProjectionResult {
+  if (!Array.isArray(rawRefs)) {
+    return { printable: [], excludedCount: 0 };
+  }
+
+  const printable: SafePrintableReferenceItem[] = [];
+  let excludedCount = 0;
+
+  for (let i = 0; i < rawRefs.length; i++) {
+    const item = rawRefs[i];
+    if (!item || typeof item !== 'object' || Array.isArray(item)) {
+      excludedCount += 1;
+      continue;
+    }
+
+    const rec = item as Record<string, unknown>;
+    if (rec.consent_attested !== true || !isValidConsentTimestamp(rec.consent_attested_at)) {
+      excludedCount += 1;
+      continue;
+    }
+
+    const name = typeof rec.name === 'string' ? rec.name.trim() : '';
+    const position = typeof rec.position === 'string' ? rec.position.trim() : '';
+    const organisation = typeof rec.organisation === 'string' ? rec.organisation.trim() : '';
+    const relationship = typeof rec.relationship === 'string' ? rec.relationship.trim() : '';
+    const email = typeof rec.email === 'string' ? rec.email.trim() : '';
+    const phone = typeof rec.phone === 'string' ? rec.phone.trim() : '';
+
+    if (!name || !position || !organisation || !relationship) {
+      excludedCount += 1;
+      continue;
+    }
+
+    const validEmail = email.length > 0 && isValidEmailAddress(email);
+    const validPhone = phone.length > 0 && PHONE_SIMPLE_RE.test(phone);
+    if ((email && !validEmail) || (phone && !validPhone) || (!validEmail && !validPhone)) {
+      excludedCount += 1;
+      continue;
+    }
+
+    printable.push({
+      id: `printable-ref-${i}`,
+      name,
+      position,
+      organisation,
+      relationship,
+      email: validEmail ? email : '',
+      phone: validPhone ? phone : '',
+    });
+  }
+
+  return { printable, excludedCount };
+}
+
+// ---------------------------------------------------------------------------
+// Step 5E Section 28: Strengthened API Envelope Validators
+// ---------------------------------------------------------------------------
+
+function isPlainRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+function isStringOrNullOrAbsent(value: unknown): boolean {
+  return value === undefined || value === null || typeof value === 'string';
+}
+
+function isNullableFiniteNumber(value: unknown): boolean {
+  return (
+    value === undefined ||
+    value === null ||
+    (typeof value === 'number' && Number.isFinite(value))
+  );
+}
+
+function isStringArray(value: unknown): boolean {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+export interface ExtendedProfileApiEnvelopeResult {
+  valid: boolean;
+  value?: Required<ExtendedGraduateProfileFields> & { updated_at: string };
+  error?: string;
+}
+
+const ACADEMIC_STAGE_SET = new Set<string>(ACADEMIC_STAGE_VALUES);
+const OPPORTUNITY_PREF_SET = new Set<string>(OPPORTUNITY_PREFERENCE_VALUES);
+const WORK_EXP_TYPE_SET = new Set<string>(WORK_EXPERIENCE_TYPES);
+const PROJECT_CAT_SET = new Set<string>(PROJECT_CATEGORIES);
+const ACTIVITY_CAT_SET = new Set<string>(ACTIVITY_AWARD_CATEGORIES);
+
+const REQUIRED_EXTENDED_ARRAY_KEYS = [
+  'other_links',
+  'additional_education',
+  'work_experiences',
+  'projects',
+  'activities_awards',
+  'detailed_certifications',
+] as const;
+
+const RECOGNIZED_EXTENDED_KEYS = [
+  'academic_stage',
+  'opportunity_preference',
+  'expected_graduation_month',
+  'cgpa',
+  'cgpa_scale',
+  'headline',
+  'current_location',
+  'linkedin_url',
+  'github_url',
+  ...REQUIRED_EXTENDED_ARRAY_KEYS,
+] as const;
+
+/**
+ * Validates an extended-profile API response object (either `{ extended: {...} }`
+ * or the inner extended payload object) strictly before rendering or printing.
+ *
+ * - Verifies scalar types, nullable fields, enums, and structured array element shapes.
+ * - Preserves valid legacy-only profiles with legitimately empty/null extended fields.
+ * - Rejects malformed envelopes or corrupt array entries that could crash renderers.
+ * - Projects ONLY allowlisted fields so unknown properties never enter the renderer.
+ */
+export function validateExtendedProfileApiEnvelope(
+  raw: unknown,
+  options: { requireEnvelope?: boolean } = {}
+): ExtendedProfileApiEnvelopeResult {
+  if (!isPlainRecord(raw)) {
+    return { valid: false, error: 'Extended profile response must be an object.' };
+  }
+
+  let rec: Record<string, unknown>;
+  if (options.requireEnvelope) {
+    if (!isPlainRecord(raw.extended)) {
+      return { valid: false, error: 'Missing required extended profile envelope.' };
+    }
+    rec = raw.extended;
+  } else if ('extended' in raw) {
+    if (!isPlainRecord(raw.extended)) {
+      return { valid: false, error: 'Malformed extended profile envelope.' };
+    }
+    rec = raw.extended;
+  } else {
+    rec = raw;
+  }
+
+  // Require at least one recognised extended schema field (rejects `{}` or `{ foo: 1 }`)
+  const hasRecognized = RECOGNIZED_EXTENDED_KEYS.some((key) => key in rec);
+  if (!hasRecognized) {
+    return { valid: false, error: 'Extended profile response is missing required fields.' };
+  }
+
+  // Validate updated_at when present
+  if ('updated_at' in rec && rec.updated_at !== null && typeof rec.updated_at !== 'string') {
+    return { valid: false, error: 'Invalid updated_at value in extended profile response.' };
+  }
+
+  // Validate nullable enum fields
+  if (
+    rec.academic_stage !== undefined &&
+    rec.academic_stage !== null &&
+    (typeof rec.academic_stage !== 'string' || !ACADEMIC_STAGE_SET.has(rec.academic_stage))
+  ) {
+    return { valid: false, error: 'Invalid academic_stage in extended profile response.' };
+  }
+  if (
+    rec.opportunity_preference !== undefined &&
+    rec.opportunity_preference !== null &&
+    (typeof rec.opportunity_preference !== 'string' ||
+      !OPPORTUNITY_PREF_SET.has(rec.opportunity_preference))
+  ) {
+    return { valid: false, error: 'Invalid opportunity_preference in extended profile response.' };
+  }
+
+  // Validate nullable scalar fields
+  if (!isStringOrNullOrAbsent(rec.expected_graduation_month)) {
+    return { valid: false, error: 'Invalid expected_graduation_month type.' };
+  }
+  if (!isNullableFiniteNumber(rec.cgpa) || !isNullableFiniteNumber(rec.cgpa_scale)) {
+    return { valid: false, error: 'Invalid CGPA numeric type in extended profile response.' };
+  }
+  for (const strKey of ['headline', 'current_location', 'linkedin_url', 'github_url'] as const) {
+    if (!isStringOrNullOrAbsent(rec[strKey])) {
+      return { valid: false, error: `Invalid ${strKey} type in extended profile response.` };
+    }
+  }
+
+  // Validate structured arrays (when present, must be arrays of valid plain objects with safe nested types)
+  for (const arrKey of REQUIRED_EXTENDED_ARRAY_KEYS) {
+    if (rec[arrKey] === undefined) continue;
+    if (!Array.isArray(rec[arrKey])) {
+      return { valid: false, error: `Field ${arrKey} must be an array.` };
+    }
+  }
+
+  const rawOtherLinks = (rec.other_links as unknown[] | undefined) || [];
+  for (const item of rawOtherLinks) {
+    if (
+      !isPlainRecord(item) ||
+      !isStringOrNullOrAbsent(item.id) ||
+      !isStringOrNullOrAbsent(item.label) ||
+      !isStringOrNullOrAbsent(item.url)
+    ) {
+      return { valid: false, error: 'Malformed other_links entry in extended profile response.' };
+    }
+  }
+
+  const rawAddEdu = (rec.additional_education as unknown[] | undefined) || [];
+  for (const item of rawAddEdu) {
+    if (
+      !isPlainRecord(item) ||
+      !isStringOrNullOrAbsent(item.id) ||
+      !isStringOrNullOrAbsent(item.institution) ||
+      !isStringOrNullOrAbsent(item.qualification) ||
+      !isStringOrNullOrAbsent(item.programme) ||
+      !isStringOrNullOrAbsent(item.start_month) ||
+      !isStringOrNullOrAbsent(item.end_month) ||
+      (item.is_current !== undefined && typeof item.is_current !== 'boolean') ||
+      !isNullableFiniteNumber(item.cgpa) ||
+      !isNullableFiniteNumber(item.cgpa_scale) ||
+      (item.relevant_coursework !== undefined && !isStringArray(item.relevant_coursework)) ||
+      !isStringOrNullOrAbsent(item.academic_honours)
+    ) {
+      return {
+        valid: false,
+        error: 'Malformed additional_education entry in extended profile response.',
+      };
+    }
+  }
+
+  const rawWorkExp = (rec.work_experiences as unknown[] | undefined) || [];
+  for (const item of rawWorkExp) {
+    if (
+      !isPlainRecord(item) ||
+      !isStringOrNullOrAbsent(item.id) ||
+      !isStringOrNullOrAbsent(item.organisation) ||
+      !isStringOrNullOrAbsent(item.position) ||
+      (item.experience_type !== undefined &&
+        (typeof item.experience_type !== 'string' ||
+          !WORK_EXP_TYPE_SET.has(item.experience_type))) ||
+      !isStringOrNullOrAbsent(item.location) ||
+      !isStringOrNullOrAbsent(item.start_month) ||
+      !isStringOrNullOrAbsent(item.end_month) ||
+      (item.is_current !== undefined && typeof item.is_current !== 'boolean') ||
+      !isStringOrNullOrAbsent(item.description) ||
+      (item.highlights !== undefined && !isStringArray(item.highlights))
+    ) {
+      return {
+        valid: false,
+        error: 'Malformed work_experiences entry in extended profile response.',
+      };
+    }
+  }
+
+  const rawProjects = (rec.projects as unknown[] | undefined) || [];
+  for (const item of rawProjects) {
+    if (
+      !isPlainRecord(item) ||
+      !isStringOrNullOrAbsent(item.id) ||
+      !isStringOrNullOrAbsent(item.title) ||
+      !isStringOrNullOrAbsent(item.role) ||
+      (item.category !== undefined &&
+        (typeof item.category !== 'string' || !PROJECT_CAT_SET.has(item.category))) ||
+      !isStringOrNullOrAbsent(item.start_month) ||
+      !isStringOrNullOrAbsent(item.end_month) ||
+      (item.is_ongoing !== undefined && typeof item.is_ongoing !== 'boolean') ||
+      !isStringOrNullOrAbsent(item.description) ||
+      (item.technologies !== undefined && !isStringArray(item.technologies)) ||
+      !isStringOrNullOrAbsent(item.url) ||
+      (item.highlights !== undefined && !isStringArray(item.highlights))
+    ) {
+      return { valid: false, error: 'Malformed projects entry in extended profile response.' };
+    }
+  }
+
+  const rawActivities = (rec.activities_awards as unknown[] | undefined) || [];
+  for (const item of rawActivities) {
+    if (
+      !isPlainRecord(item) ||
+      !isStringOrNullOrAbsent(item.id) ||
+      !isStringOrNullOrAbsent(item.title) ||
+      (item.category !== undefined &&
+        (typeof item.category !== 'string' || !ACTIVITY_CAT_SET.has(item.category))) ||
+      !isStringOrNullOrAbsent(item.organisation) ||
+      !isStringOrNullOrAbsent(item.role) ||
+      !isStringOrNullOrAbsent(item.start_month) ||
+      !isStringOrNullOrAbsent(item.end_month) ||
+      (item.is_ongoing !== undefined && typeof item.is_ongoing !== 'boolean') ||
+      !isStringOrNullOrAbsent(item.description) ||
+      !isStringOrNullOrAbsent(item.achievement)
+    ) {
+      return {
+        valid: false,
+        error: 'Malformed activities_awards entry in extended profile response.',
+      };
+    }
+  }
+
+  const rawCerts = (rec.detailed_certifications as unknown[] | undefined) || [];
+  for (const item of rawCerts) {
+    if (
+      !isPlainRecord(item) ||
+      !isStringOrNullOrAbsent(item.id) ||
+      !isStringOrNullOrAbsent(item.name) ||
+      !isStringOrNullOrAbsent(item.issuer) ||
+      !isStringOrNullOrAbsent(item.issue_month) ||
+      !isStringOrNullOrAbsent(item.expiry_month) ||
+      !isStringOrNullOrAbsent(item.credential_id) ||
+      !isStringOrNullOrAbsent(item.credential_url)
+    ) {
+      return {
+        valid: false,
+        error: 'Malformed detailed_certifications entry in extended profile response.',
+      };
+    }
+  }
+
+  // Explicitly project ONLY allowlisted fields (zero spreading of raw API objects)
+  return {
+    valid: true,
+    value: {
+      academic_stage: (rec.academic_stage ?? null) as AcademicStage | null,
+      opportunity_preference: (rec.opportunity_preference ??
+        null) as OpportunityPreference | null,
+      expected_graduation_month:
+        typeof rec.expected_graduation_month === 'string' &&
+        rec.expected_graduation_month.trim()
+          ? rec.expected_graduation_month.trim()
+          : null,
+      cgpa: typeof rec.cgpa === 'number' ? rec.cgpa : null,
+      cgpa_scale: typeof rec.cgpa_scale === 'number' ? rec.cgpa_scale : null,
+      headline: typeof rec.headline === 'string' ? rec.headline : '',
+      current_location: typeof rec.current_location === 'string' ? rec.current_location : '',
+      linkedin_url: typeof rec.linkedin_url === 'string' ? rec.linkedin_url : '',
+      github_url: typeof rec.github_url === 'string' ? rec.github_url : '',
+      other_links: (rawOtherLinks as OtherProfessionalLink[]).map(serializeOtherLinkItem),
+      additional_education: (rawAddEdu as AdditionalEducationEntry[]).map(
+        serializeAdditionalEducationItem
+      ),
+      work_experiences: (rawWorkExp as WorkExperienceEntry[]).map(serializeWorkExperienceItem),
+      projects: (rawProjects as ProjectEntry[]).map(serializeProjectItem),
+      activities_awards: (rawActivities as ActivityAwardEntry[]).map(serializeActivityAwardItem),
+      detailed_certifications: (rawCerts as DetailedCertificationEntry[]).map(
+        serializeDetailedCertificationItem
+      ),
+      updated_at: typeof rec.updated_at === 'string' ? rec.updated_at : '',
+    },
+  };
+}
+
+export interface ResumePreferencesApiEnvelopeValue {
+  preferences: ResumePreferences;
+  updated_at: string | null;
+  status: StoredResumePreferencesStatus;
+  stored_schema_version: number | null;
+}
+
+export interface ResumePreferencesApiEnvelopeResult {
+  valid: boolean;
+  value?: ResumePreferencesApiEnvelopeValue;
+  error?: string;
+}
+
+const VALID_PREF_STATUSES = new Set<StoredResumePreferencesStatus>([
+  'default',
+  'saved',
+  'future_version',
+  'recovered',
+]);
+
+const ALLOWED_PREF_ENVELOPE_KEYS = new Set([
+  'preferences',
+  'updated_at',
+  'status',
+  'stored_schema_version',
+]);
+const ALLOWED_REF_ENVELOPE_KEYS = new Set(['references', 'updated_at']);
+
+export function validateResumePreferencesApiEnvelope(
+  raw: unknown,
+  fallbackLanguage: Locale = 'en'
+): ResumePreferencesApiEnvelopeResult {
+  if (!isPlainRecord(raw)) {
+    return { valid: false, error: 'Resume preferences response must be an object.' };
+  }
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_PREF_ENVELOPE_KEYS.has(key)) {
+      return { valid: false, error: 'Unexpected property in resume preferences response.' };
+    }
+  }
+  if (!isPlainRecord(raw.preferences)) {
+    return { valid: false, error: 'Missing required preferences object in response.' };
+  }
+  if (raw.updated_at !== null && typeof raw.updated_at !== 'string') {
+    return { valid: false, error: 'Invalid updated_at value in preferences response.' };
+  }
+  if (
+    raw.status !== undefined &&
+    (typeof raw.status !== 'string' ||
+      !VALID_PREF_STATUSES.has(raw.status as StoredResumePreferencesStatus))
+  ) {
+    return { valid: false, error: 'Invalid status value in resume preferences response.' };
+  }
+
+  const check = validateResumePreferences(raw.preferences, {
+    strictWrite: false,
+    allowFutureVersionRead: true,
+  });
+  if (!check.valid || !check.value) {
+    return {
+      valid: false,
+      error: check.error || 'Malformed resume preferences received from server.',
+    };
+  }
+
+  const inspected = inspectStoredResumePreferences(check.value, fallbackLanguage);
+  const rawStatus: StoredResumePreferencesStatus =
+    typeof raw.status === 'string'
+      ? (raw.status as StoredResumePreferencesStatus)
+      : raw.updated_at
+      ? 'saved'
+      : 'default';
+
+  const storedSchemaVersion =
+    typeof raw.stored_schema_version === 'number' && Number.isInteger(raw.stored_schema_version)
+      ? raw.stored_schema_version
+      : inspected.storedSchemaVersion;
+
+  return {
+    valid: true,
+    value: {
+      preferences: inspected.preferences,
+      updated_at: raw.updated_at,
+      status: rawStatus,
+      stored_schema_version: storedSchemaVersion,
+    },
+  };
+}
+
+export interface ReferencesApiEnvelopeResult {
+  valid: boolean;
+  value?: {
+    references: ProfessionalReferenceEntry[];
+    updated_at: string | null;
+  };
+  error?: string;
+}
+
+export function validateReferencesApiEnvelope(raw: unknown): ReferencesApiEnvelopeResult {
+  if (!isPlainRecord(raw)) {
+    return { valid: false, error: 'Professional references response must be an object.' };
+  }
+  for (const key of Object.keys(raw)) {
+    if (!ALLOWED_REF_ENVELOPE_KEYS.has(key)) {
+      return { valid: false, error: 'Unexpected property in professional references response.' };
+    }
+  }
+  if (!Array.isArray(raw.references)) {
+    return { valid: false, error: 'Missing required references array in response.' };
+  }
+  if (raw.updated_at !== null && typeof raw.updated_at !== 'string') {
+    return { valid: false, error: 'Invalid updated_at value in references response.' };
+  }
+
+  const references: ProfessionalReferenceEntry[] = [];
+  for (const item of raw.references) {
+    if (
+      !isPlainRecord(item) ||
+      typeof item.id !== 'string' ||
+      typeof item.name !== 'string' ||
+      typeof item.position !== 'string' ||
+      typeof item.organisation !== 'string' ||
+      typeof item.relationship !== 'string' ||
+      !isStringOrNullOrAbsent(item.email) ||
+      !isStringOrNullOrAbsent(item.phone) ||
+      typeof item.consent_attested !== 'boolean' ||
+      !isStringOrNullOrAbsent(item.consent_attested_at)
+    ) {
+      return { valid: false, error: 'Malformed reference record in server response.' };
+    }
+    references.push(serializeProfessionalReferenceItem(item as unknown as ProfessionalReferenceEntry));
+  }
+
+  return {
+    valid: true,
+    value: {
+      references,
+      updated_at: raw.updated_at,
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Step 5E: Save Lifecycle Reconciliation (Preserves Newer Edits During Save)
+// ---------------------------------------------------------------------------
+
+export interface ResumePreferenceSaveReconciliation {
+  nextBaseline: ResumePreferences;
+  nextDraft: ResumePreferences;
+  hasNewerUnsavedEdits: boolean;
+}
+
+/**
+ * Reconciles a completed asynchronous preference save against the latest live draft.
+ * - Always updates the persisted baseline to the canonical server response.
+ * - If the user made newer edits while the save was in flight (`currentDraft` differs
+ *   from `submitted`), preserves `currentDraft` and reports `hasNewerUnsavedEdits: true`
+ *   so Save & Continue NEVER discards newer unsaved changes or claims a false saved state.
+ */
+export function reconcileResumePreferenceSave(
+  submitted: ResumePreferences,
+  currentDraft: ResumePreferences,
+  serverCanonical: ResumePreferences
+): ResumePreferenceSaveReconciliation {
+  const editedDuringSave = !areResumePreferencesEqual(submitted, currentDraft);
+  if (editedDuringSave) {
+    return {
+      nextBaseline: serverCanonical,
+      nextDraft: currentDraft,
+      hasNewerUnsavedEdits: !areResumePreferencesEqual(currentDraft, serverCanonical),
+    };
+  }
+  return {
+    nextBaseline: serverCanonical,
+    nextDraft: serverCanonical,
+    hasNewerUnsavedEdits: false,
+  };
 }
