@@ -50,13 +50,21 @@ export interface ResumeSaveOutcome {
     | 'newer_edits_remain'
     | 'save_failed'
     | 'future_version'
+    | 'conflict'
+    | 'load_error'
+    | 'loading'
     | 'session_invalidated';
 }
 
 export interface ResumeBuilderHandle {
   hasUnsavedChanges: () => boolean;
+  canSavePreferences: () => boolean;
   savePreferences: () => Promise<ResumeSaveOutcome>;
   discardChanges: () => void;
+}
+
+function isPreferenceEditableLoadState(state: ResumePrefLoadState): boolean {
+  return state === 'default' || state === 'saved' || state === 'recovered';
 }
 
 interface ResumeBuilderProps {
@@ -105,6 +113,8 @@ export function ResumeBuilder({
   const [saveError, setSaveError] = useState('');
   const [saveErrorField, setSaveErrorField] = useState<string | undefined>(undefined);
   const [newerEditsNotice, setNewerEditsNotice] = useState(false);
+  const [conflictRefreshing, setConflictRefreshing] = useState(false);
+  const [conflictResolvedNotice, setConflictResolvedNotice] = useState(false);
 
   // Private professional references state (in-memory only, current-session confirmation gated)
   const [refSessionConfirmed, setRefSessionConfirmed] = useState(false);
@@ -124,12 +134,17 @@ export function ResumeBuilder({
 
   const draftRef = useRef<ResumePreferences>(draft);
   const savedBaselineRef = useRef<ResumePreferences>(savedBaseline);
+  const baselineUpdatedAtRef = useRef<string | null>(null);
   const prefLoadStateRef = useRef<ResumePrefLoadState>(prefLoadState);
+  const saveStateRef = useRef<ResumeSaveState>(saveState);
+  saveStateRef.current = saveState;
+  const refSessionConfirmedRef = useRef(false);
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
 
   const clearPrivateReferencesMemory = useCallback(() => {
     refFetchGenRef.current += 1;
+    refSessionConfirmedRef.current = false;
     setRefSessionConfirmed(false);
     setPrivateReferences([]);
     setRefLoadState('idle');
@@ -166,10 +181,13 @@ export function ResumeBuilder({
     const expectedSession = `${profile.id}::${sessionResetKey}`;
     prefLoadStateRef.current = 'loading';
     setPrefLoadState('loading');
+    saveStateRef.current = 'idle';
     setSaveState('idle');
     setSaveError('');
     setSaveErrorField(undefined);
     setNewerEditsNotice(false);
+    setConflictRefreshing(false);
+    setConflictResolvedNotice(false);
 
     try {
       const res = await api.getGraduateResumePreferences(profile.id, localeRef.current);
@@ -177,6 +195,7 @@ export function ResumeBuilder({
       const effectiveLoaded = resolveEffectiveResumePreferences(res.preferences).effective;
       savedBaselineRef.current = effectiveLoaded;
       draftRef.current = effectiveLoaded;
+      baselineUpdatedAtRef.current = res.updated_at;
       setSavedBaseline(effectiveLoaded);
       setDraft(effectiveLoaded);
       prefLoadStateRef.current = res.status;
@@ -186,6 +205,7 @@ export function ResumeBuilder({
       const fallback = createCanonicalDefaultPreferences('ats_friendly', localeRef.current);
       savedBaselineRef.current = fallback;
       draftRef.current = fallback;
+      baselineUpdatedAtRef.current = null;
       setSavedBaseline(fallback);
       setDraft(fallback);
       prefLoadStateRef.current = 'error';
@@ -194,6 +214,14 @@ export function ResumeBuilder({
   }, [profile.id, sessionResetKey]);
 
   const loadPrivateReferences = useCallback(async () => {
+    const isRefDisplayStillActive = () =>
+      refSessionConfirmedRef.current &&
+      draftRef.current.reference_display_mode === 'show_details' &&
+      draftRef.current.section_visibility.references === true;
+
+    if (!isRefDisplayStillActive()) {
+      return;
+    }
     const gen = ++refFetchGenRef.current;
     const expectedSession = `${profile.id}::${sessionResetKey}`;
     setRefLoadState('loading');
@@ -201,11 +229,23 @@ export function ResumeBuilder({
 
     try {
       const refsRes = await api.getGraduateReferences(profile.id);
-      if (refFetchGenRef.current !== gen || activeSessionRef.current !== expectedSession) return;
+      if (
+        refFetchGenRef.current !== gen ||
+        activeSessionRef.current !== expectedSession ||
+        !isRefDisplayStillActive()
+      ) {
+        return;
+      }
       setPrivateReferences(refsRes.references);
       setRefLoadState('ready');
     } catch (err) {
-      if (refFetchGenRef.current !== gen || activeSessionRef.current !== expectedSession) return;
+      if (
+        refFetchGenRef.current !== gen ||
+        activeSessionRef.current !== expectedSession ||
+        !isRefDisplayStillActive()
+      ) {
+        return;
+      }
       setPrivateReferences([]);
       setRefLoadState('error');
       setRefLoadError(
@@ -227,6 +267,7 @@ export function ResumeBuilder({
     return () => {
       prefFetchGenRef.current += 1;
       refFetchGenRef.current += 1;
+      refSessionConfirmedRef.current = false;
       setPrivateReferences([]);
       setRefSessionConfirmed(false);
     };
@@ -252,7 +293,7 @@ export function ResumeBuilder({
   const effectivePrefs = effectiveResult.effective;
 
   const isDirty = useMemo(() => {
-    if (prefLoadState === 'loading' || prefLoadState === 'future_version') return false;
+    if (!isPreferenceEditableLoadState(prefLoadState)) return false;
     return !areResumePreferencesEqual(
       effectivePrefs,
       resolveEffectiveResumePreferences(savedBaseline).effective
@@ -265,7 +306,7 @@ export function ResumeBuilder({
 
   const updateDraft = useCallback(
     (updater: (prev: ResumePreferences) => ResumePreferences) => {
-      if (prefLoadStateRef.current === 'future_version') return;
+      if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
       const next = updater(draftRef.current);
       draftRef.current = next;
       setDraft(next);
@@ -273,8 +314,12 @@ export function ResumeBuilder({
       setSaveError('');
       setSaveErrorField(undefined);
       setNewerEditsNotice(false);
+      setConflictResolvedNotice(false);
 
-      if (next.section_visibility.references === false) {
+      if (
+        next.reference_display_mode !== 'show_details' ||
+        next.section_visibility.references === false
+      ) {
         clearPrivateReferencesMemory();
       }
     },
@@ -283,6 +328,7 @@ export function ResumeBuilder({
 
   const handleSelectTemplate = useCallback(
     (nextTemplateId: ResumeTemplateId) => {
+      if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
       updateDraft((prev) => applyTemplateSwitch(prev, nextTemplateId));
     },
     [updateDraft]
@@ -290,10 +336,10 @@ export function ResumeBuilder({
 
   const handleSelectReferenceMode = useCallback(
     (mode: ResumeReferenceDisplayMode) => {
-      if (prefLoadStateRef.current === 'future_version') return;
+      if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
 
       if (mode === 'show_details') {
-        if (refSessionConfirmed) {
+        if (refSessionConfirmedRef.current) {
           updateDraft((prev) => ({ ...prev, reference_display_mode: 'show_details' }));
           if (draftRef.current.section_visibility.references && refLoadState === 'idle') {
             void loadPrivateReferences();
@@ -309,11 +355,16 @@ export function ResumeBuilder({
       clearPrivateReferencesMemory();
       updateDraft((prev) => ({ ...prev, reference_display_mode: mode }));
     },
-    [refSessionConfirmed, refLoadState, updateDraft, loadPrivateReferences, clearPrivateReferencesMemory]
+    [refLoadState, updateDraft, loadPrivateReferences, clearPrivateReferencesMemory]
   );
 
   const handleConfirmRefDisclosure = useCallback(() => {
+    if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) {
+      setRefConfirmModalOpen(false);
+      return;
+    }
     setRefConfirmModalOpen(false);
+    refSessionConfirmedRef.current = true;
     setRefSessionConfirmed(true);
     updateDraft((prev) => ({ ...prev, reference_display_mode: 'show_details' }));
     if (draftRef.current.section_visibility.references) {
@@ -322,6 +373,7 @@ export function ResumeBuilder({
   }, [updateDraft, loadPrivateReferences]);
 
   const handleResetSectionOrder = useCallback(() => {
+    if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
     updateDraft((prev) => {
       const defaultOrder = [...getTemplateDefaultSpec(prev.template_id).defaultSectionOrder];
       return { ...prev, section_order: defaultOrder };
@@ -330,6 +382,7 @@ export function ResumeBuilder({
 
   const handleConfirmResetDefaults = useCallback(() => {
     setResetModalOpen(false);
+    if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
     clearPrivateReferencesMemory();
     updateDraft((prev) =>
       createCanonicalDefaultPreferences(prev.template_id, localeRef.current)
@@ -337,25 +390,91 @@ export function ResumeBuilder({
   }, [clearPrivateReferencesMemory, updateDraft]);
 
   const handleDiscardChanges = useCallback(() => {
-    if (saveInFlightRef.current) return;
+    if (saveInFlightRef.current || !isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
+    const prevDraft = draftRef.current;
     const restored = resolveEffectiveResumePreferences(savedBaselineRef.current).effective;
     draftRef.current = restored;
     setDraft(restored);
+    saveStateRef.current = 'idle';
     setSaveState('idle');
     setSaveError('');
     setSaveErrorField(undefined);
     setNewerEditsNotice(false);
-    if (
+    setConflictResolvedNotice(false);
+    const leftOrRestoredShowDetails =
       restored.reference_display_mode !== 'show_details' ||
-      restored.section_visibility.references === false
-    ) {
+      restored.section_visibility.references === false ||
+      prevDraft.reference_display_mode !== 'show_details' ||
+      prevDraft.section_visibility.references === false;
+    if (leftOrRestoredShowDetails) {
       clearPrivateReferencesMemory();
     }
   }, [clearPrivateReferencesMemory]);
 
+  // Conflict recovery Option 1: Fetch latest server baseline while preserving current unsaved draft
+  const handleConflictRefreshKeepDraft = useCallback(async () => {
+    if (conflictRefreshing || saveInFlightRef.current) return;
+    const gen = ++prefFetchGenRef.current;
+    const expectedSession = activeSessionRef.current;
+    setConflictRefreshing(true);
+    setSaveError('');
+    setSaveErrorField(undefined);
+    try {
+      const res = await api.getGraduateResumePreferences(profile.id, localeRef.current);
+      if (prefFetchGenRef.current !== gen || activeSessionRef.current !== expectedSession) return;
+      const serverEffective = resolveEffectiveResumePreferences(res.preferences).effective;
+      savedBaselineRef.current = serverEffective;
+      baselineUpdatedAtRef.current = res.updated_at;
+      setSavedBaseline(serverEffective);
+
+      if (res.status === 'future_version') {
+        clearPrivateReferencesMemory();
+        draftRef.current = serverEffective;
+        setDraft(serverEffective);
+        prefLoadStateRef.current = 'future_version';
+        setPrefLoadState('future_version');
+        saveStateRef.current = 'idle';
+        setSaveState('idle');
+        setConflictResolvedNotice(false);
+        return;
+      }
+
+      // Preserve user's draft untouched on top of the refreshed server baseline
+      prefLoadStateRef.current = res.status;
+      setPrefLoadState(res.status);
+      saveStateRef.current = 'idle';
+      setSaveState('idle');
+      setConflictResolvedNotice(true);
+    } catch {
+      if (prefFetchGenRef.current !== gen || activeSessionRef.current !== expectedSession) return;
+      // Preserve draft and keep conflict banner visible so user can retry safely
+      setSaveError(TRANSLATIONS[localeRef.current].resumeBuilder.prefsLoadErrorTitle);
+    } finally {
+      if (activeSessionRef.current === expectedSession) {
+        setConflictRefreshing(false);
+      }
+    }
+  }, [profile.id, conflictRefreshing, clearPrivateReferencesMemory]);
+
+  // Conflict recovery Option 2: Explicitly load latest server design and discard conflicting draft
+  const handleConflictLoadLatest = useCallback(async () => {
+    if (conflictRefreshing || saveInFlightRef.current) return;
+    clearPrivateReferencesMemory();
+    await loadResumePreferences();
+  }, [conflictRefreshing, clearPrivateReferencesMemory, loadResumePreferences]);
+
   const handleSavePreferences = useCallback(async (): Promise<ResumeSaveOutcome> => {
+    if (prefLoadStateRef.current === 'loading') {
+      return { canNavigate: false, reason: 'loading' };
+    }
+    if (prefLoadStateRef.current === 'error') {
+      return { canNavigate: false, reason: 'load_error' };
+    }
     if (prefLoadStateRef.current === 'future_version') {
       return { canNavigate: false, reason: 'future_version' };
+    }
+    if (saveStateRef.current === 'conflict') {
+      return { canNavigate: false, reason: 'conflict' };
     }
     if (saveInFlightRef.current) {
       return { canNavigate: false, reason: 'save_failed' };
@@ -363,15 +482,22 @@ export function ResumeBuilder({
 
     const expectedSession = activeSessionRef.current;
     const submitted = resolveEffectiveResumePreferences(draftRef.current).effective;
+    const expectedUpdatedAt = baselineUpdatedAtRef.current;
 
     saveInFlightRef.current = true;
+    saveStateRef.current = 'saving';
     setSaveState('saving');
     setSaveError('');
     setSaveErrorField(undefined);
     setNewerEditsNotice(false);
+    setConflictResolvedNotice(false);
 
     try {
-      const res = await api.patchGraduateResumePreferences(profile.id, submitted);
+      const res = await api.patchGraduateResumePreferences(
+        profile.id,
+        submitted,
+        expectedUpdatedAt
+      );
       if (activeSessionRef.current !== expectedSession) {
         return { canNavigate: false, reason: 'session_invalidated' };
       }
@@ -381,17 +507,20 @@ export function ResumeBuilder({
 
       savedBaselineRef.current = recon.nextBaseline;
       draftRef.current = recon.nextDraft;
+      baselineUpdatedAtRef.current = res.updated_at;
       setSavedBaseline(recon.nextBaseline);
       setDraft(recon.nextDraft);
       prefLoadStateRef.current = 'saved';
       setPrefLoadState('saved');
 
       if (recon.hasNewerUnsavedEdits) {
+        saveStateRef.current = 'idle';
         setSaveState('idle');
         setNewerEditsNotice(true);
         return { canNavigate: false, reason: 'newer_edits_remain' };
       }
 
+      saveStateRef.current = 'saved';
       setSaveState('saved');
       setNewerEditsNotice(false);
       return { canNavigate: true, reason: 'saved' };
@@ -400,13 +529,24 @@ export function ResumeBuilder({
         return { canNavigate: false, reason: 'session_invalidated' };
       }
       if (err instanceof ApiError && err.status === 409) {
-        prefLoadStateRef.current = 'future_version';
-        setPrefLoadState('future_version');
-        setSaveState('idle');
-        setSaveError('');
+        if (err.code === 'future_version' || err.field === 'resume_preferences.schema_version') {
+          clearPrivateReferencesMemory();
+          prefLoadStateRef.current = 'future_version';
+          setPrefLoadState('future_version');
+          saveStateRef.current = 'idle';
+          setSaveState('idle');
+          setSaveError('');
+          setSaveErrorField(undefined);
+          return { canNavigate: false, reason: 'future_version' };
+        }
+        // Concurrent update conflict: preserve unsaved draft and require safe reload before saving
+        saveStateRef.current = 'conflict';
+        setSaveState('conflict');
+        setSaveError(localizeErrorMessage(err.message, localeRef.current));
         setSaveErrorField(undefined);
-        return { canNavigate: false, reason: 'future_version' };
+        return { canNavigate: false, reason: 'conflict' };
       }
+      saveStateRef.current = 'error';
       setSaveState('error');
       setSaveError(
         err instanceof ApiError
@@ -420,22 +560,26 @@ export function ResumeBuilder({
         saveInFlightRef.current = false;
       }
     }
-  }, [profile.id]);
+  }, [profile.id, clearPrivateReferencesMemory]);
 
   // Expose live synchronous handle to GraduatePortal for navigation guards
   useEffect(() => {
     if (!builderHandleRef) return;
     builderHandleRef.current = {
       hasUnsavedChanges: () => {
-        if (
-          prefLoadStateRef.current === 'loading' ||
-          prefLoadStateRef.current === 'future_version'
-        ) {
+        if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) {
           return false;
         }
         const liveDraft = resolveEffectiveResumePreferences(draftRef.current).effective;
         const liveBase = resolveEffectiveResumePreferences(savedBaselineRef.current).effective;
         return !areResumePreferencesEqual(liveDraft, liveBase);
+      },
+      canSavePreferences: () => {
+        return (
+          isPreferenceEditableLoadState(prefLoadStateRef.current) &&
+          saveStateRef.current !== 'conflict' &&
+          !saveInFlightRef.current
+        );
       },
       savePreferences: handleSavePreferences,
       discardChanges: handleDiscardChanges,
@@ -575,14 +719,13 @@ export function ResumeBuilder({
         </div>
       </div>
 
-      {/* Template Selector (Disabled only when stored preferences are future-version read-only) */}
-      <div className={prefLoadState === 'future_version' ? 'pointer-events-none opacity-65' : ''}>
-        <ResumeTemplateSelector
-          selectedTemplate={effectivePrefs.template_id}
-          onSelectTemplate={handleSelectTemplate}
-          locale={locale}
-        />
-      </div>
+      {/* Template Selector (Disabled via real disabled attributes while loading, errored, or future-version) */}
+      <ResumeTemplateSelector
+        selectedTemplate={effectivePrefs.template_id}
+        onSelectTemplate={handleSelectTemplate}
+        locale={locale}
+        disabled={!isPreferenceEditableLoadState(prefLoadState)}
+      />
 
       {/* Print-only bilingual safeguard when native print (Ctrl+P) is invoked before complete load */}
       {!isCompleteReady && (
@@ -613,6 +756,8 @@ export function ResumeBuilder({
           saveError={saveError}
           saveErrorField={saveErrorField}
           newerEditsNotice={newerEditsNotice}
+          conflictRefreshing={conflictRefreshing}
+          conflictResolvedNotice={conflictResolvedNotice}
           refSessionConfirmed={refSessionConfirmed}
           refLoadState={refLoadState}
           refLoadError={refLoadError}
@@ -620,13 +765,21 @@ export function ResumeBuilder({
           excludedRefCount={referenceProjection.excludedCount}
           onUpdateDraft={updateDraft}
           onSelectReferenceMode={handleSelectReferenceMode}
-          onOpenRefConfirmModal={() => setRefConfirmModalOpen(true)}
+          onOpenRefConfirmModal={() => {
+            if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
+            setRefConfirmModalOpen(true);
+          }}
           onRetryReferences={() => void loadPrivateReferences()}
           onResetSectionOrder={handleResetSectionOrder}
-          onRequestResetDefaults={() => setResetModalOpen(true)}
+          onRequestResetDefaults={() => {
+            if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
+            setResetModalOpen(true);
+          }}
           onSave={() => void handleSavePreferences()}
           onDiscard={handleDiscardChanges}
           onRetryLoadPrefs={() => void loadResumePreferences()}
+          onConflictRefreshKeepDraft={() => void handleConflictRefreshKeepDraft()}
+          onConflictLoadLatest={() => void handleConflictLoadLatest()}
         />
 
         <div className="min-w-0 space-y-4">

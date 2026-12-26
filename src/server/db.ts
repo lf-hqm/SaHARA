@@ -6,7 +6,10 @@ import type {
   ProfessionalReferenceEntry,
   ResumePreferences,
 } from '../shared/profileContracts.ts';
-import { createEmptyExtendedProfileFields } from '../shared/profileFoundation.ts';
+import {
+  createEmptyExtendedProfileFields,
+  inspectStoredResumePreferences,
+} from '../shared/profileFoundation.ts';
 import type {
   Company,
   DatabaseHealthStatus,
@@ -981,6 +984,32 @@ export const EMPLOYER_DEMAND_COLUMNS =
 export const GRADUATE_PRIVATE_PROFILE_COLUMNS =
   'graduate_id,user_id,professional_references,profile_photo_path,resume_preferences,updated_at';
 
+/**
+ * Minimal PostgREST projection for owner-only resume design preferences (SEC-5E-002).
+ * Deliberately excludes `professional_references` and `profile_photo_path` so preference
+ * reads and writes never retrieve unrelated sensitive private columns from the database.
+ */
+export const GRADUATE_RESUME_PREFERENCES_COLUMNS =
+  'graduate_id,user_id,resume_preferences,updated_at';
+
+export interface GraduateResumePreferencesRecord {
+  graduate_id: string;
+  user_id: string;
+  resume_preferences: ResumePreferences | Record<string, unknown> | null;
+  updated_at: string;
+}
+
+export type SaveResumePreferencesOutcome =
+  | { outcome: 'saved'; record: GraduateResumePreferencesRecord }
+  | { outcome: 'conflict_future_version'; record: GraduateResumePreferencesRecord }
+  | { outcome: 'conflict_concurrent'; record: GraduateResumePreferencesRecord | null }
+  | { outcome: 'not_found' };
+
+export interface SaveResumePreferencesOptions {
+  expectedUpdatedAt?: string | null;
+  hasExpectedUpdatedAt?: boolean;
+}
+
 export interface GraduateExtendedRecord extends Required<ExtendedGraduateProfileFields> {
   id: string;
   user_id: string;
@@ -989,6 +1018,37 @@ export interface GraduateExtendedRecord extends Required<ExtendedGraduateProfile
 
 function cloneJson<T>(value: T): T {
   return JSON.parse(JSON.stringify(value)) as T;
+}
+
+let lastPrivateProfileTimestampMs = 0;
+
+/**
+ * Produces a strictly monotonic ISO timestamp for `graduate_private_profiles.updated_at`
+ * so consecutive updates within the same millisecond still advance `updated_at` cleanly
+ * for conditional optimistic-concurrency checks.
+ */
+function nextMonotonicPrivateTimestamp(
+  requestedIso: string,
+  previousIso?: string | null
+): string {
+  const reqMs = Date.parse(requestedIso);
+  let nextMs = Number.isFinite(reqMs) ? reqMs : Date.now();
+  if (previousIso) {
+    const prevMs = Date.parse(previousIso);
+    if (Number.isFinite(prevMs) && nextMs <= prevMs) {
+      nextMs = prevMs + 1;
+    }
+  }
+  if (nextMs <= lastPrivateProfileTimestampMs) {
+    nextMs = lastPrivateProfileTimestampMs + 1;
+  }
+  lastPrivateProfileTimestampMs = nextMs;
+  const candidate = new Date(nextMs).toISOString();
+  if (previousIso && candidate === previousIso) {
+    lastPrivateProfileTimestampMs = nextMs + 1;
+    return new Date(lastPrivateProfileTimestampMs).toISOString();
+  }
+  return candidate;
 }
 
 export const db = {
@@ -1363,6 +1423,42 @@ export const db = {
   },
 
   /**
+   * Minimal owner-scoped reader for `graduate_private_profiles` resume preferences (SEC-5E-002).
+   * Selects ONLY `graduate_id,user_id,resume_preferences,updated_at` — never retrieves
+   * `professional_references` or `profile_photo_path`. Never creates a missing row on read.
+   */
+  async findResumePreferencesByOwner(
+    graduateId: string,
+    userId: string
+  ): Promise<GraduateResumePreferencesRecord | null> {
+    if (!graduateId || !userId) return null;
+    const active = resolveActiveStorageMode();
+    if (active.mode === 'supabase') {
+      const rows = await supabaseFetch<GraduateResumePreferencesRecord[]>(
+        'graduate_private_profiles',
+        {
+          query: `graduate_id=eq.${encodeURIComponent(graduateId)}&user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_RESUME_PREFERENCES_COLUMNS}&limit=1`,
+        }
+      );
+      return rows[0] || null;
+    }
+    const ownerProfile = active.store.graduates.find(
+      (g) => g.id === graduateId && g.user_id === userId
+    );
+    if (!ownerProfile) return null;
+    const found = active.store.privateProfiles.find(
+      (p) => p.graduate_id === graduateId && p.user_id === userId
+    );
+    if (!found) return null;
+    return {
+      graduate_id: found.graduate_id,
+      user_id: found.user_id,
+      resume_preferences: cloneJson(found.resume_preferences),
+      updated_at: found.updated_at,
+    };
+  },
+
+  /**
    * Owner-scoped persistence for `graduate_private_profiles.professional_references`.
    * - If a private row already exists, updates ONLY `professional_references` and `updated_at`
    *   via owner-scoped PATCH (`graduate_id` + `user_id`), preserving `profile_photo_path` and
@@ -1380,12 +1476,13 @@ export const db = {
   ): Promise<GraduatePrivateProfile | null> {
     if (!graduateId || !userId) return null;
     const active = resolveActiveStorageMode();
+    const effectiveUpdatedAt = nextMonotonicPrivateTimestamp(updatedAt);
 
     if (active.mode === 'supabase') {
       const patchQuery = `graduate_id=eq.${encodeURIComponent(graduateId)}&user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_PRIVATE_PROFILE_COLUMNS}`;
       const patchBody = {
         professional_references: references,
-        updated_at: updatedAt,
+        updated_at: effectiveUpdatedAt,
       };
 
       // 1. Update existing owner-scoped row without touching photo path or resume preferences
@@ -1413,7 +1510,7 @@ export const db = {
               graduate_id: graduateId,
               user_id: userId,
               professional_references: references,
-              updated_at: updatedAt,
+              updated_at: effectiveUpdatedAt,
             },
             prefer: 'return=representation',
           }
@@ -1446,10 +1543,11 @@ export const db = {
       (p) => p.graduate_id === graduateId && p.user_id === userId
     );
     if (existingIdx >= 0) {
+      const prevTs = active.store.privateProfiles[existingIdx].updated_at;
       active.store.privateProfiles[existingIdx] = {
         ...active.store.privateProfiles[existingIdx],
         professional_references: cloneJson(references),
-        updated_at: updatedAt,
+        updated_at: nextMonotonicPrivateTimestamp(updatedAt, prevTs),
       };
       return cloneJson(active.store.privateProfiles[existingIdx]);
     }
@@ -1462,114 +1560,249 @@ export const db = {
       // Mirrors PostgreSQL `'{}'::jsonb` default so saving references alone does not
       // falsely mark resume_preferences as explicitly customised.
       resume_preferences: {} as unknown as ResumePreferences,
-      updated_at: updatedAt,
+      updated_at: effectiveUpdatedAt,
     };
     active.store.privateProfiles.push(created);
     return cloneJson(created);
   },
 
   /**
-   * Owner-scoped persistence for `graduate_private_profiles.resume_preferences`.
-   * - If a private row already exists, updates ONLY `resume_preferences` and `updated_at`
-   *   via owner-scoped PATCH (`graduate_id` + `user_id`), preserving `professional_references`
-   *   and `profile_photo_path`.
-   * - If no private row exists yet, inserts a new row with server-derived ownership keys so
-   *   database defaults populate `professional_references` and `profile_photo_path`.
-   * - If a concurrent insert triggers a uniqueness conflict (409/23505), safely retries ONLY
-   *   the owner-scoped PATCH without overwriting unrelated private fields.
+   * Conditional, minimal-projection, owner-scoped persistence for
+   * `graduate_private_profiles.resume_preferences` (DATA-5E-002 & SEC-5E-002).
+   * - Selects ONLY `GRADUATE_RESUME_PREFERENCES_COLUMNS` on every read/write.
+   * - Enforces optimistic concurrency using `updated_at=eq.<observed>` on PATCH so
+   *   concurrent writers (including an intervening future-version upgrade or second
+   *   browser tab) cannot silently overwrite each other.
+   * - Re-reads and inspects stored `schema_version` on zero-row conditional PATCH or
+   *   duplicate insert (`23505`) rather than unconditionally overwriting.
+   * - Note: `updated_at` is shared across `graduate_private_profiles`, so a concurrent
+   *   update to `professional_references` conservatively triggers `conflict_concurrent`.
    */
   async saveResumePreferencesByOwner(
     graduateId: string,
     userId: string,
     preferences: ResumePreferences,
-    updatedAt: string
-  ): Promise<GraduatePrivateProfile | null> {
-    if (!graduateId || !userId) return null;
+    updatedAt: string,
+    options: SaveResumePreferencesOptions = {}
+  ): Promise<SaveResumePreferencesOutcome> {
+    if (!graduateId || !userId) return { outcome: 'not_found' };
     const active = resolveActiveStorageMode();
+    const hasExpected = options.hasExpectedUpdatedAt === true;
+    const expectedUpdatedAt = options.expectedUpdatedAt ?? null;
+
+    const classifyConflict = (
+      row: GraduateResumePreferencesRecord | null
+    ): SaveResumePreferencesOutcome => {
+      if (row) {
+        const inspected = inspectStoredResumePreferences(
+          row.resume_preferences,
+          preferences.language
+        );
+        if (inspected.status === 'future_version') {
+          return { outcome: 'conflict_future_version', record: row };
+        }
+      }
+      return { outcome: 'conflict_concurrent', record: row };
+    };
 
     if (active.mode === 'supabase') {
-      const patchQuery = `graduate_id=eq.${encodeURIComponent(graduateId)}&user_id=eq.${encodeURIComponent(userId)}&select=${GRADUATE_PRIVATE_PROFILE_COLUMNS}`;
-      const patchBody = {
-        resume_preferences: preferences,
-        updated_at: updatedAt,
+      const encGrad = encodeURIComponent(graduateId);
+      const encUser = encodeURIComponent(userId);
+
+      const conditionalPatch = async (
+        observedUpdatedAt: string
+      ): Promise<GraduateResumePreferencesRecord | null> => {
+        const nextTs = nextMonotonicPrivateTimestamp(updatedAt, observedUpdatedAt);
+        const patched = await supabaseFetch<GraduateResumePreferencesRecord[]>(
+          'graduate_private_profiles',
+          {
+            method: 'PATCH',
+            query: `graduate_id=eq.${encGrad}&user_id=eq.${encUser}&updated_at=eq.${encodeURIComponent(
+              observedUpdatedAt
+            )}&select=${GRADUATE_RESUME_PREFERENCES_COLUMNS}`,
+            body: {
+              resume_preferences: preferences,
+              updated_at: nextTs,
+            },
+            prefer: 'return=representation',
+          }
+        );
+        return patched[0] || null;
       };
 
-      // 1. Update existing owner-scoped row without touching references or photo path
-      const patched = await supabaseFetch<GraduatePrivateProfile[]>(
-        'graduate_private_profiles',
-        {
-          method: 'PATCH',
-          query: patchQuery,
-          body: patchBody,
-          prefer: 'return=representation',
-        }
-      );
-      if (patched[0]) {
-        return patched[0];
-      }
-
-      // 2. Insert new private row when absent (never uses unrestricted upsert)
-      try {
-        const inserted = await supabaseFetch<GraduatePrivateProfile[]>(
+      const insertNewRow = async (): Promise<GraduateResumePreferencesRecord | null> => {
+        const nextTs = nextMonotonicPrivateTimestamp(updatedAt);
+        const inserted = await supabaseFetch<GraduateResumePreferencesRecord[]>(
           'graduate_private_profiles',
           {
             method: 'POST',
-            query: `select=${GRADUATE_PRIVATE_PROFILE_COLUMNS}`,
+            query: `select=${GRADUATE_RESUME_PREFERENCES_COLUMNS}`,
             body: {
               graduate_id: graduateId,
               user_id: userId,
               resume_preferences: preferences,
-              updated_at: updatedAt,
+              updated_at: nextTs,
             },
             prefer: 'return=representation',
           }
         );
         return inserted[0] || null;
-      } catch (err) {
-        // 3. Handle concurrent insert conflict (23505) safely by retrying owner-scoped PATCH
-        if (err instanceof DuplicateRecordError) {
-          const retried = await supabaseFetch<GraduatePrivateProfile[]>(
-            'graduate_private_profiles',
-            {
-              method: 'PATCH',
-              query: patchQuery,
-              body: patchBody,
-              prefer: 'return=representation',
+      };
+
+      // Case A: Caller supplied explicit optimistic-concurrency baseline (`expected_updated_at`)
+      if (hasExpected) {
+        if (expectedUpdatedAt === null) {
+          // Caller observed no private profile row existed
+          const existing = await db.findResumePreferencesByOwner(graduateId, userId);
+          if (existing) {
+            return classifyConflict(existing);
+          }
+          try {
+            const created = await insertNewRow();
+            return created ? { outcome: 'saved', record: created } : { outcome: 'not_found' };
+          } catch (err) {
+            if (err instanceof DuplicateRecordError) {
+              const concurrentRow = await db.findResumePreferencesByOwner(graduateId, userId);
+              return classifyConflict(concurrentRow);
             }
+            throw err;
+          }
+        }
+
+        // Caller observed an existing private profile row at `expectedUpdatedAt`
+        const existing = await db.findResumePreferencesByOwner(graduateId, userId);
+        if (!existing) {
+          return { outcome: 'conflict_concurrent', record: null };
+        }
+        const inspectedExisting = inspectStoredResumePreferences(
+          existing.resume_preferences,
+          preferences.language
+        );
+        if (inspectedExisting.status === 'future_version') {
+          return { outcome: 'conflict_future_version', record: existing };
+        }
+        if (existing.updated_at !== expectedUpdatedAt) {
+          return { outcome: 'conflict_concurrent', record: existing };
+        }
+
+        const updated = await conditionalPatch(expectedUpdatedAt);
+        if (updated) {
+          return { outcome: 'saved', record: updated };
+        }
+        // Conditional PATCH matched 0 rows because an intervening write changed `updated_at`
+        const latest = await db.findResumePreferencesByOwner(graduateId, userId);
+        return classifyConflict(latest);
+      }
+
+      // Case B: Direct API caller omitted `expected_updated_at` — still enforce server-side
+      // conditional PATCH against the observed `updated_at` and safe 23505 inspection so a
+      // racing future-version or saved-v1 write is never silently overwritten.
+      const existing = await db.findResumePreferencesByOwner(graduateId, userId);
+      if (existing) {
+        const inspectedExisting = inspectStoredResumePreferences(
+          existing.resume_preferences,
+          preferences.language
+        );
+        if (inspectedExisting.status === 'future_version') {
+          return { outcome: 'conflict_future_version', record: existing };
+        }
+        const updated = await conditionalPatch(existing.updated_at);
+        if (updated) {
+          return { outcome: 'saved', record: updated };
+        }
+        const latest = await db.findResumePreferencesByOwner(graduateId, userId);
+        return classifyConflict(latest);
+      }
+
+      try {
+        const created = await insertNewRow();
+        return created ? { outcome: 'saved', record: created } : { outcome: 'not_found' };
+      } catch (err) {
+        if (err instanceof DuplicateRecordError) {
+          const concurrentRow = await db.findResumePreferencesByOwner(graduateId, userId);
+          if (!concurrentRow) {
+            return { outcome: 'conflict_concurrent', record: null };
+          }
+          const inspectedConcurrent = inspectStoredResumePreferences(
+            concurrentRow.resume_preferences,
+            preferences.language
           );
-          return retried[0] || null;
+          if (inspectedConcurrent.status === 'future_version') {
+            return { outcome: 'conflict_future_version', record: concurrentRow };
+          }
+          if (inspectedConcurrent.status === 'saved') {
+            return { outcome: 'conflict_concurrent', record: concurrentRow };
+          }
+          // Concurrent row was created for sibling fields (e.g. photo/references) without
+          // complete saved v1 preferences — apply a conditional PATCH bound to its updated_at.
+          const updated = await conditionalPatch(concurrentRow.updated_at);
+          if (updated) {
+            return { outcome: 'saved', record: updated };
+          }
+          const latest = await db.findResumePreferencesByOwner(graduateId, userId);
+          return classifyConflict(latest);
         }
         throw err;
       }
     }
 
+    // Isolated Demo / in-memory mode (exact semantic parity with Supabase mode)
     const ownerProfile = active.store.graduates.find(
       (g) => g.id === graduateId && g.user_id === userId
     );
-    if (!ownerProfile) return null;
+    if (!ownerProfile) return { outcome: 'not_found' };
+
+    const projectRecord = (p: GraduatePrivateProfile): GraduateResumePreferencesRecord => ({
+      graduate_id: p.graduate_id,
+      user_id: p.user_id,
+      resume_preferences: cloneJson(p.resume_preferences),
+      updated_at: p.updated_at,
+    });
 
     const existingIdx = active.store.privateProfiles.findIndex(
       (p) => p.graduate_id === graduateId && p.user_id === userId
     );
     if (existingIdx >= 0) {
+      const existing = active.store.privateProfiles[existingIdx];
+      const inspectedExisting = inspectStoredResumePreferences(
+        existing.resume_preferences,
+        preferences.language
+      );
+      if (inspectedExisting.status === 'future_version') {
+        return { outcome: 'conflict_future_version', record: projectRecord(existing) };
+      }
+      if (hasExpected) {
+        if (expectedUpdatedAt === null || existing.updated_at !== expectedUpdatedAt) {
+          return { outcome: 'conflict_concurrent', record: projectRecord(existing) };
+        }
+      }
+      const nextTs = nextMonotonicPrivateTimestamp(updatedAt, existing.updated_at);
       active.store.privateProfiles[existingIdx] = {
-        ...active.store.privateProfiles[existingIdx],
+        ...existing,
         resume_preferences: cloneJson(preferences),
-        updated_at: updatedAt,
+        updated_at: nextTs,
       };
-      return cloneJson(active.store.privateProfiles[existingIdx]);
+      return {
+        outcome: 'saved',
+        record: projectRecord(active.store.privateProfiles[existingIdx]),
+      };
     }
 
+    if (hasExpected && expectedUpdatedAt !== null) {
+      return { outcome: 'conflict_concurrent', record: null };
+    }
+
+    const nextTs = nextMonotonicPrivateTimestamp(updatedAt);
     const created: GraduatePrivateProfile = {
       graduate_id: graduateId,
       user_id: userId,
       professional_references: [],
       profile_photo_path: null,
       resume_preferences: cloneJson(preferences),
-      updated_at: updatedAt,
+      updated_at: nextTs,
     };
     active.store.privateProfiles.push(created);
-    return cloneJson(created);
+    return { outcome: 'saved', record: projectRecord(created) };
   },
 
   // ---- COMPANIES ----

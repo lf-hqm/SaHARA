@@ -54,12 +54,20 @@ export class ApiError extends Error {
   status: number;
   details?: string[];
   field?: string;
-  constructor(message: string, status: number, details?: string[], field?: string) {
+  code?: string;
+  constructor(
+    message: string,
+    status: number,
+    details?: string[],
+    field?: string,
+    code?: string
+  ) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.details = details;
     this.field = field;
+    this.code = code;
   }
 }
 
@@ -109,7 +117,14 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
       typeof (data as { field?: unknown }).field === 'string'
         ? (data as { field: string }).field
         : undefined;
-    throw new ApiError(message, res.status, details, field);
+    const code =
+      typeof data === 'object' &&
+      data &&
+      'code' in data &&
+      typeof (data as { code?: unknown }).code === 'string'
+        ? (data as { code: string }).code
+        : undefined;
+    throw new ApiError(message, res.status, details, field, code);
   }
 
   return data as T;
@@ -296,13 +311,21 @@ export const api = {
 
   async patchGraduateResumePreferences(
     id: string,
-    preferences: ResumePreferences
+    preferences: ResumePreferences,
+    expectedUpdatedAt?: string | null
   ): Promise<ResumePreferencesResponse> {
+    const payload: {
+      preferences: ResumePreferences;
+      expected_updated_at?: string | null;
+    } = { preferences };
+    if (expectedUpdatedAt !== undefined) {
+      payload.expected_updated_at = expectedUpdatedAt;
+    }
     const res = await request<unknown>(
       `/api/graduates/${encodeURIComponent(id)}/resume-preferences`,
       {
         method: 'PATCH',
-        body: JSON.stringify({ preferences }),
+        body: JSON.stringify(payload),
       }
     );
     const validated = validateResumePreferencesApiEnvelope(res, preferences.language);

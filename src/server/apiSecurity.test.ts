@@ -873,6 +873,8 @@ interface MockPostgrestState {
   failProfileInsert: boolean;
   failUserInsert: boolean;
   simulatePrivateInsertConflictOnce: boolean;
+  simulatePrivateInsertConflictFutureVersionOnce: boolean;
+  onBeforePrivatePatch: ((rows: any[], query: URLSearchParams) => void) | null;
   missingTables: Set<string>;
   rejectAuth: boolean;
   denyPermissions42501: boolean;
@@ -898,6 +900,8 @@ async function startMockPostgrestServer(): Promise<{
     failProfileInsert: false,
     failUserInsert: false,
     simulatePrivateInsertConflictOnce: false,
+    simulatePrivateInsertConflictFutureVersionOnce: false,
+    onBeforePrivatePatch: null,
     missingTables: new Set<string>(),
     rejectAuth: false,
     denyPermissions42501: false,
@@ -1007,6 +1011,31 @@ async function startMockPostgrestServer(): Promise<{
         res.end(JSON.stringify({ code: '23505', message: 'duplicate key' }));
         return;
       }
+      if (
+        path === 'graduate_private_profiles' &&
+        state.simulatePrivateInsertConflictFutureVersionOnce
+      ) {
+        state.simulatePrivateInsertConflictFutureVersionOnce = false;
+        if (!rows.some((r) => r.graduate_id === body.graduate_id)) {
+          rows.push({
+            graduate_id: body.graduate_id,
+            user_id: body.user_id,
+            professional_references: [],
+            profile_photo_path: null,
+            resume_preferences: {
+              schema_version: 2,
+              template_id: 'stem_technical',
+              concurrent_v2_sentinel: 'preserve_on_23505',
+            },
+            updated_at: '2026-12-30T14:00:00.000Z',
+          });
+        }
+        res.writeHead(409, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({ code: '23505', message: 'duplicate key value violates unique constraint' })
+        );
+        return;
+      }
       if (path === 'graduate_private_profiles' && state.simulatePrivateInsertConflictOnce) {
         state.simulatePrivateInsertConflictOnce = false;
         // Simulate a concurrent writer creating the private row with photo & resume_preferences first
@@ -1038,6 +1067,11 @@ async function startMockPostgrestServer(): Promise<{
 
     if (method === 'PATCH') {
       const body = await readJsonBody(req);
+      if (path === 'graduate_private_profiles' && state.onBeforePrivatePatch) {
+        const hook = state.onBeforePrivatePatch;
+        state.onBeforePrivatePatch = null;
+        hook(rows, parsedUrl.searchParams);
+      }
       const eqFilters: Array<[string, string]> = [];
       for (const [k, v] of parsedUrl.searchParams.entries()) {
         if (k === 'select' || k === 'order' || k === 'limit' || k === 'on_conflict') continue;
@@ -5500,12 +5534,29 @@ test('31. Step 5E (Categories C & D): Owner-only /resume-preferences API, mocked
     assert.equal(hugeBody.status, 413);
     assert.equal(mock.state.tables.graduate_private_profiles.length, 0);
 
-    // 5. Concurrent first-save 23505 insert conflict retries via owner-scoped PATCH and succeeds
+    // 5. Concurrent first-save 23505 insert conflict where another writer already saved v1 preferences
+    // must NOT silently overwrite — returns 409 concurrent_update; reloading and saving with expected_updated_at succeeds
     mock.state.simulatePrivateInsertConflictOnce = true;
-    const firstSave = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+    const conflictedFirstSave = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
       method: 'PATCH',
       token: tokenA,
       body: { preferences: validCustom },
+    });
+    assert.equal(conflictedFirstSave.status, 409);
+    assert.equal(conflictedFirstSave.json.code, 'concurrent_update');
+    assert.equal(mock.state.tables.graduate_private_profiles.length, 1);
+
+    const reloadAfterConflict = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      token: tokenA,
+    });
+    assert.equal(reloadAfterConflict.status, 200);
+    const firstSave = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        preferences: validCustom,
+        expected_updated_at: reloadAfterConflict.json.updated_at,
+      },
     });
     assert.equal(firstSave.status, 200);
     assert.equal(firstSave.headers.get('cache-control'), 'no-store');
@@ -5731,6 +5782,349 @@ test('32. Step 5E (Category I): Demo workspace resume preferences persistence, R
     resetAllRateLimits();
   }
 });
+
+test('33. Step 5E.1 (SEC-5E-002 & DATA-5E-002): Minimal preference DB projections, optimistic concurrency 409 conflict_concurrent, and TOCTOU / 23505 future-version protection', async () => {
+  const mock = await startMockPostgrestServer();
+  process.env.SUPABASE_URL = mock.url;
+  process.env.SUPABASE_SECRET_KEY = 'sb_secret_test_5e1_key';
+  delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+
+  const { createCanonicalDefaultPreferences } = await import('../shared/resumeTemplateDefaults.ts');
+  const { GRADUATE_RESUME_PREFERENCES_COLUMNS } = await import('./db.ts');
+
+  try {
+    // Register Graduate A (main concurrency + projection subject)
+    const regA = await apiRequest('/api/auth/register', {
+      method: 'POST',
+      body: {
+        full_name: 'Aiman Concurrency 5E1',
+        email: 'aiman.5e1@example.my',
+        password: 'Password123!',
+        account_consent: true,
+      },
+    });
+    assert.equal(regA.status, 201);
+    const tokenA = regA.json.token as string;
+    const gradAId = regA.json.profile.id as string;
+    const userAId = regA.json.user.id as string;
+
+    // 1. SEC-5E-002: Verify minimal PostgREST projection on GET, initial POST, and conditional PATCH
+    mock.state.requestLog.length = 0;
+
+    const get0 = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      token: tokenA,
+    });
+    assert.equal(get0.status, 200);
+    assert.equal(get0.json.status, 'default');
+    assert.equal(get0.json.updated_at, null);
+    assert.equal('user_id' in get0.json, false);
+    assert.equal('professional_references' in get0.json, false);
+    assert.equal('profile_photo_path' in get0.json, false);
+
+    const designA = {
+      ...createCanonicalDefaultPreferences('modern', 'en'),
+      color_theme: 'forest_emerald',
+      page_size: 'Letter',
+    };
+    const saveA1 = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: designA, expected_updated_at: null },
+    });
+    assert.equal(saveA1.status, 200);
+    assert.equal(saveA1.json.status, 'saved');
+    assert.ok(typeof saveA1.json.updated_at === 'string');
+    const ts1 = saveA1.json.updated_at as string;
+
+    // Seed sibling private columns to verify preference endpoints never retrieve or disturb them
+    mock.state.tables.graduate_private_profiles[0].profile_photo_path =
+      'graduates/grad-a/SEC_5E_002_PHOTO.webp';
+    mock.state.tables.graduate_private_profiles[0].professional_references = [
+      {
+        id: 'ref-sec-5e2',
+        name: 'SECRET_REFEREE_5E2',
+        position: 'Director',
+        organisation: 'UMS',
+        relationship: 'Mentor',
+        email: 'secret.ref5e2@example.invalid',
+        phone: '088-0000222',
+        consent_attested: true,
+      },
+    ];
+
+    const designA2 = {
+      ...createCanonicalDefaultPreferences('classic', 'bm'),
+      spacing: 'compact',
+    };
+    const saveA2 = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: designA2, expected_updated_at: ts1 },
+    });
+    assert.equal(saveA2.status, 200);
+    assert.equal(saveA2.json.preferences.template_id, 'classic');
+    assert.equal(saveA2.json.preferences.color_theme, 'classic_slate');
+    const ts2 = saveA2.json.updated_at as string;
+    assert.notEqual(ts2, ts1);
+
+    // Inspect EVERY PostgREST query against graduate_private_profiles during those calls
+    const privateLogs = mock.state.requestLog.filter(
+      (entry) => entry.path === 'graduate_private_profiles'
+    );
+    assert.ok(privateLogs.length >= 4, 'Expected GET, POST, and conditional PATCH queries');
+    for (const entry of privateLogs) {
+      const qs = new URLSearchParams(entry.search);
+      assert.equal(
+        qs.get('select'),
+        GRADUATE_RESUME_PREFERENCES_COLUMNS,
+        `Unexpected select projection on ${entry.method} ${entry.search}`
+      );
+      assert.equal(entry.search.includes('professional_references'), false);
+      assert.equal(entry.search.includes('profile_photo_path'), false);
+      if (entry.method === 'GET' || entry.method === 'PATCH') {
+        assert.equal(qs.get('graduate_id'), `eq.${gradAId}`);
+        assert.equal(qs.get('user_id'), `eq.${userAId}`);
+      }
+      if (entry.method === 'PATCH') {
+        assert.equal(qs.get('updated_at'), `eq.${ts1}`);
+      }
+    }
+    // Sibling columns remain completely preserved
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].profile_photo_path,
+      'graduates/grad-a/SEC_5E_002_PHOTO.webp'
+    );
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].professional_references[0].name,
+      'SECRET_REFEREE_5E2'
+    );
+
+    // 2. DATA-5E-002 (8C): Concurrent Session B stale save returns 409 concurrent_update (NOT future_version) and preserves Session A's data
+    const designB = {
+      ...createCanonicalDefaultPreferences('creative', 'en'),
+      color_theme: 'royal_blue',
+    };
+    const staleSaveB = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: designB, expected_updated_at: ts1 },
+    });
+    assert.equal(staleSaveB.status, 409);
+    assert.equal(staleSaveB.json.code, 'concurrent_update');
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].resume_preferences.template_id,
+      'classic'
+    );
+
+    // Malformed expected_updated_at rejected with 400
+    const badExpected = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: designB, expected_updated_at: 'not-a-valid-date' },
+    });
+    assert.equal(badExpected.status, 400);
+    assert.equal(badExpected.json.field, 'expected_updated_at');
+
+    // Reloading latest ts2 allows Session B to save cleanly
+    const getLatestB = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      token: tokenA,
+    });
+    assert.equal(getLatestB.status, 200);
+    assert.equal(getLatestB.json.updated_at, ts2);
+    const saveBAfterReload = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: designB, expected_updated_at: ts2 },
+    });
+    assert.equal(saveBAfterReload.status, 200);
+    assert.equal(saveBAfterReload.json.preferences.template_id, 'creative');
+    const ts3 = saveBAfterReload.json.updated_at as string;
+
+    // Intervening /references update advances shared row updated_at -> stale preference save conservatively returns 409 concurrent_update
+    const refSave = await apiRequest(`/api/graduates/${gradAId}/references`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: {
+        professional_references: [
+          {
+            id: 'ref-sec-5e2',
+            name: 'SECRET_REFEREE_5E2_UPDATED',
+            position: 'Director',
+            organisation: 'UMS',
+            relationship: 'Mentor',
+            email: 'secret.ref5e2@example.invalid',
+            phone: '088-0000222',
+            consent_attested: true,
+          },
+        ],
+      },
+    });
+    assert.equal(refSave.status, 200);
+    const staleAfterRefs = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: designA, expected_updated_at: ts3 },
+    });
+    assert.equal(staleAfterRefs.status, 409);
+    assert.equal(staleAfterRefs.json.code, 'concurrent_update');
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].resume_preferences.template_id,
+      'creative'
+    );
+
+    // 3. DATA-5E-002 (8D Case 1): Future-version upgrade racing BETWEEN GET and conditional PATCH!
+    const getBeforeRace = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      token: tokenA,
+    });
+    assert.equal(getBeforeRace.status, 200);
+    const tsBeforeRace = getBeforeRace.json.updated_at as string;
+
+    mock.state.onBeforePrivatePatch = (rows) => {
+      const target = rows.find((r) => r.graduate_id === gradAId);
+      if (target) {
+        target.resume_preferences = {
+          schema_version: 2,
+          template_id: 'stem_technical',
+          future_toctou_sentinel: 'intact_v2_record',
+        };
+        target.updated_at = '2026-12-31T23:59:59.000Z';
+      }
+    };
+
+    const racedSave = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
+      method: 'PATCH',
+      token: tokenA,
+      body: { preferences: designA, expected_updated_at: tsBeforeRace },
+    });
+    assert.equal(racedSave.status, 409);
+    assert.equal(racedSave.json.code, 'future_version');
+    assert.equal(racedSave.json.field, 'resume_preferences.schema_version');
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].resume_preferences.schema_version,
+      2
+    );
+    assert.equal(
+      mock.state.tables.graduate_private_profiles[0].resume_preferences.future_toctou_sentinel,
+      'intact_v2_record'
+    );
+
+    // 4. DATA-5E-002 (8D Case 2): Concurrent 23505 insert containing schema_version: 2 (both with and without expected_updated_at)
+    for (const includeExpectedNull of [true, false]) {
+      const regFresh = await apiRequest('/api/auth/register', {
+        method: 'POST',
+        body: {
+          full_name: `Fresh Race ${includeExpectedNull ? 'WithExpected' : 'NoExpected'}`,
+          email: `fresh.race.${includeExpectedNull ? 'a' : 'b'}@example.my`,
+          password: 'Password123!',
+          account_consent: true,
+        },
+      });
+      assert.equal(regFresh.status, 201);
+      const freshToken = regFresh.json.token as string;
+      const freshGradId = regFresh.json.profile.id as string;
+
+      mock.state.simulatePrivateInsertConflictFutureVersionOnce = true;
+      const bodyPayload: Record<string, unknown> = { preferences: designA };
+      if (includeExpectedNull) {
+        bodyPayload.expected_updated_at = null;
+      }
+      const raced23505 = await apiRequest(`/api/graduates/${freshGradId}/resume-preferences`, {
+        method: 'PATCH',
+        token: freshToken,
+        body: bodyPayload,
+      });
+      assert.equal(raced23505.status, 409);
+      assert.equal(raced23505.json.code, 'future_version');
+      assert.equal(raced23505.json.field, 'resume_preferences.schema_version');
+      const storedRow = mock.state.tables.graduate_private_profiles.find(
+        (r) => r.graduate_id === freshGradId
+      );
+      assert.ok(storedRow);
+      assert.equal(storedRow.resume_preferences.schema_version, 2);
+      assert.equal(storedRow.resume_preferences.concurrent_v2_sentinel, 'preserve_on_23505');
+    }
+  } finally {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SECRET_KEY;
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('34. Step 5E.1 (DATA-5E-002): Demo workspace optimistic concurrency conflict detection and safe reload parity', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const { createCanonicalDefaultPreferences } = await import('../shared/resumeTemplateDefaults.ts');
+
+  try {
+    const demo = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(demo.status, 200);
+    const token = demo.json.token as string;
+    const gradId = demo.json.profile.id as string;
+
+    // Tab A and Tab B both load initial baseline (no private row -> updated_at = null)
+    const tabAInit = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, { token });
+    const tabBInit = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, { token });
+    assert.equal(tabAInit.status, 200);
+    assert.equal(tabBInit.status, 200);
+    const initialUpdatedAt = tabAInit.json.updated_at as string | null;
+
+    // Tab A saves first
+    const designA = {
+      ...createCanonicalDefaultPreferences('executive', 'en'),
+      color_theme: 'burgundy_ink',
+    };
+    const tabASave = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      method: 'PATCH',
+      token,
+      body: { preferences: designA, expected_updated_at: initialUpdatedAt },
+    });
+    assert.equal(tabASave.status, 200);
+    const ts1 = tabASave.json.updated_at as string;
+    assert.ok(typeof ts1 === 'string');
+
+    // Tab B saves with stale baseline -> 409 concurrent_update; Tab A's design stays intact
+    const designB = {
+      ...createCanonicalDefaultPreferences('stem_technical', 'bm'),
+      color_theme: 'royal_blue',
+    };
+    const tabBStale = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      method: 'PATCH',
+      token,
+      body: { preferences: designB, expected_updated_at: initialUpdatedAt },
+    });
+    assert.equal(tabBStale.status, 409);
+    assert.equal(tabBStale.json.code, 'concurrent_update');
+
+    const verifyAfterStale = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      token,
+    });
+    assert.equal(verifyAfterStale.status, 200);
+    assert.equal(verifyAfterStale.json.preferences.template_id, 'executive');
+    assert.equal(verifyAfterStale.json.updated_at, ts1);
+
+    // Tab B reloads ts1 and saves cleanly
+    const tabBSaveAfterReload = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      method: 'PATCH',
+      token,
+      body: { preferences: designB, expected_updated_at: ts1 },
+    });
+    assert.equal(tabBSaveAfterReload.status, 200);
+    assert.equal(tabBSaveAfterReload.json.preferences.template_id, 'stem_technical');
+    assert.notEqual(tabBSaveAfterReload.json.updated_at, ts1);
+  } finally {
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+  }
+});
+
 
 
 

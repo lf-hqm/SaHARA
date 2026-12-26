@@ -55,6 +55,8 @@ export const RESUME_BUILDER_EN = {
   resetDefaultsBtn: 'Reset to Template Defaults',
   retrySaveBtn: 'Retry Save',
   statusLoading: 'Loading preferences…',
+  statusLoadError: 'Load failed — saving paused',
+  statusConflict: 'Update conflict',
   statusDefault: 'Default design',
   statusSaved: 'Saved',
   statusUnsaved: 'Unsaved changes',
@@ -63,13 +65,24 @@ export const RESUME_BUILDER_EN = {
   statusFutureVersion: 'Read-only compatibility mode',
   statusRecovered: 'Recovered defaults',
   saveSuccessAnnouncement: 'Résumé design preferences saved.',
+  loadingPrefsNotice:
+    'Retrieving your saved résumé design preferences… Editing and saving will unlock as soon as loading completes.',
   newerEditsPreservedNotice:
     'Your earlier design changes were saved, and newer edits made during saving were kept as unsaved changes.',
   unsavedDraftPrintNotice:
     'Printing now will use your current preview design. Your design preferences have not been saved yet.',
-  prefsLoadErrorTitle: 'Could not load saved résumé preferences',
+  prefsLoadErrorTitle: 'Temporary fallback design — saved preferences could not be loaded',
   prefsLoadErrorBody:
-    'Using safe default design settings for now. You can retry loading your saved preferences or continue customising.',
+    'Your saved résumé design preferences could not be retrieved right now. This preview is using temporary fallback defaults, and editing and saving are paused to protect your saved design from being overwritten.',
+  retryLoadPrefsBtn: 'Retry Loading Preferences',
+  prefsConflictTitle: 'Saved preferences were updated elsewhere',
+  prefsConflictBody:
+    'Your private résumé record changed in another session or profile update after you loaded this page. Your current unsaved draft changes have been preserved so nothing is lost. Reload the latest saved state before saving again.',
+  conflictRefreshKeepDraftBtn: 'Reload Latest & Keep My Draft',
+  conflictLoadLatestBtn: 'Load Latest Saved Design',
+  conflictRefreshingBtn: 'Reloading latest…',
+  conflictResolvedKeepDraftNotice:
+    'Loaded the latest saved baseline from the server while keeping your current preview edits intact. Review your preview and click Save Preferences to save them.',
   futureVersionTitle: 'Saved preferences use a newer SaHARA format',
   futureVersionBody:
     'Your existing stored preferences use a newer schema version than this app supports. To protect your saved configuration, saving is disabled here and safe fallback settings are shown.',
@@ -487,6 +500,8 @@ export const RESUME_BUILDER_BM = {
   resetDefaultsBtn: 'Tetap Semula ke Lalai Templat',
   retrySaveBtn: 'Cuba Simpan Semula',
   statusLoading: 'Memuatkan pilihan…',
+  statusLoadError: 'Gagal dimuatkan — simpanan dijeda',
+  statusConflict: 'Konflik kemas kini',
   statusDefault: 'Reka bentuk lalai',
   statusSaved: 'Disimpan',
   statusUnsaved: 'Perubahan belum disimpan',
@@ -495,13 +510,24 @@ export const RESUME_BUILDER_BM = {
   statusFutureVersion: 'Mod keserasian baca sahaja',
   statusRecovered: 'Lalai dipulihkan',
   saveSuccessAnnouncement: 'Pilihan reka bentuk resume telah disimpan.',
+  loadingPrefsNotice:
+    'Mendapatkan pilihan reka bentuk resume tersimpan anda… Penyuntingan dan penyimpanan akan dibuka sebaik sahaja pemuatan selesai.',
   newerEditsPreservedNotice:
     'Perubahan reka bentuk terdahulu anda telah disimpan, dan suntingan baharu semasa penyimpanan dikekalkan sebagai perubahan belum disimpan.',
   unsavedDraftPrintNotice:
     'Cetakan sekarang akan menggunakan pratonton reka bentuk semasa anda. Pilihan reka bentuk anda belum disimpan lagi.',
-  prefsLoadErrorTitle: 'Tidak dapat memuatkan pilihan resume tersimpan',
+  prefsLoadErrorTitle: 'Reka bentuk sandaran sementara — pilihan tersimpan tidak dapat dimuatkan',
   prefsLoadErrorBody:
-    'Menggunakan tetapan reka bentuk lalai yang selamat buat masa ini. Anda boleh cuba memuat semula pilihan tersimpan atau meneruskan penyesuaian.',
+    'Pilihan reka bentuk resume tersimpan anda tidak dapat diperoleh buat masa ini. Pratonton ini menggunakan tetapan lalai sandaran sementara, dan penyuntingan serta penyimpanan dijeda bagi melindungi reka bentuk tersimpan anda daripada ditimpa.',
+  retryLoadPrefsBtn: 'Cuba Muat Semula Pilihan',
+  prefsConflictTitle: 'Pilihan tersimpan telah dikemas kini di tempat lain',
+  prefsConflictBody:
+    'Rekod resume peribadi anda telah berubah dalam sesi lain atau kemas kini profil selepas halaman ini dimuatkan. Perubahan draf anda yang belum disimpan telah dikekalkan supaya tiada data hilang. Muat semula keadaan tersimpan terkini sebelum menyimpan semula.',
+  conflictRefreshKeepDraftBtn: 'Muat Semula Terkini & Kekalkan Draf Saya',
+  conflictLoadLatestBtn: 'Muatkan Reka Bentuk Tersimpan Terkini',
+  conflictRefreshingBtn: 'Memuat semula terkini…',
+  conflictResolvedKeepDraftNotice:
+    'Garis dasar tersimpan terkini dari pelayan telah dimuatkan sambil mengekalkan suntingan pratonton semasa anda. Semak pratonton anda dan klik Simpan Pilihan untuk menyimpannya.',
   futureVersionTitle: 'Pilihan tersimpan menggunakan format SaHARA lebih baharu',
   futureVersionBody:
     'Pilihan tersimpan anda menggunakan versi skema lebih baharu daripada yang disokong versi ini. Untuk melindungi konfigurasi anda, penyimpanan dinyahdayakan di sini dan tetapan sandaran selamat dipaparkan.',

@@ -43,7 +43,6 @@ import {
   type ResumeLanguage,
 } from '../shared/profileContracts.ts';
 import {
-  inspectStoredResumePreferences,
   measureJsonByteLength,
   validateExtendedProfileFieldsPayload,
   validateProfessionalReferences,
@@ -1589,8 +1588,8 @@ export function createApiRouter(): express.Router {
         }
 
         const fallbackLang: ResumeLanguage = req.query.lang === 'bm' ? 'bm' : 'en';
-        // Never auto-create or mutate a private profile row on read
-        const privateRecord = await db.findPrivateProfileByOwner(existing.id, authUser.id);
+        // Never auto-create or mutate a private profile row on read; select preference columns only
+        const privateRecord = await db.findResumePreferencesByOwner(existing.id, authUser.id);
         res.json(serializeResumePreferencesForOwner(privateRecord, fallbackLang));
       } catch (err) {
         handleRouteError(res, err);
@@ -1646,9 +1645,8 @@ export function createApiRouter(): express.Router {
           return;
         }
 
-        const validated = validateResumePreferencesForWrite(
-          (body as Record<string, unknown>).preferences
-        );
+        const bodyRecord = body as Record<string, unknown>;
+        const validated = validateResumePreferencesForWrite(bodyRecord.preferences);
         if (!validated.valid || !validated.value) {
           res.status(400).json(
             sanitizeTrustedValidationError(validated.error, validated.field, 'preferences')
@@ -1668,36 +1666,51 @@ export function createApiRouter(): express.Router {
           return;
         }
 
-        // Protect stored future-version preferences from accidental overwrite/downgrade
-        const existingPrivate = await db.findPrivateProfileByOwner(existing.id, authUser.id);
-        if (existingPrivate) {
-          const inspectedExisting = inspectStoredResumePreferences(
-            existingPrivate.resume_preferences,
-            validated.value.language
-          );
-          if (inspectedExisting.status === 'future_version') {
-            res.status(409).json({
-              error:
-                'Your saved resume preferences were created by a newer version of SaHARA and cannot be overwritten from this version.',
-              field: 'resume_preferences.schema_version',
-            });
-            return;
-          }
-        }
+        const hasExpectedUpdatedAt =
+          Object.prototype.hasOwnProperty.call(bodyRecord, 'expected_updated_at') &&
+          bodyRecord.expected_updated_at !== undefined;
+        const expectedUpdatedAt =
+          typeof bodyRecord.expected_updated_at === 'string'
+            ? bodyRecord.expected_updated_at
+            : null;
 
         const now = new Date().toISOString();
-        const savedPrivate = await db.saveResumePreferencesByOwner(
+        const saveResult = await db.saveResumePreferencesByOwner(
           existing.id,
           authUser.id,
           validated.value,
-          now
+          now,
+          {
+            hasExpectedUpdatedAt,
+            expectedUpdatedAt,
+          }
         );
-        if (!savedPrivate) {
+
+        if (saveResult.outcome === 'conflict_future_version') {
+          res.status(409).json({
+            code: 'future_version',
+            error:
+              'Your saved resume preferences were created by a newer version of SaHARA and cannot be overwritten from this version.',
+            field: 'resume_preferences.schema_version',
+          });
+          return;
+        }
+
+        if (saveResult.outcome === 'conflict_concurrent') {
+          res.status(409).json({
+            code: 'concurrent_update',
+            error:
+              'Your saved resume preferences were updated elsewhere since you loaded them. Reload the latest saved preferences before saving again.',
+          });
+          return;
+        }
+
+        if (saveResult.outcome === 'not_found') {
           res.status(404).json({ error: 'Resume design preferences could not be updated.' });
           return;
         }
 
-        res.json(serializeResumePreferencesForOwner(savedPrivate, validated.value.language));
+        res.json(serializeResumePreferencesForOwner(saveResult.record, validated.value.language));
       } catch (err) {
         handleRouteError(res, err);
       }

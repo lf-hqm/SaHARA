@@ -9,19 +9,22 @@ interface ResumeTemplateSelectorProps {
   selectedTemplate: ResumeTemplateId;
   onSelectTemplate: (id: ResumeTemplateId) => void;
   locale: Locale;
+  disabled?: boolean;
 }
 
 export function ResumeTemplateSelector({
   selectedTemplate,
   onSelectTemplate,
   locale,
+  disabled = false,
 }: ResumeTemplateSelectorProps) {
   const rb = TRANSLATIONS[locale].resumeBuilder;
 
   return (
     <section
       aria-labelledby="resume-template-selector-heading"
-      className="no-print space-y-3"
+      aria-disabled={disabled || undefined}
+      className={`no-print space-y-3 ${disabled ? 'opacity-65' : ''}`}
     >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2
@@ -46,6 +49,7 @@ export function ResumeTemplateSelector({
       <div
         role="radiogroup"
         aria-label={rb.selectorAria}
+        aria-disabled={disabled || undefined}
         className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4"
       >
         {RESUME_TEMPLATE_METADATA.map((meta) => {
@@ -58,13 +62,17 @@ export function ResumeTemplateSelector({
               type="button"
               role="radio"
               aria-checked={isSelected}
+              disabled={disabled}
               data-template-card={meta.id}
-              onClick={() => onSelectTemplate(meta.id)}
-              className={`group flex min-h-11 flex-col rounded-xl border p-3 text-left transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#008278] ${
+              onClick={() => {
+                if (disabled) return;
+                onSelectTemplate(meta.id);
+              }}
+              className={`group flex min-h-11 flex-col rounded-xl border p-3 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#008278] disabled:cursor-not-allowed ${
                 isSelected
                   ? 'border-[#0D2942] bg-[#F2FBF9] ring-2 ring-[#008278]/30'
-                  : 'border-[#DFE5EB] bg-white hover:border-[#008278] hover:bg-[#FAFDFC]'
-              }`}
+                  : 'border-[#DFE5EB] bg-white hover:border-[#008278] hover:bg-[#FAFDFC] disabled:hover:border-[#DFE5EB] disabled:hover:bg-white'
+              } ${disabled ? 'cursor-not-allowed' : 'cursor-pointer'}`}
             >
               <TemplateThumbnail templateId={meta.id} />
 

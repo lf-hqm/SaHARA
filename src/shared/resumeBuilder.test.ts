@@ -1211,6 +1211,108 @@ describe('Step 5E — G & H. Verified Reference Projection, Envelope Validation 
     assert.equal(preserved.nextBaseline.spacing, 'standard');
     assert.equal(areResumePreferencesEqual(preserved.nextDraft, preserved.nextBaseline), false);
   });
+
+  it('preserves exact Step 5E contracts, validates expected_updated_at, and localizes conflict errors', async () => {
+    const {
+      serializeResumePreferencesForOwner,
+      validateResumePreferencesPatchBodyKeys,
+    } = await import('../server/privacySerializers.ts');
+    const { localizeErrorMessage } = await import('./i18n.ts');
+
+    // Exact 6 colour themes & field names preserved
+    assert.deepEqual(RESUME_COLOR_THEMES, [
+      'navy_teal',
+      'classic_slate',
+      'forest_emerald',
+      'burgundy_ink',
+      'charcoal_mono',
+      'royal_blue',
+    ]);
+    const defaults = createCanonicalDefaultPreferences('classic', 'en');
+    assert.equal(defaults.color_theme, 'classic_slate');
+    assert.equal('section_visibility' in defaults, true);
+    assert.equal('reference_display_mode' in defaults, true);
+
+    // validateResumePreferencesPatchBodyKeys allows optional expected_updated_at (null or valid ISO)
+    assert.equal(
+      validateResumePreferencesPatchBodyKeys({ preferences: defaults }).valid,
+      true
+    );
+    assert.equal(
+      validateResumePreferencesPatchBodyKeys({
+        preferences: defaults,
+        expected_updated_at: null,
+      }).valid,
+      true
+    );
+    assert.equal(
+      validateResumePreferencesPatchBodyKeys({
+        preferences: defaults,
+        expected_updated_at: '2026-12-25T10:15:30.123Z',
+      }).valid,
+      true
+    );
+    assert.equal(
+      validateResumePreferencesPatchBodyKeys({
+        preferences: defaults,
+        expected_updated_at: '2026-12-25T10:15:30+00:00',
+      }).valid,
+      true
+    );
+    // Rejects malformed expected_updated_at and forbidden sibling/ownership fields
+    assert.equal(
+      validateResumePreferencesPatchBodyKeys({
+        preferences: defaults,
+        expected_updated_at: 'not-a-timestamp',
+      }).valid,
+      false
+    );
+    assert.equal(
+      validateResumePreferencesPatchBodyKeys({
+        preferences: defaults,
+        expected_updated_at: 123456789,
+      }).valid,
+      false
+    );
+    assert.equal(
+      validateResumePreferencesPatchBodyKeys({
+        preferences: defaults,
+        updated_at: '2026-12-25T10:15:30.123Z',
+      }).valid,
+      false
+    );
+
+    // Serializer exposes existing row updated_at even when resume_preferences is {} (e.g. references saved first)
+    const serializedFromRefsRow = serializeResumePreferencesForOwner(
+      {
+        resume_preferences: {},
+        updated_at: '2026-12-25T11:00:00.000Z',
+      },
+      'bm'
+    );
+    assert.equal(serializedFromRefsRow.status, 'default');
+    assert.equal(serializedFromRefsRow.updated_at, '2026-12-25T11:00:00.000Z');
+    assert.deepEqual(
+      Object.keys(serializedFromRefsRow).sort(),
+      ['preferences', 'status', 'stored_schema_version', 'updated_at']
+    );
+
+    const serializedNoRow = serializeResumePreferencesForOwner(null, 'en');
+    assert.equal(serializedNoRow.status, 'default');
+    assert.equal(serializedNoRow.updated_at, null);
+
+    // BM localization for concurrency & future-version errors
+    const bmConflict = localizeErrorMessage(
+      'Your saved resume preferences were updated elsewhere since you loaded them. Reload the latest saved preferences before saving again.',
+      'bm'
+    );
+    assert.equal(bmConflict.includes('dikemas kini di tempat lain'), true);
+    const bmFuture = localizeErrorMessage(
+      'Your saved resume preferences were created by a newer version of SaHARA and cannot be overwritten from this version.',
+      'bm'
+    );
+    assert.equal(bmFuture.includes('versi SaHARA yang lebih baharu'), true);
+  });
 });
 
 

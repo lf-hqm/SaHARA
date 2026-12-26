@@ -1279,9 +1279,17 @@ export interface ResumePreferencesOwnerDto {
  * Never exposes `professional_references`, `profile_photo_path`, `user_id`, or unknown columns.
  * Distinguishes unsaved defaults, saved preferences, recovered preferences, and unsupported
  * future-version stored preferences without mutating the database on read.
+ * Returns the existing private row's `updated_at` timestamp (or `null` when no row exists)
+ * so the client can supply a faithful optimistic-concurrency baseline on subsequent saves.
  */
 export function serializeResumePreferencesForOwner(
-  privateRecord: GraduatePrivateProfile | null | undefined,
+  privateRecord:
+    | {
+        resume_preferences?: unknown;
+        updated_at?: string | null;
+      }
+    | null
+    | undefined,
   fallbackLanguage: ResumeLanguage = 'en'
 ): ResumePreferencesOwnerDto {
   const inspected = inspectStoredResumePreferences(
@@ -1292,7 +1300,7 @@ export function serializeResumePreferencesForOwner(
   return {
     preferences: inspected.preferences,
     updated_at:
-      privateRecord && inspected.status !== 'default' && privateRecord.updated_at
+      privateRecord && privateRecord.updated_at
         ? String(privateRecord.updated_at)
         : null,
     status: inspected.status,
@@ -1302,9 +1310,10 @@ export function serializeResumePreferencesForOwner(
 
 /**
  * Validates top-level keys on `PATCH /api/graduates/:id/resume-preferences`.
- * Accepts ONLY `{ preferences: { ... } }`; rejects `professional_references`,
- * `profile_photo_path`, ownership fields, server timestamps, null/missing preferences,
- * and unknown properties without echoing untrusted key names.
+ * Accepts ONLY `{ preferences: { ... }, expected_updated_at?: string | null }`; rejects
+ * `professional_references`, `profile_photo_path`, ownership fields, server timestamps,
+ * null/missing preferences, malformed concurrency tokens, and unknown properties without
+ * echoing untrusted key names.
  */
 export function validateResumePreferencesPatchBodyKeys(
   body: unknown
@@ -1316,7 +1325,7 @@ export function validateResumePreferencesPatchBodyKeys(
   const record = body as Record<string, unknown>;
   for (const key of Object.keys(record)) {
     if (record[key] === undefined) continue;
-    if (key === 'preferences') continue;
+    if (key === 'preferences' || key === 'expected_updated_at') continue;
 
     if (
       key === 'professional_references' ||
@@ -1349,6 +1358,27 @@ export function validateResumePreferencesPatchBodyKeys(
       field: 'resume_preferences',
       error: 'A complete resume preferences object must be provided.',
     };
+  }
+
+  if (
+    Object.prototype.hasOwnProperty.call(record, 'expected_updated_at') &&
+    record.expected_updated_at !== undefined &&
+    record.expected_updated_at !== null
+  ) {
+    const rawExpected = record.expected_updated_at;
+    if (
+      typeof rawExpected !== 'string' ||
+      rawExpected.length < 10 ||
+      rawExpected.length > 64 ||
+      /[\r\n\0]/.test(rawExpected) ||
+      Number.isNaN(Date.parse(rawExpected))
+    ) {
+      return {
+        valid: false,
+        field: 'expected_updated_at',
+        error: 'Invalid concurrency timestamp provided for resume preferences update.',
+      };
+    }
   }
 
   return { valid: true };

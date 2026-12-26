@@ -44,7 +44,7 @@ import { hasResumeSectionContent, type SafeResumeDocumentData } from '../../shar
 import { TRANSLATIONS, type Locale } from '../../shared/i18n';
 import { useModalFocusTrap } from '../../lib/useModalFocusTrap';
 
-export type ResumeSaveState = 'idle' | 'saving' | 'saved' | 'error';
+export type ResumeSaveState = 'idle' | 'saving' | 'saved' | 'error' | 'conflict';
 export type ResumePrefLoadState =
   | 'loading'
   | 'default'
@@ -64,6 +64,8 @@ interface ResumeCustomiserPanelProps {
   saveError: string;
   saveErrorField?: string;
   newerEditsNotice: boolean;
+  conflictRefreshing?: boolean;
+  conflictResolvedNotice?: boolean;
   refSessionConfirmed: boolean;
   refLoadState: ResumeRefLoadState;
   refLoadError: string;
@@ -78,6 +80,8 @@ interface ResumeCustomiserPanelProps {
   onSave: () => void;
   onDiscard: () => void;
   onRetryLoadPrefs: () => void;
+  onConflictRefreshKeepDraft: () => void;
+  onConflictLoadLatest: () => void;
 }
 
 export function ResumeCustomiserPanel({
@@ -90,6 +94,8 @@ export function ResumeCustomiserPanel({
   saveError,
   saveErrorField,
   newerEditsNotice,
+  conflictRefreshing = false,
+  conflictResolvedNotice = false,
   refSessionConfirmed,
   refLoadState,
   refLoadError,
@@ -104,6 +110,8 @@ export function ResumeCustomiserPanel({
   onSave,
   onDiscard,
   onRetryLoadPrefs,
+  onConflictRefreshKeepDraft,
+  onConflictLoadLatest,
 }: ResumeCustomiserPanelProps) {
   const rb = TRANSLATIONS[locale].resumeBuilder;
   const { effective, atsRestricted } = effectiveResult;
@@ -112,13 +120,20 @@ export function ResumeCustomiserPanel({
   const [openContent, setOpenContent] = useState(true);
   const [openRefsBranding, setOpenRefsBranding] = useState(true);
 
+  const isPrefLoading = prefLoadState === 'loading';
+  const isPrefLoadError = prefLoadState === 'error';
   const isFutureReadOnly = prefLoadState === 'future_version';
+  const isEditingLocked = isPrefLoading || isPrefLoadError || isFutureReadOnly;
   const isSaving = saveState === 'saving';
-  const canSave = !isFutureReadOnly && !isSaving && prefLoadState !== 'loading';
+  const isConflict = saveState === 'conflict';
+  const canSave = !isEditingLocked && !isSaving && !isConflict && !conflictRefreshing;
 
   const statusBadge = (() => {
-    if (prefLoadState === 'loading') {
+    if (isPrefLoading) {
       return { text: rb.statusLoading, cls: 'bg-[#F1F5F9] text-[#475569] border-[#CBD5E1]' };
+    }
+    if (isPrefLoadError) {
+      return { text: rb.statusLoadError, cls: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]' };
     }
     if (isFutureReadOnly) {
       return {
@@ -128,6 +143,9 @@ export function ResumeCustomiserPanel({
     }
     if (isSaving) {
       return { text: rb.statusSaving, cls: 'bg-[#EFF6FF] text-[#1D4ED8] border-[#BFDBFE]' };
+    }
+    if (isConflict) {
+      return { text: rb.statusConflict, cls: 'bg-[#FFFBEB] text-[#92400E] border-[#FDE68A]' };
     }
     if (saveState === 'error') {
       return { text: rb.statusSaveFailed, cls: 'bg-[#FEF2F2] text-[#B91C1C] border-[#FECACA]' };
@@ -184,8 +202,16 @@ export function ResumeCustomiserPanel({
             role="status"
             aria-live="polite"
             data-pref-status={
-              isSaving
+              isPrefLoading
+                ? 'loading'
+                : isPrefLoadError
+                ? 'load_error'
+                : isFutureReadOnly
+                ? 'future_version'
+                : isSaving
                 ? 'saving'
+                : isConflict
+                ? 'conflict'
                 : saveState === 'error'
                 ? 'error'
                 : isDirty
@@ -198,10 +224,24 @@ export function ResumeCustomiserPanel({
           </span>
         </div>
 
+        {/* Initial Preference Loading Notice (UX-5E-001) */}
+        {isPrefLoading && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-pref-loading-banner="true"
+            className="flex items-start gap-2 rounded-xl border border-[#CBD5E1] bg-[#F8FAFC] p-3 text-xs text-[#475569]"
+          >
+            <Loader2 className="mt-0.5 h-4 w-4 animate-spin text-[#008278] shrink-0" aria-hidden="true" />
+            <span className="leading-relaxed">{rb.loadingPrefsNotice}</span>
+          </div>
+        )}
+
         {/* Future-Version Read-Only Compatibility Notice */}
         {isFutureReadOnly && (
           <div
             role="alert"
+            data-pref-future-version-banner="true"
             className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs text-[#92400E] space-y-1"
           >
             <p className="font-bold flex items-center gap-1.5">
@@ -212,22 +252,80 @@ export function ResumeCustomiserPanel({
           </div>
         )}
 
-        {/* Preference Load Error */}
-        {prefLoadState === 'error' && (
+        {/* Preference Load Error — Temporary Fallback Defaults, Saving Paused (DATA-5E-001) */}
+        {isPrefLoadError && (
           <div
             role="alert"
+            data-pref-load-error-banner="true"
             className="rounded-xl border border-[#FECACA] bg-[#FEF2F2] p-3 text-xs text-[#991B1B] space-y-2"
           >
-            <p className="font-bold">{rb.prefsLoadErrorTitle}</p>
+            <p className="font-bold flex items-center gap-1.5">
+              <AlertCircle className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{rb.prefsLoadErrorTitle}</span>
+            </p>
             <p className="leading-relaxed">{rb.prefsLoadErrorBody}</p>
             <button
               type="button"
+              data-action="retry-load-resume-preferences"
               onClick={onRetryLoadPrefs}
-              className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#0D2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5C] cursor-pointer"
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[#0D2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5C] cursor-pointer"
             >
               <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
-              <span>{rb.retryBtn}</span>
+              <span>{rb.retryLoadPrefsBtn}</span>
             </button>
+          </div>
+        )}
+
+        {/* Concurrent Update Conflict Recovery Banner (DATA-5E-002) */}
+        {isConflict && (
+          <div
+            role="alert"
+            data-pref-conflict-banner="true"
+            className="rounded-xl border border-[#FDE68A] bg-[#FFFBEB] p-3 text-xs text-[#92400E] space-y-2.5"
+          >
+            <p className="font-bold flex items-center gap-1.5">
+              <AlertTriangle className="h-4 w-4 shrink-0" aria-hidden="true" />
+              <span>{rb.prefsConflictTitle}</span>
+            </p>
+            <p className="leading-relaxed">{rb.prefsConflictBody}</p>
+            <div className="flex flex-col gap-2 pt-0.5">
+              <button
+                type="button"
+                data-action="conflict-refresh-keep-draft"
+                disabled={conflictRefreshing}
+                onClick={onConflictRefreshKeepDraft}
+                className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg bg-[#0D2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5C] disabled:opacity-50 cursor-pointer"
+              >
+                {conflictRefreshing ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" aria-hidden="true" />
+                ) : (
+                  <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                )}
+                <span>
+                  {conflictRefreshing ? rb.conflictRefreshingBtn : rb.conflictRefreshKeepDraftBtn}
+                </span>
+              </button>
+              <button
+                type="button"
+                data-action="conflict-load-latest"
+                disabled={conflictRefreshing}
+                onClick={onConflictLoadLatest}
+                className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#102536] hover:bg-[#F8FAFC] disabled:opacity-50 cursor-pointer"
+              >
+                <span>{rb.conflictLoadLatestBtn}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Conflict Reloaded with Draft Kept Notice */}
+        {conflictResolvedNotice && !isConflict && (
+          <div
+            role="status"
+            data-pref-conflict-resolved-notice="true"
+            className="rounded-xl border border-[#BEECE8] bg-[#E6F7F5] p-3 text-xs text-[#0D2942] leading-relaxed"
+          >
+            {rb.conflictResolvedKeepDraftNotice}
           </div>
         )}
 
@@ -296,7 +394,7 @@ export function ResumeCustomiserPanel({
               type="button"
               data-action="discard-resume-preferences"
               onClick={onDiscard}
-              disabled={!isDirty || isSaving}
+              disabled={!isDirty || isSaving || isEditingLocked || conflictRefreshing}
               className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#102536] hover:bg-[#F5F7FA] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               <Undo2 className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -307,7 +405,7 @@ export function ResumeCustomiserPanel({
               type="button"
               data-action="reset-template-defaults"
               onClick={onRequestResetDefaults}
-              disabled={isSaving || isFutureReadOnly}
+              disabled={isSaving || isEditingLocked || conflictRefreshing}
               className="inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#102536] hover:bg-[#F5F7FA] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
@@ -350,7 +448,7 @@ export function ResumeCustomiserPanel({
         {openDesign && (
           <div className="border-t border-[#EEF2F6] p-4 space-y-5">
             {/* Colour Theme (6 palettes) */}
-            <fieldset disabled={atsRestricted} className="space-y-2">
+            <fieldset disabled={isEditingLocked || atsRestricted} className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <legend className="text-xs font-bold uppercase tracking-wider text-[#475569]">
                   {rb.colorThemeLabel}
@@ -376,7 +474,7 @@ export function ResumeCustomiserPanel({
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      disabled={atsRestricted}
+                      disabled={isEditingLocked || atsRestricted}
                       data-color-theme-option={themeId}
                       onClick={() =>
                         onUpdateDraft((prev) => ({ ...prev, color_theme: themeId }))
@@ -415,7 +513,7 @@ export function ResumeCustomiserPanel({
             </fieldset>
 
             {/* Font Preset (5 options) */}
-            <fieldset className="space-y-2">
+            <fieldset disabled={isEditingLocked} className="space-y-2">
               <legend className="text-xs font-bold uppercase tracking-wider text-[#475569]">
                 {rb.fontPresetLabel}
               </legend>
@@ -433,11 +531,12 @@ export function ResumeCustomiserPanel({
                       type="button"
                       role="radio"
                       aria-checked={selected}
+                      disabled={isEditingLocked}
                       data-font-preset-option={fontId}
                       onClick={() =>
                         onUpdateDraft((prev) => ({ ...prev, font_preset: fontId }))
                       }
-                      className={`flex min-h-11 w-full items-start justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer ${
+                      className={`flex min-h-11 w-full items-start justify-between gap-2 rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                         selected
                           ? 'border-[#0D2942] bg-[#F2FBF9] ring-1 ring-[#008278]'
                           : 'border-[#DFE5EB] bg-white hover:border-[#008278]'
@@ -464,7 +563,7 @@ export function ResumeCustomiserPanel({
             </fieldset>
 
             {/* Paper Size (A4 / Letter) */}
-            <fieldset className="space-y-2">
+            <fieldset disabled={isEditingLocked} className="space-y-2">
               <legend className="text-xs font-bold uppercase tracking-wider text-[#475569]">
                 {rb.pageSizeLabel}
               </legend>
@@ -482,11 +581,12 @@ export function ResumeCustomiserPanel({
                       type="button"
                       role="radio"
                       aria-checked={selected}
+                      disabled={isEditingLocked}
                       data-page-size-option={sizeId}
                       onClick={() =>
                         onUpdateDraft((prev) => ({ ...prev, page_size: sizeId }))
                       }
-                      className={`flex min-h-11 flex-col items-start rounded-xl border px-3 py-2 text-left cursor-pointer ${
+                      className={`flex min-h-11 flex-col items-start rounded-xl border px-3 py-2 text-left cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                         selected
                           ? 'border-[#0D2942] bg-[#F2FBF9] ring-1 ring-[#008278]'
                           : 'border-[#DFE5EB] bg-white hover:border-[#008278]'
@@ -506,7 +606,7 @@ export function ResumeCustomiserPanel({
             </fieldset>
 
             {/* Layout (single_column / two_column) */}
-            <fieldset disabled={atsRestricted} className="space-y-2">
+            <fieldset disabled={isEditingLocked || atsRestricted} className="space-y-2">
               <div className="flex items-center justify-between gap-2">
                 <legend className="text-xs font-bold uppercase tracking-wider text-[#475569]">
                   {rb.layoutLabel}
@@ -531,7 +631,7 @@ export function ResumeCustomiserPanel({
                       type="button"
                       role="radio"
                       aria-checked={selected}
-                      disabled={atsRestricted}
+                      disabled={isEditingLocked || atsRestricted}
                       data-layout-option={layoutId}
                       onClick={() =>
                         onUpdateDraft((prev) => ({ ...prev, layout: layoutId }))
@@ -558,7 +658,7 @@ export function ResumeCustomiserPanel({
             </fieldset>
 
             {/* Independent Resume Language (EN / BM) */}
-            <fieldset className="space-y-2">
+            <fieldset disabled={isEditingLocked} className="space-y-2">
               <legend className="text-xs font-bold uppercase tracking-wider text-[#475569]">
                 {rb.docLanguageLabel}
               </legend>
@@ -576,11 +676,12 @@ export function ResumeCustomiserPanel({
                       type="button"
                       role="radio"
                       aria-checked={selected}
+                      disabled={isEditingLocked}
                       data-doc-language-option={langId}
                       onClick={() =>
                         onUpdateDraft((prev) => ({ ...prev, language: langId }))
                       }
-                      className={`flex min-h-11 items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer ${
+                      className={`flex min-h-11 items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                         selected
                           ? 'border-[#0D2942] bg-[#F2FBF9] text-[#0D2942] ring-1 ring-[#008278]'
                           : 'border-[#DFE5EB] bg-white text-[#102536] hover:border-[#008278]'
@@ -598,7 +699,7 @@ export function ResumeCustomiserPanel({
             </fieldset>
 
             {/* Spacing (compact / standard / relaxed) */}
-            <fieldset className="space-y-2">
+            <fieldset disabled={isEditingLocked} className="space-y-2">
               <legend className="text-xs font-bold uppercase tracking-wider text-[#475569]">
                 {rb.spacingLabel}
               </legend>
@@ -616,11 +717,12 @@ export function ResumeCustomiserPanel({
                       type="button"
                       role="radio"
                       aria-checked={selected}
+                      disabled={isEditingLocked}
                       data-spacing-option={spId}
                       onClick={() =>
                         onUpdateDraft((prev) => ({ ...prev, spacing: spId }))
                       }
-                      className={`flex min-h-11 flex-col items-center justify-center rounded-xl border px-2 py-2 text-center cursor-pointer ${
+                      className={`flex min-h-11 flex-col items-center justify-center rounded-xl border px-2 py-2 text-center cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                         selected
                           ? 'border-[#0D2942] bg-[#F2FBF9] text-[#0D2942] ring-1 ring-[#008278]'
                           : 'border-[#DFE5EB] bg-white text-[#102536] hover:border-[#008278]'
@@ -699,12 +801,13 @@ export function ResumeCustomiserPanel({
                         type="button"
                         role="switch"
                         aria-checked={isVisible}
+                        disabled={isEditingLocked}
                         aria-label={`${sectionName}: ${
                           isVisible ? rb.sectionVisibleLabel : rb.sectionHiddenLabel
                         }`}
                         data-toggle-section={secId}
                         onClick={() => handleToggleSection(secId)}
-                        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border cursor-pointer ${
+                        className={`inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed ${
                           isVisible
                             ? 'border-[#BEECE8] bg-[#E6F7F5] text-[#006B63]'
                             : 'border-[#CBD5E1] bg-white text-[#64748B]'
@@ -735,7 +838,7 @@ export function ResumeCustomiserPanel({
                     <div className="flex items-center gap-1 shrink-0">
                       <button
                         type="button"
-                        disabled={idx === 0}
+                        disabled={isEditingLocked || idx === 0}
                         aria-label={`${rb.sectionMoveUpAria}: ${sectionName}`}
                         data-move-up-section={secId}
                         onClick={() => handleMoveSection(idx, -1)}
@@ -745,7 +848,7 @@ export function ResumeCustomiserPanel({
                       </button>
                       <button
                         type="button"
-                        disabled={idx === effective.section_order.length - 1}
+                        disabled={isEditingLocked || idx === effective.section_order.length - 1}
                         aria-label={`${rb.sectionMoveDownAria}: ${sectionName}`}
                         data-move-down-section={secId}
                         onClick={() => handleMoveSection(idx, 1)}
@@ -762,8 +865,9 @@ export function ResumeCustomiserPanel({
             <button
               type="button"
               data-action="reset-section-order"
+              disabled={isEditingLocked}
               onClick={onResetSectionOrder}
-              className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#102536] hover:bg-[#F5F7FA] cursor-pointer"
+              className="inline-flex min-h-10 w-full items-center justify-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3 py-2 text-xs font-semibold text-[#102536] hover:bg-[#F5F7FA] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
             >
               <RotateCcw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
               <span>{rb.resetOrderBtn}</span>
@@ -791,7 +895,7 @@ export function ResumeCustomiserPanel({
         {openRefsBranding && (
           <div className="border-t border-[#EEF2F6] p-4 space-y-5">
             {/* Reference Display Mode */}
-            <fieldset className="space-y-2">
+            <fieldset disabled={isEditingLocked} className="space-y-2">
               <legend className="text-xs font-bold uppercase tracking-wider text-[#475569]">
                 {rb.referenceModeLabel}
               </legend>
@@ -809,9 +913,10 @@ export function ResumeCustomiserPanel({
                       type="button"
                       role="radio"
                       aria-checked={selected}
+                      disabled={isEditingLocked}
                       data-reference-mode-option={modeId}
                       onClick={() => onSelectReferenceMode(modeId)}
-                      className={`flex min-h-11 w-full items-start justify-between gap-2 rounded-xl border px-3 py-2 text-left cursor-pointer ${
+                      className={`flex min-h-11 w-full items-start justify-between gap-2 rounded-xl border px-3 py-2 text-left cursor-pointer disabled:opacity-55 disabled:cursor-not-allowed ${
                         selected
                           ? 'border-[#0D2942] bg-[#F2FBF9] ring-1 ring-[#008278]'
                           : 'border-[#DFE5EB] bg-white hover:border-[#008278]'
@@ -857,8 +962,9 @@ export function ResumeCustomiserPanel({
                     <button
                       type="button"
                       data-action="open-ref-confirm-modal"
+                      disabled={isEditingLocked}
                       onClick={onOpenRefConfirmModal}
-                      className="inline-flex min-h-10 items-center justify-center rounded-lg bg-[#0D2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5C] cursor-pointer"
+                      className="inline-flex min-h-10 items-center justify-center rounded-lg bg-[#0D2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5C] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
                     >
                       {rb.refConfirmNowBtn}
                     </button>
@@ -895,16 +1001,18 @@ export function ResumeCustomiserPanel({
                     <div className="flex flex-wrap gap-2 pt-1">
                       <button
                         type="button"
+                        disabled={isEditingLocked}
                         onClick={onRetryReferences}
-                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#0D2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5C] cursor-pointer"
+                        className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-[#0D2942] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#163A5C] disabled:opacity-50 cursor-pointer"
                       >
                         <RefreshCw className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>{rb.refRetryBtn}</span>
                       </button>
                       <button
                         type="button"
+                        disabled={isEditingLocked}
                         onClick={() => onSelectReferenceMode('upon_request')}
-                        className="inline-flex min-h-9 items-center rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#102536] hover:bg-[#F8FAFC] cursor-pointer"
+                        className="inline-flex min-h-9 items-center rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-semibold text-[#102536] hover:bg-[#F8FAFC] disabled:opacity-50 cursor-pointer"
                       >
                         {rb.refSwitchUponRequestBtn}
                       </button>
@@ -953,7 +1061,7 @@ export function ResumeCustomiserPanel({
               </div>
               <label
                 className={`flex min-h-11 items-start gap-2.5 rounded-xl border p-2.5 ${
-                  atsRestricted
+                  isEditingLocked || atsRestricted
                     ? 'border-[#E2E8F0] bg-[#F8FAFC] opacity-60 cursor-not-allowed'
                     : 'border-[#DFE5EB] bg-white cursor-pointer'
                 }`}
@@ -961,7 +1069,7 @@ export function ResumeCustomiserPanel({
                 <input
                   type="checkbox"
                   data-toggle-branding="true"
-                  disabled={atsRestricted}
+                  disabled={isEditingLocked || atsRestricted}
                   checked={effective.show_sahara_branding}
                   onChange={(e) =>
                     onUpdateDraft((prev) => ({
