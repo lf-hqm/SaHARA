@@ -1,3 +1,5 @@
+import { useRecruitment, Notice, Summary } from './recruitment/common';
+import { BatchReferrals, RelationshipField, RequestDetail, StageFilters } from './recruitment/Officer';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
@@ -149,7 +151,7 @@ export function CareerCentrePortal({
   onLocaleChange,
   onOpenTour,
   onTourStateChange,
-  onLogout,
+  onLogout: signOut,
   onSwitchDemoRole,
   onResetDemo,
   demoBusy = false,
@@ -171,6 +173,9 @@ export function CareerCentrePortal({
   const [graduates, setGraduates] = useState<GraduateProfile[]>([]);
   const [companies, setCompanies] = useState<Company[]>([]);
   const [referrals, setReferrals] = useState<Referral[]>([]);
+  const desk = useRecruitment(locale, loading ? null : referrals, signOut);
+  const { onLogout } = desk;
+  const [stage,setStage]=useState(''),[preference,setPreference]=useState(''),[requestTarget,setTarget]=useState('');
   const [demands, setDemands] = useState<EmployerDemand[]>([]);
 
   // Graduate database filters
@@ -347,9 +352,12 @@ export function CareerCentrePortal({
   const filteredGraduates = useMemo(() => {
     const q = searchQ.trim().toLowerCase();
     const list = graduates.filter((g) => {
+      const meta=desk.data?.stages?.find(s=>s.id===g.id);
+      if(stage && meta?.academic_stage!==stage) return false;
+      if(preference && meta?.opportunity_preference!==preference) return false;
       if (q) {
         const text = [
-          g.full_name,
+          g.full_name, g.faculty, g.qualification_level, ...(g.practical_skills||[]), g.preferred_field,
           g.programme,
           g.institution,
           ...(g.technical_skills || []),
@@ -415,7 +423,7 @@ export function CareerCentrePortal({
     filterQualification,
     filterSkill,
     filterLocation,
-    filterAvailability,
+    filterAvailability,stage,preference,desk.data,
     sortBy,
   ]);
 
@@ -428,7 +436,7 @@ export function CareerCentrePortal({
     setFilterQualification('');
     setFilterSkill('');
     setFilterLocation('');
-    setFilterAvailability('');
+    setFilterAvailability('');setStage('');setPreference('');setTarget('');
   };
 
   const startReferralForGraduate = (grad: GraduateProfile) => {
@@ -865,13 +873,13 @@ export function CareerCentrePortal({
   const refStepTitles = [cp.refStep1, cp.refStep2, cp.refStep3];
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0">
+    <div className="role-portal officer-portal min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0">
       {isDemoSession && (
         <DemoModeBanner
           locale={locale}
           currentRole={user.role}
           onSwitchDemoRole={onSwitchDemoRole}
-          onResetDemo={onResetDemo}
+          onResetDemo={desk.data?.isolatedDemo ? onResetDemo : undefined}
           onExitDemo={onLogout}
           demoBusy={demoBusy}
           demoNotice={demoNotice}
@@ -883,7 +891,7 @@ export function CareerCentrePortal({
         {/* Desktop Sidebar */}
         <aside className="hidden w-64 shrink-0 flex-col justify-between border-r border-[#DFE5EB] bg-white p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
           <div className="space-y-6">
-            <SaharaBrandMark
+            <SaharaBrandMark variant="dark"
               showSubtitle
               locale={locale}
               onClick={() => setActiveTab('overview')}
@@ -1003,6 +1011,7 @@ export function CareerCentrePortal({
               <LoadingPanel label={cp.loadingLabel} locale={locale} />
             ) : (
               <div key={activeTab} className="sahara-page-enter">
+                <Notice desk={desk}/>
                 {/* TAB 1: OVERVIEW */}
                 {activeTab === 'overview' && analytics && (
                   <div className="space-y-6 sm:space-y-8">
@@ -1055,6 +1064,7 @@ export function CareerCentrePortal({
                       </div>
                     </div>
 
+                    <Summary desk={desk}/>
                     {/* Dismissible First-Time Officer Quick-Start Guide */}
                     {showOfficerGuide && (
                       <section className="rounded-2xl border border-[#BEECE8] bg-[#E6F7F5]/80 p-4 sm:p-5">
@@ -1495,6 +1505,7 @@ export function CareerCentrePortal({
                               </option>
                             ))}
                           </select>
+                          {desk.data?.enabled && <StageFilters desk={desk} stage={stage} preference={preference} setStage={setStage} setPreference={setPreference}/>}
                           <select
                             aria-label={cp.filterAvailAria}
                             value={filterAvailability}
@@ -1579,6 +1590,8 @@ export function CareerCentrePortal({
                       </div>
                     </section>
 
+                    {desk.data?.enabled && <BatchReferrals desk={desk} people={filteredGraduates} companies={companies} requests={demands} initial={requestTarget}
+                      reload={async()=>{try{const [refs,res]=await Promise.all([api.listReferrals(),api.getAnalytics()]);setReferrals(refs);setAnalytics(res.analytics||null);}catch{setError(cp.loadError);}}}/>}
                     {filteredGraduates.length === 0 ? (
                       <EmptyState
                         title={cp.emptyGradsTitle}
@@ -2033,6 +2046,7 @@ export function CareerCentrePortal({
                             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                               <div className="min-w-0">
                                 <h2 className="text-lg font-bold text-[#102536]">{comp.name}</h2>
+                                <RelationshipField desk={desk} company={comp}/>
                                 <p className="mt-0.5 text-sm text-[#607080]">
                                   {comp.industry_sector} · {comp.location}
                                 </p>
@@ -2512,6 +2526,8 @@ export function CareerCentrePortal({
                                   ))}
                                 </select>
                               </div>
+                              <details className="hire hire-detail"><summary>{desk.l('Referral details','Butiran rujukan')} · {desk.date(r.updated_at)}</summary>
+                                <p>{r.referred_by} · {r.cedec_notes}</p><p>{r.employer_notes}</p></details>
                               <ReferralTimeline status={r.status} locale={locale} />
                             </article>
                           ))}
@@ -2603,6 +2619,10 @@ export function CareerCentrePortal({
                               )}
                             </div>
 
+                            <RequestDetail d={d} desk={desk}/>
+                            {desk.data?.enabled && <div className="text-sm text-[#486174]">
+                              {desk.l('Referred for this request','Dirujuk untuk permintaan ini')} · {referrals.filter(r=>r.demand_id===d.id).length}
+                            </div>}
                             {d.additional_notes && (
                               <p className="text-sm text-[#607080]">{d.additional_notes}</p>
                             )}
@@ -2611,7 +2631,7 @@ export function CareerCentrePortal({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  setFilterSkill(d.technical_skills[0] || '');
+                                  clearGraduateFilters();setTarget(d.id);setFilterSkill(d.technical_skills[0] || '');
                                   setShowMoreFilters(true);
                                   selectCedecTab('graduates');
                                 }}
@@ -2637,6 +2657,7 @@ export function CareerCentrePortal({
                         {cp.reportsSubtitle}
                       </p>
                     </div>
+                    <Summary desk={desk}/>
 
                     <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5">
                       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">

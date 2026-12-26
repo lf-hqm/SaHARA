@@ -1,3 +1,7 @@
+import { BriefcaseBusiness } from 'lucide-react';
+import { Notice, Select, Summary, useRecruitment } from './recruitment/common';
+import { Recruitment } from './recruitment/Recruitment';
+import { ReferralPanel } from './recruitment/Review';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
@@ -83,7 +87,7 @@ function mapLegacySubTabToSection(subTab: string | undefined): ProfileEditorSect
   return null;
 }
 
-type GradTab = 'home' | 'profile' | 'status' | 'referrals' | 'resume' | 'help';
+type GradTab = 'home' | 'profile' | 'status' | 'referrals' | 'resume' | 'help' | 'recruitment';
 
 interface GraduatePortalProps {
   user: PublicUser;
@@ -110,7 +114,7 @@ export function GraduatePortal({
   onLocaleChange,
   onOpenTour,
   onTourStateChange,
-  onLogout,
+  onLogout: signOut,
   onSwitchDemoRole,
   onResetDemo,
   demoVersion = 0,
@@ -613,13 +617,24 @@ export function GraduatePortal({
     }
   };
 
+  const desk = useRecruitment(locale, loading ? null : referrals, signOut);
+  const { onLogout } = desk;
+  const linkedJob=useRef(window.location.hash.match(/^#opportunity=([a-z0-9-]{36})$/i)?.[1]||'');
+  const followed=useRef(false);
+  useEffect(()=>{
+    if(!linkedJob.current||followed.current||!desk.data?.enabled||loading)return;
+    followed.current=true;
+    navigateToTab('recruitment');
+    window.history.replaceState(null,'',window.location.pathname+window.location.search);
+  },[desk.data,loading,navigateToTab]);
+  useEffect(()=>{if(activeTab==='recruitment'&&followed.current)linkedJob.current='';},[activeTab]);
   const navItems: Array<{
     id: GradTab;
     label: string;
     mobileLabel: string;
     icon: React.ComponentType<{ className?: string }>;
   }> = [
-    { id: 'home', label: t.gradNav.home, mobileLabel: t.gradNav.homeShort, icon: Home },
+    { id: 'home', label: t.gradNav.home, mobileLabel: desk.l('Home','Utama'), icon: Home },
     { id: 'profile', label: t.gradNav.profile, mobileLabel: t.gradNav.profileShort, icon: User },
     { id: 'status', label: t.gradNav.status, mobileLabel: t.gradNav.statusShort, icon: Briefcase },
     {
@@ -632,10 +647,13 @@ export function GraduatePortal({
     { id: 'help', label: t.gradNav.help, mobileLabel: t.gradNav.helpShort, icon: HelpCircle },
   ];
 
+  if(desk.data?.enabled) navItems.splice(2,0,{
+    id:'recruitment',label:desk.l('Opportunities','Peluang'),mobileLabel:desk.l('Jobs','Kerja'),icon:BriefcaseBusiness
+  });
   const mobileBottomTabs = navItems.filter((item) => item.id !== 'help');
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0 print:min-h-0 print:bg-white print:pb-0">
+    <div className="role-portal graduate-portal min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0 print:min-h-0 print:bg-white print:pb-0">
       {isDemoSession && (
         <DemoModeBanner
           locale={locale}
@@ -646,7 +664,7 @@ export function GraduatePortal({
               : undefined
           }
           onResetDemo={
-            onResetDemo ? () => requestGuardedAction(() => onResetDemo()) : undefined
+            desk.data?.isolatedDemo && onResetDemo ? () => requestGuardedAction(() => onResetDemo()) : undefined
           }
           onExitDemo={() => requestGuardedAction(onLogout)}
           demoBusy={demoBusy}
@@ -659,7 +677,7 @@ export function GraduatePortal({
         {/* Desktop Sidebar */}
         <aside className="no-print hidden w-64 shrink-0 flex-col justify-between border-r border-[#DFE5EB] bg-white p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
           <div className="space-y-6">
-            <SaharaBrandMark locale={locale} showSubtitle onClick={() => navigateToTab('home')} />
+            <SaharaBrandMark variant="dark" locale={locale} showSubtitle onClick={() => navigateToTab('home')} />
 
             <div className="rounded-xl bg-[#F5F7FA] p-3.5 border border-[#DFE5EB]/80">
               <p className="text-xs font-medium text-[#607080]">{g.portalLabel}</p>
@@ -773,6 +791,8 @@ export function GraduatePortal({
               <LoadingPanel label={g.loadingLabel} locale={locale} />
             ) : (
               <div key={activeTab} className="sahara-page-enter">
+                <Notice desk={desk}/>
+                {activeTab==='recruitment'&&<Recruitment desk={desk} initial={linkedJob.current}/>}
                 {/* TAB 1: GRADUATE DASHBOARD */}
                 {activeTab === 'home' && profile && (
                   <div className="space-y-6 sm:space-y-8">
@@ -804,6 +824,7 @@ export function GraduatePortal({
                       </div>
                     </div>
 
+                    <Summary desk={desk} open={()=>navigateToTab('recruitment')}/>
                     {/* Dismissible First-Time Orientation Strip */}
                     {showWelcomeGuide && (
                       <section className="rounded-2xl border border-[#BEECE8] bg-[#E6F7F5]/80 p-4 sm:p-5">
@@ -1182,6 +1203,7 @@ export function GraduatePortal({
                             </div>
 
                             <ReferralTimeline status={ref.status} locale={locale} />
+                            <ReferralPanel desk={desk} r={ref}/>
 
                             <div className="grid gap-4 border-t border-slate-100 pt-4 sm:grid-cols-2">
                               <div className="text-sm">
@@ -1321,7 +1343,7 @@ export function GraduatePortal({
         className="no-print fixed bottom-0 left-0 right-0 z-30 border-t border-[#DFE5EB] bg-white/95 backdrop-blur-sm lg:hidden"
         style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       >
-        <div className="grid grid-cols-5">
+        <div className="grid" style={{gridTemplateColumns: "repeat("+mobileBottomTabs.length+",minmax(0,1fr))"}}>
           {mobileBottomTabs.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;

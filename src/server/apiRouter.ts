@@ -1,3 +1,6 @@
+import { recruitmentRequest, RecruitmentError } from './recruitmentApi.ts';
+import { recruitmentEnabled } from './recruitmentStore.ts';
+import { opportunities } from '../shared/recruitment.ts';
 import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
 import {
@@ -275,6 +278,20 @@ export function createApiRouter(): express.Router {
   });
 
   router.use(attachOptionalSession);
+
+  router.use('/recruitment', requireAuth(['graduate','employer','cedec_admin']), async (req:AuthedRequest,res) => {
+    try {
+      const actor=await resolveAuthoritativeUser(req,res);
+      if(actor) res.json(await recruitmentRequest(req,actor));
+    } catch(error) {
+      if(error instanceof RecruitmentError || error instanceof DuplicateRecordError){
+        const conflict=error instanceof DuplicateRecordError;
+        res.status(conflict ? 409 : error.status).json({error:'This recruitment action could not be completed.',code:conflict?'changed':error.message});
+        return;
+      }
+      handleRouteError(res,error);
+    }
+  });
 
   // ---- HEALTH (GENUINE CONNECTIVITY & SCHEMA CHECK) ----
   router.get('/health', async (_req, res) => {
@@ -1964,7 +1981,13 @@ export function createApiRouter(): express.Router {
         const authUser = await resolveAuthoritativeUser(req, res);
         if (!authUser) return;
 
-        const pdpaCheck = containsSensitiveIdData(req.body || {});
+        const referralContent = { ...req.body };
+        for (const key of ['graduate_id', 'company_id', 'demand_id']) {
+          if (/^[a-z]+-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(referralContent[key])) {
+            delete referralContent[key];
+          }
+        }
+        const pdpaCheck = containsSensitiveIdData(referralContent);
         if (pdpaCheck.blocked) {
           res.status(400).json({ error: pdpaCheck.reason });
           return;
@@ -2005,8 +2028,28 @@ export function createApiRouter(): express.Router {
           return;
         }
 
+        const demandId = req.body?.demand_id;
+        if (demandId !== undefined) {
+          const demand = recruitmentEnabled() && typeof demandId === 'string'
+            ? (await db.listDemands()).find(d => d.id === demandId) : null;
+          if (!demand || demand.company_id !== company.id || demand.status === 'Fulfilled' ||
+              demand.job_title.trim() !== position) {
+            res.status(400).json({ error: 'Choose a current hiring request for this company.' });
+            return;
+          }
+        }
+        if (!graduate.account_consent) {
+          res.status(403).json({error:'The candidate has not granted account consent.',code:'consent'});
+          return;
+        }
+        if ((await db.listReferrals()).some(r=>r.company_id===companyId && r.graduate_id===graduateId &&
+          r.recommended_position.trim().toLowerCase()===position.toLowerCase())) {
+          res.status(409).json({error:'This candidate was already referred for this position.',code:'duplicate'});
+          return;
+        }
         const now = new Date().toISOString();
         const created = await db.createReferral({
+          ...(demandId ? { demand_id: demandId } : {}),
           id: `ref-${crypto.randomUUID()}`,
           graduate_id: graduate.id,
           company_id: company.id,
@@ -2022,6 +2065,10 @@ export function createApiRouter(): express.Router {
         const [enriched] = await enrichReferralsForRole([created], 'cedec_admin', true);
         res.status(201).json({ referral: enriched });
       } catch (err) {
+        if (err instanceof DuplicateRecordError) {
+          res.status(409).json({error:'This candidate was already referred for this position.',code:'duplicate'});
+          return;
+        }
         handleRouteError(res, err);
       }
     }
@@ -2178,7 +2225,14 @@ export function createApiRouter(): express.Router {
           return;
         }
 
+        const extra = recruitmentEnabled() && (body.opportunity_type || body.workplace_location);
+        if (extra && (!opportunities.includes(body.opportunity_type) || typeof body.workplace_location!=='string' ||
+          body.workplace_location.length>140)) {
+          res.status(400).json({error:'Choose an opportunity type and enter a workplace location.'});
+          return;
+        }
         const created = await db.createDemand({
+          ...(extra ? {opportunity_type:body.opportunity_type, workplace_location:body.workplace_location.trim()} : {}),
           id: `dem-${crypto.randomUUID()}`,
           company_id: company.id,
           company_name: company.name,

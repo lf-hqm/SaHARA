@@ -728,7 +728,9 @@ export function serializeCedecReferralSummary(
   grad: GraduateProfile | undefined,
   comp: Company | undefined
 ): Referral {
-  return buildBaseReferralSummary(r, grad, comp, true);
+  const summary = buildBaseReferralSummary(r, grad, comp, true);
+  if (r.demand_id) summary.demand_id = String(r.demand_id);
+  return summary;
 }
 
 // ---------------------------------------------------------------------------
@@ -815,6 +817,8 @@ export function serializeDemand(demand: EmployerDemand): EmployerDemand {
     expected_intake_date: String(demand.expected_intake_date || ''),
     salary_range: String(demand.salary_range || ''),
     language_requirements: String(demand.language_requirements || ''),
+    ...(demand.opportunity_type ? {opportunity_type: String(demand.opportunity_type)} : {}),
+    ...(demand.workplace_location ? {workplace_location: String(demand.workplace_location)} : {}),
     additional_notes: String(demand.additional_notes || ''),
     status: demand.status as DemandStatus,
     created_at: String(demand.created_at || ''),

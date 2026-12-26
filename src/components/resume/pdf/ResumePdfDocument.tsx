@@ -178,7 +178,7 @@ function AtsFriendlyPdfPage({ model }: { model: ResumePdfDocumentModel }) {
                 fontSize: 9.8,
                 fontWeight: 700,
                 textTransform: 'uppercase',
-                letterSpacing: 0.6,
+                letterSpacing: 0.25,
                 color: '#171717',
               }}
             >
@@ -224,7 +224,7 @@ function ClassicPdfPage({ model }: { model: ResumePdfDocumentModel }) {
             fontSize: 9.4,
             fontWeight: 700,
             textTransform: 'uppercase',
-            letterSpacing: 1.2,
+            letterSpacing: 0.25,
             color: theme.primary,
             marginRight: 8,
           }}
@@ -377,7 +377,7 @@ function ModernPdfPage({ model }: { model: ResumePdfDocumentModel }) {
           fontSize: 9.4,
           fontWeight: 700,
           textTransform: 'uppercase',
-          letterSpacing: 1.0,
+          letterSpacing: 0.25,
           color: theme.primary,
           marginBottom: spacing.headingMb,
         }}
@@ -514,7 +514,7 @@ function ModernPdfPage({ model }: { model: ResumePdfDocumentModel }) {
                   fontSize: 8.2,
                   fontWeight: 700,
                   textTransform: 'uppercase',
-                  letterSpacing: 1.0,
+                  letterSpacing: 0.25,
                   color: theme.accentText,
                   marginBottom: 4,
                 }}
@@ -547,7 +547,7 @@ function ModernPdfPage({ model }: { model: ResumePdfDocumentModel }) {
                   fontSize: 8.2,
                   fontWeight: 700,
                   textTransform: 'uppercase',
-                  letterSpacing: 1.0,
+                  letterSpacing: 0.25,
                   color: theme.accentText,
                   marginBottom: 4,
                 }}
@@ -567,7 +567,7 @@ function ModernPdfPage({ model }: { model: ResumePdfDocumentModel }) {
                   fontSize: 8.2,
                   fontWeight: 700,
                   textTransform: 'uppercase',
-                  letterSpacing: 1.0,
+                  letterSpacing: 0.25,
                   color: theme.accentText,
                   marginBottom: Math.max(4, spacing.headingMb - 1),
                 }}
@@ -672,7 +672,7 @@ function ProfessionalPdfPage({ model }: { model: ResumePdfDocumentModel }) {
             fontSize: 9.4,
             fontWeight: 700,
             textTransform: 'uppercase',
-            letterSpacing: 1.0,
+            letterSpacing: 0.25,
             color: theme.primary,
           }}
         >
@@ -859,7 +859,7 @@ function ExecutivePdfPage({ model }: { model: ResumePdfDocumentModel }) {
               fontSize: 8.6,
               fontWeight: 700,
               textTransform: 'uppercase',
-              letterSpacing: 1.2,
+              letterSpacing: 0.25,
               color: theme.accentText,
               marginBottom: Math.max(3, spacing.headingMb - 1),
             }}
@@ -893,7 +893,7 @@ function ExecutivePdfPage({ model }: { model: ResumePdfDocumentModel }) {
               fontSize: 9.2,
               fontWeight: 700,
               textTransform: 'uppercase',
-              letterSpacing: 1.2,
+              letterSpacing: 0.25,
               color: theme.primary,
             }}
           >
@@ -952,7 +952,7 @@ function ExecutivePdfPage({ model }: { model: ResumePdfDocumentModel }) {
               fontSize: 9.8,
               fontWeight: 700,
               textTransform: 'uppercase',
-              letterSpacing: 1.0,
+              letterSpacing: 0.25,
               color: theme.accentText,
               marginTop: 3,
             }}
@@ -1052,7 +1052,7 @@ function CreativePdfPage({ model }: { model: ResumePdfDocumentModel }) {
             fontSize: 9.4,
             fontWeight: 700,
             textTransform: 'uppercase',
-            letterSpacing: 1.0,
+            letterSpacing: 0.25,
             color: theme.primary,
             marginRight: 7,
           }}
@@ -1189,7 +1189,7 @@ function CreativePdfPage({ model }: { model: ResumePdfDocumentModel }) {
                     fontSize: 8.2,
                     fontWeight: 700,
                     textTransform: 'uppercase',
-                    letterSpacing: 1.0,
+                    letterSpacing: 0.25,
                     color: theme.primary,
                     marginBottom: 4,
                   }}
@@ -1214,7 +1214,7 @@ function CreativePdfPage({ model }: { model: ResumePdfDocumentModel }) {
                     fontSize: 8.2,
                     fontWeight: 700,
                     textTransform: 'uppercase',
-                    letterSpacing: 1.0,
+                    letterSpacing: 0.25,
                     color: theme.primary,
                     marginBottom: Math.max(4, spacing.headingMb - 1),
                   }}
@@ -1287,7 +1287,7 @@ function FreshGraduatePdfPage({ model }: { model: ResumePdfDocumentModel }) {
             fontSize: 9.6,
             fontWeight: 700,
             textTransform: 'uppercase',
-            letterSpacing: 0.8,
+            letterSpacing: 0.25,
             color: theme.accentText,
           }}
         >
@@ -1490,7 +1490,7 @@ function StemTechnicalPdfPage({ model }: { model: ResumePdfDocumentModel }) {
             fontSize: 9.2,
             fontWeight: 700,
             textTransform: 'uppercase',
-            letterSpacing: 0.9,
+            letterSpacing: 0.25,
             color: theme.primary,
           }}
         >
