@@ -210,8 +210,8 @@ export function CreativeTemplate({ data, locale }: ResumeTemplateProps) {
       className="bg-white text-[#102536] font-sans"
     >
       {/* Top Geometric Accent Masthead (No photo) */}
-      <div className="h-2 w-full bg-[#008278]" aria-hidden="true" />
-      <header className="px-6 pt-6 pb-5 sm:px-9 sm:pt-7 sm:pb-6 border-b border-[#DFE5EB]">
+      <div className="h-2 w-full bg-[#008278] print:hidden" aria-hidden="true" />
+      <header className="px-6 pt-6 pb-5 sm:px-9 sm:pt-7 sm:pb-6 border-b border-[#DFE5EB] print:border-t-[3px] print:border-t-[#0D2942] print:px-1 print:pt-4">
         <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
             {data.full_name && (

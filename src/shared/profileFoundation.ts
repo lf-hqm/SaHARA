@@ -2220,6 +2220,17 @@ export function normalizeProfileForResume(
     profile.institution?.trim() || profile.programme?.trim() || profile.qualification_level?.trim()
   );
   if (hasPrimaryEducation) {
+    const isExplicitCurrentStage =
+      profile.academic_stage === 'active_student' ||
+      profile.academic_stage === 'final_year_student';
+    const isExplicitCompletedStage =
+      profile.academic_stage === 'fresh_graduate' ||
+      profile.academic_stage === 'experienced_alumni';
+    const isLegacyInProgress =
+      profile.transcript_status === 'Final-Year Student (In Progress)';
+    const primaryIsCurrent =
+      isExplicitCurrentStage || (!isExplicitCompletedStage && isLegacyInProgress);
+
     education.push({
       id: 'primary-education',
       source: 'primary_legacy',
@@ -2230,11 +2241,8 @@ export function normalizeProfileForResume(
       graduation_year: typeof profile.graduation_year === 'number' ? profile.graduation_year : null,
       expected_graduation_month: profile.expected_graduation_month ?? null,
       start_month: null,
-      end_month: profile.expected_graduation_month ?? null,
-      is_current:
-        profile.academic_stage === 'active_student' ||
-        profile.academic_stage === 'final_year_student' ||
-        profile.transcript_status === 'Final-Year Student (In Progress)',
+      end_month: primaryIsCurrent ? (profile.expected_graduation_month ?? null) : null,
+      is_current: primaryIsCurrent,
       transcript_status: (profile.transcript_status || '').trim(),
       cgpa: typeof profile.cgpa === 'number' ? profile.cgpa : null,
       cgpa_scale: typeof profile.cgpa_scale === 'number' ? profile.cgpa_scale : null,

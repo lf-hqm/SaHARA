@@ -6,6 +6,7 @@ import {
   type ExtendedGraduateProfileFields,
 } from './profileContracts.ts';
 import type { GraduateProfile } from './types.ts';
+import { normalizeProfileForResume } from './profileFoundation.ts';
 import { TRANSLATIONS } from './i18n.ts';
 import {
   buildSafeResumeDocumentData,
@@ -490,3 +491,325 @@ describe('Step 5D — D. Formatting, Empty Sections, Bilingual & Edge Cases', ()
     );
   });
 });
+
+describe('Step 5D Final Safeguards — VAL-5D-001: Strict Resume URL Validation', () => {
+  it('accepts legitimate HTTP/HTTPS links and rejects localhost, credentials, unsafe schemes, and malformed hosts', () => {
+    // Valid URLs preserved
+    assert.equal(sanitizeResumeExternalUrl('https://example.com'), 'https://example.com/');
+    assert.equal(
+      sanitizeResumeExternalUrl('https://github.com/aisyah-sabah/solar-alert'),
+      'https://github.com/aisyah-sabah/solar-alert'
+    );
+    assert.equal(
+      sanitizeResumeExternalUrl('https://www.linkedin.com/in/aisyah-rahman-ums'),
+      'https://www.linkedin.com/in/aisyah-rahman-ums'
+    );
+    assert.equal(
+      sanitizeResumeExternalUrl('https://aws.amazon.com/verification/demo?id=123'),
+      'https://aws.amazon.com/verification/demo?id=123'
+    );
+    assert.equal(
+      sanitizeResumeExternalUrl('http://portfolio.ums-student.my/projects'),
+      'http://portfolio.ums-student.my/projects'
+    );
+    // Bare domain normalised via validatePortfolioUrl
+    assert.equal(
+      sanitizeResumeExternalUrl('linkedin.com/in/aisyah-sabah'),
+      'https://linkedin.com/in/aisyah-sabah'
+    );
+
+    // Explicitly rejected unsafe / invalid URLs (fictional credentials only)
+    const rejectedInputs = [
+      'https://localhost/foo',
+      'http://localhost:3000/profile',
+      'https://sub.localhost/foo',
+      'https://mydevice.local/resume',
+      'http://127.0.0.1/test',
+      'http://[::1]/test',
+      'http://x',
+      'https://user:password@example.com',
+      'https://demo-user:demo-pass@example.com/path',
+      'https://demo-user@example.com',
+      'javascript:alert(1)',
+      'JAVASCRIPT:void(0)',
+      'data:text/html,example',
+      'file:///etc/passwd',
+      'vbscript:msgbox(1)',
+      'ftp://example.com/file.pdf',
+      'https://bad..host.com',
+      'https://-bad.example.com',
+      'https://example.com/with space',
+      'https://example.c',
+      'not-a-valid-url',
+      '',
+    ];
+
+    for (const input of rejectedInputs) {
+      assert.equal(
+        sanitizeResumeExternalUrl(input),
+        '',
+        `Expected unsafe/malformed URL to be rejected: ${input}`
+      );
+    }
+  });
+
+  it('applies safe URL filtering consistently across profile links, projects, and certifications without mutating inputs', () => {
+    const profileInput: Partial<GraduateProfile> = {
+      full_name: 'Nurul Aina',
+      portfolio_url: 'https://user:password@example.com',
+    };
+    const extendedInput: ExtendedGraduateProfileFields = {
+      linkedin_url: 'https://linkedin.com/in/nurul-aina-ums',
+      github_url: 'https://localhost/foo',
+      other_links: [
+        { id: 'l1', label: 'Good Site', url: 'https://example.com/work' },
+        { id: 'l2', label: 'Short Bad', url: 'http://x' },
+        { id: 'l3', label: 'Data Bad', url: 'data:text/html,example' },
+      ],
+      projects: [
+        {
+          id: 'p1',
+          title: 'Safe Project',
+          role: 'Author',
+          category: 'personal',
+          start_month: '2026-01',
+          end_month: null,
+          is_ongoing: true,
+          description: 'Desc',
+          technologies: ['TypeScript'],
+          url: 'https://example.com/project',
+          highlights: [],
+        },
+        {
+          id: 'p2',
+          title: 'Unsafe Project',
+          role: 'Author',
+          category: 'personal',
+          start_month: '2026-01',
+          end_month: null,
+          is_ongoing: false,
+          description: 'Desc',
+          technologies: [],
+          url: 'https://user:password@example.com/repo',
+          highlights: [],
+        },
+      ],
+      detailed_certifications: [
+        {
+          id: 'c1',
+          name: 'Valid Cert',
+          issuer: 'Org',
+          issue_month: '2025-06',
+          expiry_month: null,
+          credential_id: '',
+          credential_url: 'https://example.com/cert',
+        },
+        {
+          id: 'c2',
+          name: 'Unsafe Cert',
+          issuer: 'Org',
+          issue_month: '2025-05',
+          expiry_month: null,
+          credential_id: '',
+          credential_url: 'javascript:alert(1)',
+        },
+      ],
+    };
+
+    const snapProfile = JSON.stringify(profileInput);
+    const snapExtended = JSON.stringify(extendedInput);
+    const doc = buildSafeResumeDocumentData(profileInput, extendedInput, 'en');
+
+    assert.equal(JSON.stringify(profileInput), snapProfile);
+    assert.equal(JSON.stringify(extendedInput), snapExtended);
+
+    assert.deepEqual(
+      doc.links.map((l) => l.url),
+      ['https://linkedin.com/in/nurul-aina-ums', 'https://example.com/work']
+    );
+    assert.equal(doc.projects.find((p) => p.id === 'p1')?.url, 'https://example.com/project');
+    assert.equal(doc.projects.find((p) => p.id === 'p2')?.url, '');
+    assert.equal(
+      doc.certifications.find((c) => c.id === 'c1')?.credential_url,
+      'https://example.com/cert'
+    );
+    assert.equal(doc.certifications.find((c) => c.id === 'c2')?.credential_url, '');
+  });
+});
+
+describe('Step 5D Final Safeguards — DATA-5D-001: Accurate Graduation Timeline Resolution', () => {
+  it('prioritises completed graduation_year over stale expected_graduation_month for fresh graduates and experienced alumni', () => {
+    // Exact reproduced scenario: fresh_graduate + graduation_year 2024 + stale expected_graduation_month 2027-06
+    const freshProfile: Partial<GraduateProfile> = {
+      full_name: 'Hafiz Azman',
+      institution: 'Universiti Malaysia Sabah (UMS)',
+      programme: 'Mechanical Engineering',
+      qualification_level: 'Bachelor Degree',
+      graduation_year: 2024,
+      transcript_status: 'Official Transcript Available',
+    };
+    const freshExt: ExtendedGraduateProfileFields = {
+      academic_stage: 'fresh_graduate',
+      expected_graduation_month: '2027-06',
+    };
+
+    // Check normalizeProfileForResume directly does not copy stale expected_graduation_month into end_month
+    const norm = normalizeProfileForResume({ ...freshProfile, ...freshExt }, null);
+    assert.equal(norm.education[0].is_current, false);
+    assert.equal(norm.education[0].end_month, null);
+
+    const docEn = buildSafeResumeDocumentData(freshProfile, freshExt, 'en');
+    const docBm = buildSafeResumeDocumentData(freshProfile, freshExt, 'bm');
+    assert.equal(docEn.is_current_student, false);
+    assert.equal(docEn.education[0].timeline_status, 'completed');
+    assert.equal(formatEducationTimeline(docEn.education[0], 'en'), 'Class of 2024');
+    assert.equal(formatEducationTimeline(docBm.education[0], 'bm'), 'Kohort 2024');
+    assert.equal(formatEducationTimeline(docEn.education[0], 'en').includes('2027'), false);
+
+    // Experienced alumni with stale expected_graduation_month
+    const alumniDoc = buildSafeResumeDocumentData(
+      { ...freshProfile, graduation_year: 2021 },
+      { academic_stage: 'experienced_alumni', expected_graduation_month: '2026-10' },
+      'en'
+    );
+    assert.equal(alumniDoc.is_current_student, false);
+    assert.equal(alumniDoc.education[0].timeline_status, 'completed');
+    assert.equal(formatEducationTimeline(alumniDoc.education[0], 'en'), 'Class of 2021');
+
+    // Fresh graduate with missing graduation_year and stale expected_graduation_month must NOT assert completion in 2027
+    const missingGradYearDoc = buildSafeResumeDocumentData(
+      { ...freshProfile, graduation_year: undefined },
+      { academic_stage: 'fresh_graduate', expected_graduation_month: '2027-06' },
+      'en'
+    );
+    assert.equal(formatEducationTimeline(missingGradYearDoc.education[0], 'en'), '');
+  });
+
+  it('displays expected graduation clearly for current students (active_student & final_year_student)', () => {
+    const studentProfile: Partial<GraduateProfile> = {
+      full_name: 'Siti Aisyah',
+      institution: 'UMS',
+      programme: 'Data Science',
+      qualification_level: 'Bachelor Degree',
+      graduation_year: 2027,
+      transcript_status: 'Final-Year Student (In Progress)',
+    };
+
+    const finalYearEn = buildSafeResumeDocumentData(
+      studentProfile,
+      { academic_stage: 'final_year_student', expected_graduation_month: '2027-06' },
+      'en'
+    );
+    const finalYearBm = buildSafeResumeDocumentData(
+      studentProfile,
+      { academic_stage: 'final_year_student', expected_graduation_month: '2027-06' },
+      'bm'
+    );
+    assert.equal(finalYearEn.is_current_student, true);
+    assert.equal(finalYearEn.education[0].timeline_status, 'current');
+    assert.equal(formatEducationTimeline(finalYearEn.education[0], 'en'), 'Expected Graduation: Jun 2027');
+    assert.equal(
+      formatEducationTimeline(finalYearBm.education[0], 'bm'),
+      'Jangkaan Tamat Pengajian: Jun 2027'
+    );
+
+    // Active student with no dates at all -> In Progress (never invents a date)
+    const activeNoDate = buildSafeResumeDocumentData(
+      { full_name: 'Adam', institution: 'UMS', programme: 'Physics' },
+      { academic_stage: 'active_student', expected_graduation_month: null },
+      'en'
+    );
+    assert.equal(activeNoDate.is_current_student, true);
+    assert.equal(formatEducationTimeline(activeNoDate.education[0], 'en'), 'In Progress');
+    assert.equal(
+      formatEducationTimeline(activeNoDate.education[0], 'bm'),
+      'Sedang Mengikuti Pengajian'
+    );
+  });
+
+  it('handles continuing_studies, legacy null academic_stage, and conflicting stage/transcript safely with neutral wording', () => {
+    // 1. Continuing studies with expected graduation month only -> current
+    const contCurrent = buildSafeResumeDocumentData(
+      { full_name: 'Farah', institution: 'UMS', programme: 'MSc AI' },
+      { academic_stage: 'continuing_studies', expected_graduation_month: '2028-05' },
+      'en'
+    );
+    assert.equal(formatEducationTimeline(contCurrent.education[0], 'en'), 'Expected Graduation: May 2028');
+    assert.equal(
+      formatEducationTimeline(contCurrent.education[0], 'bm'),
+      'Jangkaan Tamat Pengajian: Mei 2028'
+    );
+
+    // 2. Continuing studies with both completed graduation_year and expected_graduation_month -> neutral year (not asserting 2028 completion)
+    const contBoth = buildSafeResumeDocumentData(
+      { full_name: 'Farah', institution: 'UMS', programme: 'Computer Science', graduation_year: 2024 },
+      { academic_stage: 'continuing_studies', expected_graduation_month: '2028-05' },
+      'en'
+    );
+    assert.equal(contBoth.education[0].timeline_status, 'ambiguous');
+    assert.equal(formatEducationTimeline(contBoth.education[0], 'en'), '2024');
+
+    // 3. Legacy profile with null academic_stage + Official Transcript -> completed graduation_year
+    const legacyCompleted = buildSafeResumeDocumentData(
+      {
+        full_name: 'Daniel',
+        institution: 'UMS',
+        programme: 'Industrial Physics',
+        graduation_year: 2025,
+        transcript_status: 'Official Transcript Available',
+      },
+      { academic_stage: null, expected_graduation_month: '2027-06' },
+      'en'
+    );
+    assert.equal(legacyCompleted.education[0].timeline_status, 'completed');
+    assert.equal(formatEducationTimeline(legacyCompleted.education[0], 'en'), 'Class of 2025');
+
+    // 4. Legacy profile with null academic_stage + empty transcript_status + graduation_year -> conservative neutral year
+    const legacyNeutral = buildSafeResumeDocumentData(
+      {
+        full_name: 'Daniel',
+        institution: 'UMS',
+        programme: 'Industrial Physics',
+        graduation_year: 2025,
+        transcript_status: '',
+      },
+      { academic_stage: null },
+      'en'
+    );
+    assert.equal(legacyNeutral.education[0].timeline_status, 'ambiguous');
+    assert.equal(formatEducationTimeline(legacyNeutral.education[0], 'en'), '2025');
+
+    // 5. Conflicting: academic_stage fresh_graduate + legacy Final-Year Student (In Progress)
+    const conflictFresh = buildSafeResumeDocumentData(
+      {
+        full_name: 'Ivan',
+        institution: 'KV Sandakan',
+        programme: 'Electrical Technology',
+        graduation_year: 2024,
+        transcript_status: 'Final-Year Student (In Progress)',
+      },
+      { academic_stage: 'fresh_graduate', expected_graduation_month: '2027-06' },
+      'en'
+    );
+    assert.equal(conflictFresh.education[0].timeline_status, 'ambiguous');
+    assert.equal(conflictFresh.is_current_student, false);
+    assert.equal(formatEducationTimeline(conflictFresh.education[0], 'en'), '2024');
+
+    // 6. Conflicting: academic_stage final_year_student + Official Transcript Available
+    const conflictStudent = buildSafeResumeDocumentData(
+      {
+        full_name: 'Mei Ling',
+        institution: 'UMS',
+        programme: 'Biotechnology',
+        graduation_year: 2026,
+        transcript_status: 'Official Transcript Available',
+      },
+      { academic_stage: 'final_year_student', expected_graduation_month: '2027-06' },
+      'en'
+    );
+    assert.equal(conflictStudent.education[0].timeline_status, 'ambiguous');
+    assert.equal(conflictStudent.is_current_student, false);
+    assert.equal(formatEducationTimeline(conflictStudent.education[0], 'en'), '2026');
+  });
+});
+

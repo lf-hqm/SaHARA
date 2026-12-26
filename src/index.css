@@ -443,6 +443,10 @@
     transform: none !important;
   }
 
+  .min-h-screen {
+    min-height: 0 !important;
+  }
+
   .resume-preview-canvas {
     background: #FFFFFF !important;
     border: none !important;
@@ -461,6 +465,11 @@
     width: 100% !important;
     overflow: visible !important;
     background: #FFFFFF !important;
+  }
+
+  .resume-print-sheet > [data-resume-template] {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
   }
 
   .resume-section-heading {
@@ -496,9 +505,43 @@
     padding: 16px 4px !important;
   }
 
-  /* Ensure dark corporate header stays legible even if browser background graphics are disabled */
+  /* Guaranteed print-safe contrast for dark corporate headers even when browser
+     background graphics are disabled or printed in grayscale. */
   .resume-dark-banner {
-    border-bottom: 2px solid #0D2942 !important;
+    background: #FFFFFF !important;
+    color: #0D2942 !important;
+    border-top: 3px solid #0D2942 !important;
+    border-bottom: 1.5px solid #0D2942 !important;
+    padding: 14px 4px 12px 4px !important;
+  }
+
+  .resume-dark-banner-name {
+    color: #0D2942 !important;
+  }
+
+  .resume-dark-banner-headline {
+    color: #1E293B !important;
+  }
+
+  .resume-dark-banner-meta {
+    color: #1E293B !important;
+  }
+
+  .resume-dark-banner-links {
+    border-top-color: #CBD5E1 !important;
+    color: #0D2942 !important;
+  }
+
+  .resume-dark-banner-link {
+    color: #0D2942 !important;
+    text-decoration-color: #475569 !important;
+  }
+
+  .resume-incomplete-print-notice {
+    display: block !important;
+    background: #FFFFFF !important;
+    color: #0D2942 !important;
+    border: 2px solid #0D2942 !important;
   }
 
   a {

@@ -164,7 +164,7 @@ export function ResumeEducationList({
                   edu.honours_or_awards
                     ? `${rb.labels.honoursPrefix} ${edu.honours_or_awards}`
                     : '',
-                  !edu.is_current && transcriptText ? transcriptText : '',
+                  edu.timeline_status === 'completed' && transcriptText ? transcriptText : '',
                 ]
                   .filter(Boolean)
                   .join(' · ')}

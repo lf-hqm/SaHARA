@@ -23,6 +23,32 @@ interface ResumeBuilderProps {
 
 type ExtendedLoadStatus = 'loading' | 'ready' | 'error';
 
+const EXPECTED_EXTENDED_KEYS = [
+  'headline',
+  'academic_stage',
+  'opportunity_preference',
+  'expected_graduation_month',
+  'current_location',
+  'cgpa',
+  'cgpa_scale',
+  'linkedin_url',
+  'github_url',
+  'other_links',
+  'additional_education',
+  'work_experiences',
+  'projects',
+  'activities_awards',
+  'detailed_certifications',
+] as const;
+
+function isValidExtendedPayload(value: unknown): value is ExtendedGraduateProfileFields {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const record = value as Record<string, unknown>;
+  // Accept empty extended records for legacy-only profiles as long as at least one
+  // known extended schema key is present (reject unrelated/malformed envelopes like `{ foo: 1 }` or `{}`).
+  return EXPECTED_EXTENDED_KEYS.some((key) => key in record);
+}
+
 export function ResumeBuilder({
   profile,
   locale,
@@ -41,21 +67,28 @@ export function ResumeBuilder({
   const [showPartialFallback, setShowPartialFallback] = useState(false);
 
   const fetchGenRef = useRef(0);
+  const activeSessionRef = useRef(`${profile.id}::${sessionResetKey}`);
+  activeSessionRef.current = `${profile.id}::${sessionResetKey}`;
 
   const loadExtendedProfile = useCallback(async () => {
     const gen = ++fetchGenRef.current;
+    const expectedSession = `${profile.id}::${sessionResetKey}`;
     setExtStatus('loading');
+    setExtendedFields(null);
     setExtErrorMsg('');
     setShowPartialFallback(false);
 
     try {
       // Strictly fetch core-extended profile only — NEVER fetch /references or private profile in Step 5D
       const response = await api.getGraduateExtended(profile.id);
-      if (fetchGenRef.current !== gen) return;
-      setExtendedFields(response || null);
+      if (fetchGenRef.current !== gen || activeSessionRef.current !== expectedSession) return;
+      if (!isValidExtendedPayload(response)) {
+        throw new ApiError('Invalid extended profile response from server.', 502);
+      }
+      setExtendedFields(response);
       setExtStatus('ready');
     } catch (err) {
-      if (fetchGenRef.current !== gen) return;
+      if (fetchGenRef.current !== gen || activeSessionRef.current !== expectedSession) return;
       setExtendedFields(null);
       setExtStatus('error');
       setExtErrorMsg(
@@ -64,7 +97,7 @@ export function ResumeBuilder({
           : rb.extendedErrorBody
       );
     }
-  }, [profile.id, locale, rb.extendedErrorBody]);
+  }, [profile.id, sessionResetKey, locale, rb.extendedErrorBody]);
 
   useEffect(() => {
     void loadExtendedProfile();
@@ -85,7 +118,8 @@ export function ResumeBuilder({
     [profile, extendedFields, extStatus, locale]
   );
 
-  const canPrint = extStatus === 'ready' && docData.hasAnyProfileContent;
+  const isCompleteReady = extStatus === 'ready';
+  const canPrint = isCompleteReady && docData.hasAnyProfileContent;
 
   const handlePrint = () => {
     if (!canPrint) return;
@@ -135,6 +169,19 @@ export function ResumeBuilder({
         onSelectTemplate={onSelectTemplate}
         locale={locale}
       />
+
+      {/* Print-only bilingual safeguard when native print (Ctrl+P) is invoked before complete load */}
+      {!isCompleteReady && (
+        <section
+          data-print-incomplete-notice="true"
+          className="hidden print:block resume-incomplete-print-notice rounded-none border-2 border-[#0D2942] bg-white p-6 text-[#0D2942]"
+        >
+          <h2 className="text-lg font-bold text-[#0D2942]">{rb.printIncompleteTitle}</h2>
+          <p className="mt-2 text-sm leading-relaxed text-[#1E293B]">
+            {extStatus === 'loading' ? rb.printIncompleteLoadingBody : rb.printIncompleteBody}
+          </p>
+        </section>
+      )}
 
       {/* Loading State */}
       {extStatus === 'loading' && (
@@ -199,7 +246,7 @@ export function ResumeBuilder({
       )}
 
       {/* Live Preview or Empty Profile Guidance */}
-      {(extStatus === 'ready' || (extStatus === 'error' && showPartialFallback)) && (
+      {(isCompleteReady || (extStatus === 'error' && showPartialFallback)) && (
         <>
           {!docData.hasAnyProfileContent ? (
             <section className="no-print rounded-2xl border border-[#DFE5EB] bg-white p-8 text-center space-y-3">
@@ -224,6 +271,7 @@ export function ResumeBuilder({
                 templateId={selectedTemplate}
                 data={docData}
                 locale={locale}
+                isIncompletePreview={!isCompleteReady}
               />
 
               <div className="no-print flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between text-xs text-[#607080] px-1">

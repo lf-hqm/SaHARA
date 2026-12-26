@@ -18,11 +18,16 @@ export const RESUME_BUILDER_EN = {
     'Your work experience, projects, education history, links, or activities could not be loaded right now. Retry to ensure your résumé is complete before printing.',
   retryBtn: 'Retry Loading',
   printBlockedErrorHint:
-    'Printing is paused while extended profile details fail to load so you do not accidentally print an incomplete résumé.',
+    'The Print button is disabled and partial previews are excluded from print output until extended profile details load successfully.',
+  printIncompleteTitle: 'Incomplete Résumé — Not Ready to Print',
+  printIncompleteBody:
+    'Your extended profile details (work experience, projects, education history, links, or activities) could not be loaded. Return to SaHARA, retry loading your full profile, and print again once complete.',
+  printIncompleteLoadingBody:
+    'Your full profile details are still loading in SaHARA. Wait for the preview to finish loading before printing.',
   showPartialPreviewBtn: 'Preview saved core details only',
   hidePartialPreviewBtn: 'Hide partial preview',
   partialPreviewBanner:
-    'Incomplete preview — showing saved core profile details only because extended profile details failed to load. Retry above before printing.',
+    'Incomplete preview — showing saved core profile details only because extended profile details failed to load. This partial preview is excluded from printing; retry above before printing.',
   emptyProfileTitle: 'Complete your profile to build your résumé',
   emptyProfileBody:
     'Add your name, education, skills, or projects in My Profile and they will appear here automatically across all eight templates.',
@@ -111,6 +116,8 @@ export const RESUME_BUILDER_EN = {
     expectedGraduationPrefix: 'Expected Graduation:',
     expectedShortPrefix: 'Expected',
     graduatedShortPrefix: 'Class of',
+    inProgress: 'In Progress',
+    targetGraduationPrefix: 'Target Graduation:',
     present: 'Present',
     ongoing: 'Ongoing',
     noExpiry: 'No expiry',
@@ -200,11 +207,16 @@ export const RESUME_BUILDER_BM = {
     'Pengalaman kerja, projek, sejarah pendidikan, pautan, atau aktiviti anda tidak dapat dimuatkan buat masa ini. Cuba lagi supaya resume anda lengkap sebelum dicetak.',
   retryBtn: 'Cuba Muat Semula',
   printBlockedErrorHint:
-    'Cetakan dijeda semasa butiran profil lanjutan gagal dimuatkan supaya anda tidak tercetak resume yang tidak lengkap.',
+    'Butang Cetak dinyahdayakan dan pratonton separa dikecualikan daripada output cetakan sehingga butiran profil lanjutan berjaya dimuatkan.',
+  printIncompleteTitle: 'Resume Tidak Lengkap — Belum Sedia Dicetak',
+  printIncompleteBody:
+    'Butiran profil lanjutan anda (pengalaman kerja, projek, sejarah pendidikan, pautan, atau aktiviti) tidak dapat dimuatkan. Kembali ke SaHARA, cuba muat semula profil penuh anda, dan cetak semula apabila lengkap.',
+  printIncompleteLoadingBody:
+    'Butiran penuh profil anda masih dimuatkan dalam SaHARA. Sila tunggu pratonton selesai dimuatkan sebelum mencetak.',
   showPartialPreviewBtn: 'Pratonton butiran teras tersimpan sahaja',
   hidePartialPreviewBtn: 'Sembunyikan pratonton separa',
   partialPreviewBanner:
-    'Pratonton tidak lengkap — memaparkan butiran teras profil tersimpan sahaja kerana butiran profil lanjutan gagal dimuatkan. Sila cuba muat semula di atas sebelum mencetak.',
+    'Pratonton tidak lengkap — memaparkan butiran teras profil tersimpan sahaja kerana butiran profil lanjutan gagal dimuatkan. Pratonton separa ini dikecualikan daripada cetakan; sila cuba muat semula di atas sebelum mencetak.',
   emptyProfileTitle: 'Lengkapkan profil anda untuk membina resume',
   emptyProfileBody:
     'Tambah nama, pendidikan, kemahiran, atau projek anda di Profil Saya dan maklumat tersebut akan muncul di sini secara automatik dalam semua lapan templat.',
@@ -294,6 +306,8 @@ export const RESUME_BUILDER_BM = {
     expectedGraduationPrefix: 'Jangkaan Tamat Pengajian:',
     expectedShortPrefix: 'Jangkaan',
     graduatedShortPrefix: 'Kohort',
+    inProgress: 'Sedang Mengikuti Pengajian',
+    targetGraduationPrefix: 'Sasaran Tamat Pengajian:',
     present: 'Kini',
     ongoing: 'Sedang Berlangsung',
     noExpiry: 'Tiada tamat tempoh',

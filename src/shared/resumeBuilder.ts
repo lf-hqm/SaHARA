@@ -38,6 +38,8 @@ export interface SafeResumeLink {
   kind: 'portfolio' | 'linkedin' | 'github' | 'other';
 }
 
+export type ResumeEducationTimelineStatus = 'current' | 'completed' | 'ambiguous';
+
 export interface SafeResumeEducationItem {
   id: string;
   institution: string;
@@ -49,6 +51,7 @@ export interface SafeResumeEducationItem {
   expected_graduation_month: string;
   graduation_year: number | null;
   is_current: boolean;
+  timeline_status: ResumeEducationTimelineStatus;
   is_primary: boolean;
   cgpa: number | null;
   cgpa_scale: number | null;
@@ -332,16 +335,46 @@ function cleanStringList(items: unknown): string[] {
 }
 
 /**
- * Validates an external URL strictly using http/https checks.
- * Rejects javascript:, data:, vbscript:, malformed strings, or empty strings.
+ * Validates an external resume URL strictly using validatePortfolioUrl and additional
+ * resume-safety rules:
+ * - Requires http: or https: scheme only.
+ * - Checks validatePortfolioUrl(trimmed).valid and uses its normalized URL.
+ * - Rejects embedded credentials (username/password), localhost, loopback/IP literals,
+ *   local-only domains, whitespace, and malformed hostnames.
  */
 export function sanitizeResumeExternalUrl(raw: unknown): string {
   const trimmed = cleanText(raw);
-  if (!trimmed) return '';
-  if (!validatePortfolioUrl(trimmed)) return '';
+  if (!trimmed || /\s/.test(trimmed)) return '';
+  const check = validatePortfolioUrl(trimmed);
+  if (!check.valid || !check.normalized) return '';
   try {
-    const parsed = new URL(trimmed);
+    const parsed = new URL(check.normalized);
     if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+    if (parsed.username || parsed.password) return '';
+
+    const host = parsed.hostname.toLowerCase();
+    if (
+      !host ||
+      !host.includes('.') ||
+      host === 'localhost' ||
+      host.endsWith('.localhost') ||
+      host.endsWith('.local') ||
+      host.startsWith('.') ||
+      host.endsWith('.') ||
+      host.includes('..') ||
+      host.startsWith('[') ||
+      /^\d{1,3}(\.\d{1,3}){3}$/.test(host)
+    ) {
+      return '';
+    }
+
+    const labels = host.split('.');
+    if (labels.some((label) => !label || !/^[a-z0-9-]+$/i.test(label) || label.startsWith('-') || label.endsWith('-'))) {
+      return '';
+    }
+    const tld = labels[labels.length - 1];
+    if (tld.length < 2) return '';
+
     return parsed.toString();
   } catch {
     return '';
@@ -426,8 +459,9 @@ export function formatCgpaDisplay(
 }
 
 /**
- * Formats education timeline cleanly, distinguishing current students' expected graduation
- * from completed graduations so current students are never misrepresented as already graduated.
+ * Formats education timeline cleanly across current students, completed qualifications,
+ * and ambiguous/conflicting legacy records without inventing dates or misrepresenting
+ * an old expected graduation month as a confirmed completion date.
  */
 export function formatEducationTimeline(
   edu: SafeResumeEducationItem,
@@ -438,14 +472,14 @@ export function formatEducationTimeline(
   const endLabel = formatResumeYearMonth(edu.end_month, locale);
   const expectedMonthLabel = formatResumeYearMonth(edu.expected_graduation_month, locale);
 
-  if (edu.is_current) {
+  if (edu.timeline_status === 'current') {
     const expectedPart = expectedMonthLabel
       ? `${rb.labels.expectedGraduationPrefix} ${expectedMonthLabel}`
       : edu.graduation_year
       ? `${rb.labels.expectedGraduationPrefix} ${edu.graduation_year}`
-      : rb.labels.present;
+      : rb.labels.inProgress;
 
-    if (startLabel && expectedPart !== rb.labels.present) {
+    if (startLabel && expectedPart !== rb.labels.inProgress) {
       return `${startLabel} – ${expectedPart}`;
     }
     if (startLabel) {
@@ -454,14 +488,30 @@ export function formatEducationTimeline(
     return expectedPart;
   }
 
+  if (edu.timeline_status === 'ambiguous') {
+    if (startLabel && endLabel) {
+      return `${startLabel} – ${endLabel}`;
+    }
+    if (edu.graduation_year) {
+      return String(edu.graduation_year);
+    }
+    if (expectedMonthLabel) {
+      return `${rb.labels.targetGraduationPrefix} ${expectedMonthLabel}`;
+    }
+    if (endLabel) return endLabel;
+    if (startLabel) return startLabel;
+    return '';
+  }
+
+  // Confirmed completed qualification: never treat expected_graduation_month as completion
   if (startLabel && endLabel) {
     return `${startLabel} – ${endLabel}`;
   }
   if (endLabel) return endLabel;
-  if (startLabel) return startLabel;
   if (edu.graduation_year) {
     return `${rb.labels.graduatedShortPrefix} ${edu.graduation_year}`;
   }
+  if (startLabel) return startLabel;
   return '';
 }
 
@@ -564,12 +614,74 @@ export function buildSafeResumeDocumentData(
   // Never pass private profile data in Step 5D
   const normalized = normalizeProfileForResume(combined, null);
 
-  const isCurrentStudent =
-    normalized.academic_stage === 'active_student' ||
-    normalized.academic_stage === 'final_year_student' ||
-    cleanText(profile?.transcript_status) === 'Final-Year Student (In Progress)';
+  const transcriptStatus = cleanText(profile?.transcript_status);
+  const isLegacyInProgressTranscript =
+    transcriptStatus === 'Final-Year Student (In Progress)';
+  const isLegacyOfficialTranscript =
+    transcriptStatus === 'Official Transcript Available';
+  const isLegacyCompletedTranscript =
+    isLegacyOfficialTranscript ||
+    transcriptStatus === 'Temporary / Provisional Transcript' ||
+    transcriptStatus === 'Awaiting Convocation / Senate Approval';
 
   const expectedGradMonth = cleanText(extended?.expected_graduation_month);
+  const primaryGradYear =
+    typeof profile?.graduation_year === 'number' && Number.isFinite(profile.graduation_year)
+      ? profile.graduation_year
+      : null;
+
+  const resolvePrimaryEducationStatus = (): {
+    isCurrent: boolean;
+    timelineStatus: ResumeEducationTimelineStatus;
+  } => {
+    const stage = normalized.academic_stage;
+
+    if (stage === 'active_student' || stage === 'final_year_student') {
+      if (isLegacyOfficialTranscript) {
+        return { isCurrent: false, timelineStatus: 'ambiguous' };
+      }
+      return { isCurrent: true, timelineStatus: 'current' };
+    }
+
+    if (stage === 'fresh_graduate' || stage === 'experienced_alumni') {
+      if (isLegacyInProgressTranscript) {
+        return { isCurrent: false, timelineStatus: 'ambiguous' };
+      }
+      return { isCurrent: false, timelineStatus: 'completed' };
+    }
+
+    if (stage === 'continuing_studies') {
+      if (isLegacyInProgressTranscript) {
+        return { isCurrent: true, timelineStatus: 'current' };
+      }
+      if (expectedGradMonth && !primaryGradYear) {
+        return { isCurrent: true, timelineStatus: 'current' };
+      }
+      if (primaryGradYear && !expectedGradMonth) {
+        return { isCurrent: false, timelineStatus: 'completed' };
+      }
+      if (primaryGradYear && expectedGradMonth) {
+        return { isCurrent: false, timelineStatus: 'ambiguous' };
+      }
+      return { isCurrent: false, timelineStatus: 'ambiguous' };
+    }
+
+    // Legacy profile with null/missing academic_stage — conservative resolution
+    if (isLegacyInProgressTranscript) {
+      return { isCurrent: true, timelineStatus: 'current' };
+    }
+    if (isLegacyCompletedTranscript) {
+      return { isCurrent: false, timelineStatus: 'completed' };
+    }
+    if (expectedGradMonth && !primaryGradYear) {
+      return { isCurrent: true, timelineStatus: 'current' };
+    }
+    return { isCurrent: false, timelineStatus: 'ambiguous' };
+  };
+
+  const primaryEduResolution = resolvePrimaryEducationStatus();
+  const isCurrentStudent =
+    primaryEduResolution.isCurrent && primaryEduResolution.timelineStatus === 'current';
 
   // Build factual headline fallback without inventing claims
   const explicitHeadline = cleanText(normalized.headline);
@@ -588,12 +700,19 @@ export function buildSafeResumeDocumentData(
   const education: SafeResumeEducationItem[] = normalized.education
     .map((item, idx) => {
       const isPrimary = item.source === 'primary_legacy';
-      const itemIsCurrent = isPrimary
-        ? Boolean(item.is_current || isCurrentStudent)
-        : Boolean(item.is_current);
-      const itemExpectedGrad = itemIsCurrent
-        ? cleanText(item.expected_graduation_month) || (isPrimary ? expectedGradMonth : '')
-        : '';
+      const timelineStatus: ResumeEducationTimelineStatus = isPrimary
+        ? primaryEduResolution.timelineStatus
+        : item.is_current
+        ? 'current'
+        : 'completed';
+      const itemIsCurrent = timelineStatus === 'current';
+      const itemExpectedGrad =
+        timelineStatus === 'current' || (isPrimary && timelineStatus === 'ambiguous')
+          ? cleanText(item.expected_graduation_month) || (isPrimary ? expectedGradMonth : '')
+          : '';
+      const itemEndMonth = isPrimary
+        ? ''
+        : cleanText(item.end_month);
       const validCgpa =
         typeof item.cgpa === 'number' && Number.isFinite(item.cgpa) ? item.cgpa : null;
       const validScale =
@@ -608,13 +727,14 @@ export function buildSafeResumeDocumentData(
           qualification_level: cleanText(item.qualification),
           programme: cleanText(item.programme),
           start_month: cleanText(item.start_month),
-          end_month: cleanText(item.end_month),
+          end_month: itemEndMonth,
           expected_graduation_month: itemExpectedGrad,
           graduation_year:
             typeof item.graduation_year === 'number' && Number.isFinite(item.graduation_year)
               ? item.graduation_year
               : null,
           is_current: itemIsCurrent,
+          timeline_status: timelineStatus,
           is_primary: isPrimary,
           cgpa: validCgpa,
           cgpa_scale: validScale,

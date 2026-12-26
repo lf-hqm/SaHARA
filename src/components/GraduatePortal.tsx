@@ -595,7 +595,7 @@ export function GraduatePortal({
   const mobileBottomTabs = navItems.filter((item) => item.id !== 'help');
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0">
+    <div className="min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0 print:min-h-0 print:bg-white print:pb-0">
       {isDemoSession && (
         <DemoModeBanner
           locale={locale}
@@ -615,7 +615,7 @@ export function GraduatePortal({
         />
       )}
 
-      <div className="flex min-h-screen">
+      <div className="flex min-h-screen print:block print:min-h-0">
         {/* Desktop Sidebar */}
         <aside className="no-print hidden w-64 shrink-0 flex-col justify-between border-r border-[#DFE5EB] bg-white p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
           <div className="space-y-6">

@@ -207,9 +207,18 @@ export const api = {
   },
 
   async getGraduateExtended(id: string): Promise<ExtendedProfileResponse> {
-    const res = await request<{ extended: ExtendedProfileResponse }>(
+    const res = await request<{ extended?: ExtendedProfileResponse }>(
       `/api/graduates/${encodeURIComponent(id)}/extended`
     );
+    if (
+      !res ||
+      typeof res !== 'object' ||
+      !res.extended ||
+      typeof res.extended !== 'object' ||
+      Array.isArray(res.extended)
+    ) {
+      throw new ApiError('Invalid extended profile response from server.', 502);
+    }
     return res.extended;
   },
 

@@ -212,18 +212,18 @@ export function ProfessionalTemplate({ data, locale }: ResumeTemplateProps) {
         <div className="flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
           <div className="min-w-0">
             {data.full_name && (
-              <h2 className="text-[24px] font-bold tracking-tight text-white break-words">
+              <h2 className="resume-dark-banner-name text-[24px] font-bold tracking-tight text-white break-words">
                 {data.full_name}
               </h2>
             )}
             {data.headline && (
-              <p className="mt-1 text-[14px] font-medium text-[#BEECE8] break-words">
+              <p className="resume-dark-banner-headline mt-1 text-[14px] font-medium text-[#BEECE8] break-words">
                 {data.headline}
               </p>
             )}
           </div>
           {contactItems.length > 0 && (
-            <div className="text-[12px] text-[#E2E8F0] space-y-0.5 sm:text-right shrink-0">
+            <div className="resume-dark-banner-meta text-[12px] text-[#E2E8F0] space-y-0.5 sm:text-right shrink-0">
               {contactItems.map((item) => (
                 <p key={item} className="break-words">
                   {item}
@@ -233,14 +233,14 @@ export function ProfessionalTemplate({ data, locale }: ResumeTemplateProps) {
           )}
         </div>
         {data.links.length > 0 && (
-          <div className="mt-3 pt-2.5 border-t border-white/15 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-[#E2E8F0]">
+          <div className="resume-dark-banner-links mt-3 pt-2.5 border-t border-white/15 flex flex-wrap gap-x-4 gap-y-1 text-[11.5px] text-[#E2E8F0]">
             {data.links.map((link) => (
               <ResumeSafeLink
                 key={link.url}
                 href={link.url}
                 label={link.label}
                 displayUrl={link.displayUrl}
-                className="text-white decoration-white/40"
+                className="resume-dark-banner-link text-white decoration-white/40"
               />
             ))}
           </div>
