@@ -169,46 +169,57 @@ export function PdfSectionBody({
               .filter(Boolean)
               .join(' · ');
 
+            const eduTotalChars =
+              (degreeLine || edu.institution).length +
+              edu.institution.length +
+              edu.faculty.length +
+              detailLine.length +
+              edu.relevant_coursework.join(', ').length;
+            const keepEntireEntry =
+              eduTotalChars <= 260 && edu.relevant_coursework.length <= 6;
+
             return (
               <View
                 key={edu.id}
-                wrap={false}
+                wrap={!keepEntireEntry}
                 style={{ marginTop: idx === 0 ? 0 : spacing.entryGap }}
               >
-                <View
-                  style={{
-                    flexDirection: 'row',
-                    justifyContent: 'space-between',
-                    alignItems: 'baseline',
-                  }}
-                >
-                  <Text
+                <View wrap={false} minPresenceAhead={24}>
+                  <View
                     style={{
-                      fontFamily: bodyFont,
-                      fontSize: bodySize + 0.4,
-                      fontWeight: 700,
-                      color: titleColor,
-                      flex: 1,
+                      flexDirection: 'row',
+                      justifyContent: 'space-between',
+                      alignItems: 'baseline',
                     }}
                   >
-                    {degreeLine || edu.institution}
-                  </Text>
-                  {timeline ? <Text style={dateStyle}>{timeline}</Text> : null}
-                </View>
+                    <Text
+                      style={{
+                        fontFamily: bodyFont,
+                        fontSize: bodySize + 0.4,
+                        fontWeight: 700,
+                        color: titleColor,
+                        flex: 1,
+                      }}
+                    >
+                      {degreeLine || edu.institution}
+                    </Text>
+                    {timeline ? <Text style={dateStyle}>{timeline}</Text> : null}
+                  </View>
 
-                {(edu.institution && degreeLine) || edu.faculty ? (
-                  <Text
-                    style={{
-                      fontFamily: bodyFont,
-                      fontSize: bodySize - 0.1,
-                      fontWeight: variant === 'ats' ? 400 : 700,
-                      color: subtitleColor,
-                      marginTop: 1.5,
-                    }}
-                  >
-                    {[edu.institution, edu.faculty].filter(Boolean).join(' · ')}
-                  </Text>
-                ) : null}
+                  {(edu.institution && degreeLine) || edu.faculty ? (
+                    <Text
+                      style={{
+                        fontFamily: bodyFont,
+                        fontSize: bodySize - 0.1,
+                        fontWeight: variant === 'ats' ? 400 : 700,
+                        color: subtitleColor,
+                        marginTop: 1.5,
+                      }}
+                    >
+                      {[edu.institution, edu.faculty].filter(Boolean).join(' · ')}
+                    </Text>
+                  ) : null}
+                </View>
 
                 {detailLine ? (
                   <Text
@@ -260,10 +271,12 @@ export function PdfSectionBody({
               .filter(Boolean)
               .join(' · ');
 
-            // Allow long multi-bullet work entries to flow cleanly across pages;
+            // Allow long multi-bullet or verbose work entries to flow cleanly across pages;
             // keep the role header + organisation together with minPresenceAhead.
-            const keepEntireEntry =
-              exp.highlights.length <= 2 && exp.summary.length <= 180;
+            const expHighlightChars = exp.highlights.reduce((sum, h) => sum + h.length, 0);
+            const expTotalChars =
+              exp.role_title.length + orgMeta.length + exp.summary.length + expHighlightChars;
+            const keepEntireEntry = exp.highlights.length <= 2 && expTotalChars <= 280;
 
             return (
               <View
@@ -378,8 +391,15 @@ export function PdfSectionBody({
             const catLabel = getProjectCategoryLabel(proj.category, docLanguage);
             const metaLine = [catLabel, proj.role].filter(Boolean).join(' · ');
             const isShowcase = Boolean(options.showcaseProjects);
-            const keepEntireEntry =
-              proj.highlights.length <= 2 && proj.summary.length <= 180;
+            const projHighlightChars = proj.highlights.reduce((sum, h) => sum + h.length, 0);
+            const projTotalChars =
+              proj.title.length +
+              metaLine.length +
+              proj.summary.length +
+              projHighlightChars +
+              proj.technologies.join(', ').length +
+              proj.displayUrl.length;
+            const keepEntireEntry = proj.highlights.length <= 2 && projTotalChars <= 280;
 
             return (
               <View
@@ -541,41 +561,45 @@ export function PdfSectionBody({
       if (variant === 'stem' && !options.compact) {
         return (
           <View>
-            {groups.map((group, idx) => (
-              <View
-                key={group.key}
-                wrap={false}
-                style={{
-                  flexDirection: 'row',
-                  marginTop: idx === 0 ? 0 : 4,
-                  alignItems: 'flex-start',
-                }}
-              >
-                <Text
+            {groups.map((group, idx) => {
+              const joined = group.items.join(' · ');
+              const keepGroupAtomic = group.items.length <= 8 && joined.length <= 160;
+              return (
+                <View
+                  key={group.key}
+                  wrap={!keepGroupAtomic}
                   style={{
-                    fontFamily: monoFont,
-                    fontSize: Math.max(7.8, metaSize - 0.3),
-                    fontWeight: 700,
-                    color: theme.primary,
-                    width: 112,
-                    textTransform: 'uppercase',
+                    flexDirection: 'row',
+                    marginTop: idx === 0 ? 0 : 4,
+                    alignItems: 'flex-start',
                   }}
                 >
-                  {group.label.replace(/:$/, '')}
-                </Text>
-                <Text
-                  style={{
-                    fontFamily: monoFont,
-                    fontSize: Math.max(8.0, metaSize - 0.1),
-                    lineHeight: spacing.lineHeight,
-                    color: '#1E293B',
-                    flex: 1,
-                  }}
-                >
-                  {group.items.join(' · ')}
-                </Text>
-              </View>
-            ))}
+                  <Text
+                    style={{
+                      fontFamily: monoFont,
+                      fontSize: Math.max(7.8, metaSize - 0.3),
+                      fontWeight: 700,
+                      color: theme.primary,
+                      width: 112,
+                      textTransform: 'uppercase',
+                    }}
+                  >
+                    {group.label.replace(/:$/, '')}
+                  </Text>
+                  <Text
+                    style={{
+                      fontFamily: monoFont,
+                      fontSize: Math.max(8.0, metaSize - 0.1),
+                      lineHeight: spacing.lineHeight,
+                      color: '#1E293B',
+                      flex: 1,
+                    }}
+                  >
+                    {joined}
+                  </Text>
+                </View>
+              );
+            })}
           </View>
         );
       }
@@ -583,37 +607,42 @@ export function PdfSectionBody({
       if (options.compact) {
         return (
           <View>
-            {groups.map((group, idx) => (
-              <View
-                key={group.key}
-                wrap={false}
-                style={{ marginTop: idx === 0 ? 0 : Math.max(5, spacing.entryGap - 2) }}
-              >
-                <Text
-                  style={{
-                    fontFamily: bodyFont,
-                    fontSize: Math.max(7.8, metaSize - 0.3),
-                    fontWeight: 700,
-                    textTransform: 'uppercase',
-                    color: theme.primary,
-                    letterSpacing: 0.4,
-                  }}
+            {groups.map((group, idx) => {
+              const joined = group.items.join(', ');
+              const keepGroupAtomic = group.items.length <= 8 && joined.length <= 150;
+              return (
+                <View
+                  key={group.key}
+                  wrap={!keepGroupAtomic}
+                  style={{ marginTop: idx === 0 ? 0 : Math.max(5, spacing.entryGap - 2) }}
                 >
-                  {group.label.replace(/:$/, '')}
-                </Text>
-                <Text
-                  style={{
-                    fontFamily: bodyFont,
-                    fontSize: bodySize,
-                    lineHeight: spacing.lineHeight,
-                    color: '#334155',
-                    marginTop: 2,
-                  }}
-                >
-                  {group.items.join(', ')}
-                </Text>
-              </View>
-            ))}
+                  <Text
+                    minPresenceAhead={18}
+                    style={{
+                      fontFamily: bodyFont,
+                      fontSize: Math.max(7.8, metaSize - 0.3),
+                      fontWeight: 700,
+                      textTransform: 'uppercase',
+                      color: theme.primary,
+                      letterSpacing: 0.4,
+                    }}
+                  >
+                    {group.label.replace(/:$/, '')}
+                  </Text>
+                  <Text
+                    style={{
+                      fontFamily: bodyFont,
+                      fontSize: bodySize,
+                      lineHeight: spacing.lineHeight,
+                      color: '#334155',
+                      marginTop: 2,
+                    }}
+                  >
+                    {joined}
+                  </Text>
+                </View>
+              );
+            })}
           </View>
         );
       }
@@ -651,14 +680,17 @@ export function PdfSectionBody({
         <View>
           {data.certifications.map((cert, idx) => {
             const dates = formatCertificationDates(cert, docLanguage);
+            const certChars = cert.name.length + cert.issuer.length + cert.displayUrl.length;
+            const keepCertAtomic = certChars <= 160;
             if (options.compact) {
               return (
                 <View
                   key={cert.id}
-                  wrap={false}
+                  wrap={!keepCertAtomic}
                   style={{ marginTop: idx === 0 ? 0 : Math.max(5, spacing.entryGap - 2) }}
                 >
                   <Text
+                    minPresenceAhead={18}
                     style={{
                       fontFamily: bodyFont,
                       fontSize: bodySize,
@@ -698,10 +730,12 @@ export function PdfSectionBody({
             return (
               <View
                 key={cert.id}
-                wrap={false}
+                wrap={!keepCertAtomic}
                 style={{ marginTop: idx === 0 ? 0 : Math.max(4, spacing.entryGap - 2) }}
               >
                 <View
+                  wrap={false}
+                  minPresenceAhead={18}
                   style={{
                     flexDirection: 'row',
                     justifyContent: 'space-between',
@@ -754,10 +788,13 @@ export function PdfSectionBody({
             const catLabel = getActivityCategoryLabel(act.category, docLanguage);
             const meta = [act.organisation, act.role, catLabel].filter(Boolean).join(' · ');
 
+            const actTotalChars =
+              act.title.length + meta.length + act.achievement.length + act.summary.length;
+
             return (
               <View
                 key={act.id}
-                wrap={act.summary.length > 220}
+                wrap={actTotalChars > 260}
                 style={{ marginTop: idx === 0 ? 0 : spacing.entryGap }}
               >
                 <View wrap={false} minPresenceAhead={20}>
@@ -1115,44 +1152,102 @@ export function shouldKeepSectionAtomic(
   const { data } = model;
   switch (section) {
     case 'summary':
-      return data.career_summary.length <= 500;
+      return data.career_summary.length <= 360;
     case 'languages':
-      return true;
-    case 'skills':
-      return (
+      return data.languages.join(', ').length <= 220;
+    case 'skills': {
+      const totalCount =
         data.skills.technical.length +
-          data.skills.practical.length +
-          data.skills.soft.length <=
-        24
-      );
+        data.skills.practical.length +
+        data.skills.soft.length;
+      const totalChars =
+        data.skills.technical.join(', ').length +
+        data.skills.practical.join(', ').length +
+        data.skills.soft.join(', ').length;
+      return totalCount <= 16 && totalChars <= 240;
+    }
     case 'references':
       return (
         model.referenceDisplayState === 'upon_request' ||
-        model.printableReferences.length <= 2
+        (model.printableReferences.length <= 2 &&
+          model.printableReferences.reduce(
+            (sum, r) =>
+              sum +
+              r.name.length +
+              r.position.length +
+              r.organisation.length +
+              r.relationship.length +
+              r.email.length +
+              r.phone.length,
+            0
+          ) <= 420)
       );
-    case 'education':
-      return data.education.length <= 1;
-    case 'experience':
+    case 'education': {
+      if (data.education.length !== 1) return false;
+      const e = data.education[0];
+      const chars =
+        e.programme.length +
+        e.institution.length +
+        e.faculty.length +
+        e.honours_or_awards.length +
+        e.relevant_coursework.join(', ').length;
+      return chars <= 260 && e.relevant_coursework.length <= 6;
+    }
+    case 'experience': {
+      if (data.work_experiences.length !== 1) return false;
+      const exp = data.work_experiences[0];
+      const hlChars = exp.highlights.reduce((sum, h) => sum + h.length, 0);
+      return exp.highlights.length <= 2 && exp.summary.length + hlChars <= 280;
+    }
+    case 'projects': {
+      if (data.projects.length !== 1) return false;
+      const proj = data.projects[0];
+      const hlChars = proj.highlights.reduce((sum, h) => sum + h.length, 0);
       return (
-        data.work_experiences.length === 1 &&
-        data.work_experiences[0].highlights.length <= 4 &&
-        data.work_experiences[0].summary.length <= 320
+        proj.highlights.length <= 2 &&
+        proj.summary.length + hlChars + proj.technologies.join(', ').length <= 280
       );
-    case 'projects':
-      return (
-        data.projects.length === 1 &&
-        data.projects[0].highlights.length <= 4 &&
-        data.projects[0].summary.length <= 320
+    }
+    case 'activities_awards': {
+      if (data.activities_awards.length !== 1) return false;
+      const act = data.activities_awards[0];
+      return act.title.length + act.achievement.length + act.summary.length <= 260;
+    }
+    case 'certifications': {
+      if (data.certifications.length > 2) return false;
+      const chars = data.certifications.reduce(
+        (sum, c) => sum + c.name.length + c.issuer.length + c.displayUrl.length,
+        0
       );
-    case 'activities_awards':
-      return (
-        data.activities_awards.length === 1 &&
-        data.activities_awards[0].summary.length <= 320
-      );
-    case 'certifications':
-      return data.certifications.length <= 2;
+      return chars <= 260;
+    }
     default:
       return false;
   }
+}
+
+/**
+ * Section-aware anti-orphan lookahead (QA-5H-008).
+ * Short 1-line sections (e.g. `references` in `upon_request` mode or `languages`)
+ * should not demand 96pt of trailing whitespace and spill onto an almost-empty final page.
+ */
+export function getSectionHeadingMinPresenceAhead(
+  section: ResumeSectionId,
+  model: ResumePdfDocumentModel,
+  compact = false
+): number {
+  if (section === 'references' && model.referenceDisplayState === 'upon_request') {
+    return 14;
+  }
+  if (section === 'languages') {
+    return 14;
+  }
+  if (section === 'summary') {
+    return compact ? 22 : 28;
+  }
+  if (section === 'skills' || section === 'certifications') {
+    return compact ? 26 : 32;
+  }
+  return compact ? 36 : 44;
 }
 

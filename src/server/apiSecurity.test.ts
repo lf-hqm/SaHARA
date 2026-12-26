@@ -5540,7 +5540,7 @@ test('31. Step 5E (Categories C & D): Owner-only /resume-preferences API, mocked
     const conflictedFirstSave = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
       method: 'PATCH',
       token: tokenA,
-      body: { preferences: validCustom },
+      body: { preferences: validCustom, expected_updated_at: null },
     });
     assert.equal(conflictedFirstSave.status, 409);
     assert.equal(conflictedFirstSave.json.code, 'concurrent_update');
@@ -5607,7 +5607,7 @@ test('31. Step 5E (Categories C & D): Owner-only /resume-preferences API, mocked
     const secondSave = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
       method: 'PATCH',
       token: tokenA,
-      body: { preferences: secondPrefs },
+      body: { preferences: secondPrefs, expected_updated_at: afterRefSave.json.updated_at },
     });
     assert.equal(secondSave.status, 200);
     assert.equal(secondSave.json.preferences.template_id, 'executive');
@@ -5678,7 +5678,7 @@ test('31. Step 5E (Categories C & D): Owner-only /resume-preferences API, mocked
     const overwriteFuture = await apiRequest(`/api/graduates/${gradAId}/resume-preferences`, {
       method: 'PATCH',
       token: tokenA,
-      body: { preferences: secondPrefs },
+      body: { preferences: secondPrefs, expected_updated_at: getFuture.json.updated_at },
     });
     assert.equal(overwriteFuture.status, 409);
     assert.equal(
@@ -5735,7 +5735,7 @@ test('32. Step 5E (Category I): Demo workspace resume preferences persistence, R
     const savedA = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
       method: 'PATCH',
       token: tokenA,
-      body: { preferences: customA },
+      body: { preferences: customA, expected_updated_at: initialA.json.updated_at },
     });
     assert.equal(savedA.status, 200);
     assert.equal(savedA.json.status, 'saved');
@@ -6010,13 +6010,15 @@ test('33. Step 5E.1 (SEC-5E-002 & DATA-5E-002): Minimal preference DB projection
       'intact_v2_record'
     );
 
-    // 4. DATA-5E-002 (8D Case 2): Concurrent 23505 insert containing schema_version: 2 (both with and without expected_updated_at)
-    for (const includeExpectedNull of [true, false]) {
+    // 4. DATA-5E-002 (8D Case 2) + QA-5H-005: Concurrent 23505 insert containing schema_version: 2
+    // with explicit expected_updated_at: null returns 409 future_version; omitting expected_updated_at
+    // is rejected up-front with 400 so callers cannot bypass concurrency baselines.
+    {
       const regFresh = await apiRequest('/api/auth/register', {
         method: 'POST',
         body: {
-          full_name: `Fresh Race ${includeExpectedNull ? 'WithExpected' : 'NoExpected'}`,
-          email: `fresh.race.${includeExpectedNull ? 'a' : 'b'}@example.my`,
+          full_name: 'Fresh Race WithExpected',
+          email: 'fresh.race.a@example.my',
           password: 'Password123!',
           account_consent: true,
         },
@@ -6025,15 +6027,20 @@ test('33. Step 5E.1 (SEC-5E-002 & DATA-5E-002): Minimal preference DB projection
       const freshToken = regFresh.json.token as string;
       const freshGradId = regFresh.json.profile.id as string;
 
+      // Omitting expected_updated_at fails closed with 400 and zero DB insert
+      const missingBaseline = await apiRequest(`/api/graduates/${freshGradId}/resume-preferences`, {
+        method: 'PATCH',
+        token: freshToken,
+        body: { preferences: designA },
+      });
+      assert.equal(missingBaseline.status, 400);
+      assert.equal(missingBaseline.json.field, 'expected_updated_at');
+
       mock.state.simulatePrivateInsertConflictFutureVersionOnce = true;
-      const bodyPayload: Record<string, unknown> = { preferences: designA };
-      if (includeExpectedNull) {
-        bodyPayload.expected_updated_at = null;
-      }
       const raced23505 = await apiRequest(`/api/graduates/${freshGradId}/resume-preferences`, {
         method: 'PATCH',
         token: freshToken,
-        body: bodyPayload,
+        body: { preferences: designA, expected_updated_at: null },
       });
       assert.equal(raced23505.status, 409);
       assert.equal(raced23505.json.code, 'future_version');
@@ -6119,6 +6126,92 @@ test('34. Step 5E.1 (DATA-5E-002): Demo workspace optimistic concurrency conflic
     assert.equal(tabBSaveAfterReload.status, 200);
     assert.equal(tabBSaveAfterReload.json.preferences.template_id, 'stem_technical');
     assert.notEqual(tabBSaveAfterReload.json.updated_at, ts1);
+  } finally {
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+  }
+});
+
+test('35. Step 5H (QA-5H-005 & QA-5H-007): Mandatory concurrency baseline enforcement (400 on missing/malformed) and demo fixture academic consistency', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+  const { createCanonicalDefaultPreferences } = await import('../shared/resumeTemplateDefaults.ts');
+  const { createDemoSeedStore } = await import('./seedData.ts');
+
+  try {
+    // 1. QA-5H-007: Verify Aisyah Binti Rahman and all seeded demo graduates are internally consistent
+    const demoState = createDemoSeedStore();
+    const aisyahCore = demoState.graduates.find((g) => g.id === 'grad-aisyah');
+    const aisyahExt = demoState.extendedProfiles['grad-aisyah'];
+    assert.ok(aisyahCore, 'grad-aisyah core profile must exist');
+    assert.ok(aisyahExt, 'grad-aisyah extended profile must exist');
+    assert.equal(aisyahExt.academic_stage, 'fresh_graduate');
+    assert.equal(aisyahExt.expected_graduation_month, null);
+    assert.equal(/final[- ]year|student/i.test(aisyahExt.headline), false);
+    assert.equal(/graduate/i.test(aisyahExt.headline), true);
+    assert.equal(aisyahExt.github_url, aisyahCore.portfolio_url);
+
+    for (const grad of demoState.graduates) {
+      const ext = demoState.extendedProfiles[grad.id];
+      if (!ext) continue;
+      if (ext.academic_stage === 'fresh_graduate' || ext.academic_stage === 'experienced_alumni') {
+        assert.equal(
+          ext.expected_graduation_month,
+          null,
+          `${grad.id} is a completed graduate and must not have a stale expected_graduation_month`
+        );
+      }
+    }
+
+    // 2. QA-5H-005: Direct API callers omitting or passing malformed expected_updated_at are rejected with 400
+    const demo = await apiRequest('/api/auth/demo', {
+      method: 'POST',
+      body: { role: 'graduate', fresh: true },
+    });
+    assert.equal(demo.status, 200);
+    const token = demo.json.token as string;
+    const gradId = demo.json.profile.id as string;
+    const validPrefs = createCanonicalDefaultPreferences('modern', 'en');
+
+    const invalidBaselines: Array<Record<string, unknown>> = [
+      { preferences: validPrefs },
+      { preferences: validPrefs, expected_updated_at: '' },
+      { preferences: validPrefs, expected_updated_at: '   ' },
+      { preferences: validPrefs, expected_updated_at: 'invalid-date-value' },
+      { preferences: validPrefs, expected_updated_at: 1234567890 },
+      { preferences: validPrefs, expected_updated_at: true },
+      { preferences: validPrefs, expected_updated_at: '2026-12-01T00:00:00.000Z\n' },
+    ];
+    for (const payload of invalidBaselines) {
+      const res = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+        method: 'PATCH',
+        token,
+        body: payload,
+      });
+      assert.equal(res.status, 400, `Expected 400 for payload ${JSON.stringify(payload)}`);
+      assert.equal(res.json.field, 'expected_updated_at');
+    }
+
+    // Explicit null succeeds when server confirmed no existing private record
+    const firstSave = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      method: 'PATCH',
+      token,
+      body: { preferences: validPrefs, expected_updated_at: null },
+    });
+    assert.equal(firstSave.status, 200);
+    assert.ok(typeof firstSave.json.updated_at === 'string');
+
+    // Reusing null after record exists returns 409 concurrent_update (never silently overwrites)
+    const staleNullSave = await apiRequest(`/api/graduates/${gradId}/resume-preferences`, {
+      method: 'PATCH',
+      token,
+      body: {
+        preferences: createCanonicalDefaultPreferences('classic', 'en'),
+        expected_updated_at: null,
+      },
+    });
+    assert.equal(staleNullSave.status, 409);
+    assert.equal(staleNullSave.json.code, 'concurrent_update');
   } finally {
     clearAllDemoWorkspaces();
     resetAllRateLimits();

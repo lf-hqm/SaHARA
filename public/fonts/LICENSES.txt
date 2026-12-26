@@ -1,37 +1,124 @@
-SaHARA Local PDF Font Assets — Open-Source Licence Notices
-==========================================================
+SaHARA Direct PDF Resume — Bundled Open-Source Font Attribution & Licence Manifest
+==================================================================================
 
-All font files in this directory are legally redistributable open-source fonts
-bundled locally to support offline/same-origin client-side PDF generation with
-full Unicode and selectable text support (RM0 operating cost, zero external
-font fetching).
+All 19 font files distributed under `public/fonts/` are unmodified upstream open-source
+typefaces bundled locally to support deterministic, privacy-preserving client-side PDF
+generation with zero external runtime font CDNs and zero third-party network calls.
 
-1. Noto Sans & Noto Serif
-   Files:
-   - NotoSans-Regular.ttf, NotoSans-Bold.ttf, NotoSans-Italic.ttf, NotoSans-BoldItalic.ttf
-   - NotoSerif-Regular.ttf, NotoSerif-Bold.ttf, NotoSerif-Italic.ttf, NotoSerif-BoldItalic.ttf
-   Copyright: 2010, 2012-2020 Google Inc.; 2015-2020 Google LLC.
-   Licence: SIL Open Font License, Version 1.1 (https://scripts.sil.org/OFL)
-   Source: https://github.com/notofonts/noto-fonts
+Loading Behaviour:
+- Fonts are NOT loaded on landing pages, login pages, or unrelated dashboards.
+- Primary typeface files for the active resume font preset are fetched lazily on demand
+  only when the user explicitly clicks "Download PDF".
+- `unifont.otf` (5,076,588 bytes) is fetched ONLY when pre-flight Unicode analysis
+  detects characters outside the primary font's Latin/punctuation coverage (such as CJK
+  names or specialised technical symbols).
 
-2. JetBrains Mono
-   Files:
-   - JetBrainsMono-Regular.ttf, JetBrainsMono-Bold.ttf
-   Copyright: 2020 JetBrains s.r.o.
-   Licence: SIL Open Font License, Version 1.1 / Apache License, Version 2.0
-   Source: https://github.com/JetBrains/JetBrainsMono
+Modification Status:
+- ALL 19 font files are distributed UNMODIFIED from their upstream binary releases.
+- No Reserved Font Names or Red Hat trademarks have been used on modified derivatives.
+- All applicable font licences explicitly permit embedding unaltered font subsets inside
+  generated PDF documents without imposing font licence restrictions on the resulting
+  user resumes.
 
-3. Liberation Sans & Liberation Serif
-   Files:
-   - LiberationSans-Regular.ttf, LiberationSans-Bold.ttf, LiberationSans-Italic.ttf, LiberationSans-BoldItalic.ttf
-   - LiberationSerif-Regular.ttf, LiberationSerif-Bold.ttf, LiberationSerif-Italic.ttf, LiberationSerif-BoldItalic.ttf
-   Copyright: 2007 Red Hat, Inc. / Ascender Corporation.
-   Licence: SIL Open Font License, Version 1.1 / GNU GPL v2 with Font Embedding Exception
-   Source: https://github.com/liberationfonts/liberation-fonts
+----------------------------------------------------------------------------------
+1. Noto Sans (4 files — 2,092,724 bytes)
+----------------------------------------------------------------------------------
+Files:
+  - NotoSans-Regular.ttf      (512,672 bytes)
+  - NotoSans-Bold.ttf         (515,752 bytes)
+  - NotoSans-Italic.ttf       (530,120 bytes)
+  - NotoSans-BoldItalic.ttf   (534,180 bytes)
+Embedded Version:   Version 2.004; ttfautohint (v1.8.3)
+Upstream Source:    https://github.com/notofonts/noto-fonts (Debian fonts-noto-core)
+Copyright:          Copyright 2015 Google LLC. All Rights Reserved.
+Manufacturer:       Monotype Imaging Inc.
+Applicable Licence: SIL Open Font License, Version 1.1 (OFL-1.1)
+Full Licence File:  public/fonts/licenses/OFL-1.1.txt
 
-4. GNU Unifont (On-Demand Unicode / CJK Fallback)
-   Files:
-   - unifont.otf
-   Copyright: 1998-2022 Roman Czyborra, Paul Hardy, Qianqian Fang, and contributors.
-   Licence: Dual-licensed under SIL Open Font License, Version 1.1 and GNU GPL v2+ with Font Embedding Exception.
-   Source: https://unifoundry.com/unifont/
+----------------------------------------------------------------------------------
+2. Noto Serif (4 files — 2,494,968 bytes)
+----------------------------------------------------------------------------------
+Files:
+  - NotoSerif-Regular.ttf     (588,876 bytes)
+  - NotoSerif-Bold.ttf        (611,904 bytes)
+  - NotoSerif-Italic.ttf      (637,472 bytes)
+  - NotoSerif-BoldItalic.ttf  (656,716 bytes)
+Embedded Version:   Version 2.004; ttfautohint (v1.8.3)
+Upstream Source:    https://github.com/notofonts/noto-fonts (Debian fonts-noto-core)
+Copyright:          Copyright 2015 Google LLC. All Rights Reserved.
+Manufacturer:       Monotype Imaging Inc.
+Applicable Licence: SIL Open Font License, Version 1.1 (OFL-1.1)
+Full Licence File:  public/fonts/licenses/OFL-1.1.txt
+
+----------------------------------------------------------------------------------
+3. JetBrains Mono (2 files — 411,172 bytes)
+----------------------------------------------------------------------------------
+Files:
+  - JetBrainsMono-Regular.ttf (202,496 bytes)
+  - JetBrainsMono-Bold.ttf    (208,676 bytes)
+Embedded Version:   Version 2.242; ttfautohint (v1.8.3)
+Upstream Source:    https://github.com/JetBrains/JetBrainsMono (Debian fonts-jetbrains-mono)
+Copyright:          Copyright 2020 The JetBrains Mono Project Authors
+Applicable Licence: SIL Open Font License, Version 1.1 (OFL-1.1)
+Full Licence File:  public/fonts/licenses/OFL-1.1.txt
+
+----------------------------------------------------------------------------------
+4. Liberation Sans (4 files — 573,724 bytes)
+----------------------------------------------------------------------------------
+Files:
+  - LiberationSans-Regular.ttf     (139,512 bytes)
+  - LiberationSans-Bold.ttf        (137,052 bytes)
+  - LiberationSans-Italic.ttf      (162,036 bytes)
+  - LiberationSans-BoldItalic.ttf  (135,124 bytes)
+Embedded Version:   Version 1.07.4
+Upstream Source:    https://pagure.io/liberation-fonts/ (Debian fonts-liberation)
+Copyright:          Copyright (c) 2007 Red Hat, Inc. All rights reserved.
+                    LIBERATION is a trademark of Red Hat, Inc.
+Manufacturer:       Ascender Corporation
+Applicable Licence: GNU General Public License v2.0 with Red Hat Liberation Font
+                    License Exception (NOT SIL OFL 1.1 for v1.07.4)
+Full Licence Files: public/fonts/licenses/LIBERATION-FONT-LICENSE.txt
+                    public/fonts/licenses/GPL-2.0.txt
+
+----------------------------------------------------------------------------------
+5. Liberation Serif (4 files — 596,020 bytes)
+----------------------------------------------------------------------------------
+Files:
+  - LiberationSerif-Regular.ttf     (152,408 bytes)
+  - LiberationSerif-Bold.ttf        (147,132 bytes)
+  - LiberationSerif-Italic.ttf      (145,028 bytes)
+  - LiberationSerif-BoldItalic.ttf  (151,452 bytes)
+Embedded Version:   Version 1.07.4
+Upstream Source:    https://pagure.io/liberation-fonts/ (Debian fonts-liberation)
+Copyright:          Copyright (c) 2007 Red Hat, Inc. All rights reserved.
+                    LIBERATION is a trademark of Red Hat, Inc.
+Manufacturer:       Ascender Corporation
+Applicable Licence: GNU General Public License v2.0 with Red Hat Liberation Font
+                    License Exception (NOT SIL OFL 1.1 for v1.07.4)
+Full Licence Files: public/fonts/licenses/LIBERATION-FONT-LICENSE.txt
+                    public/fonts/licenses/GPL-2.0.txt
+
+----------------------------------------------------------------------------------
+6. GNU Unifont (1 file — 5,076,588 bytes)
+----------------------------------------------------------------------------------
+Files:
+  - unifont.otf               (5,076,588 bytes — 57,088 BMP glyphs)
+Embedded Version:   Version 15.0.01
+Upstream Source:    https://unifoundry.com/unifont/ (Debian fonts-unifont)
+Copyright:          Copyright © 1998-2022 Roman Czyborra, Paul Hardy, Qianqian Fang,
+                    Andrew Miller, Johnnie Weaver, David Corbett, Nils Moskopp,
+                    Rebecca Bettencourt, et al.
+Applicable Licence: Dual-licensed under SIL Open Font License Version 1.1 (OFL-1.1)
+                    AND GNU General Public License Version 2.0 (or later) with the
+                    GNU Font Embedding Exception.
+Full Licence Files: public/fonts/licenses/UNIFONT-DUAL-LICENSE.txt
+                    public/fonts/licenses/OFL-1.1.txt
+                    public/fonts/licenses/GPL-2.0.txt
+
+----------------------------------------------------------------------------------
+TOTAL DISTRIBUTED FONT BINARY FOOTPRINT
+----------------------------------------------------------------------------------
+Font files: 19 binary files (.ttf / .otf)
+Total size: 11,245,196 bytes (10.72 MiB / 11.25 MB)
+  - Primary Latin/STEM font families (18 files): 6,168,608 bytes (5.88 MiB)
+  - On-demand Unicode BMP fallback (unifont.otf): 5,076,588 bytes (4.84 MiB)

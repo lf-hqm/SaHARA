@@ -1,0 +1,40 @@
+GNU UNIFONT (Version 15.0.01) — DUAL-LICENSE NOTICE
+====================================================================
+Upstream Source: https://unifoundry.com/unifont/
+                 https://ftp.gnu.org/gnu/unifont/
+Copyright © 1998-2022 Roman Czyborra, Paul Hardy, Qianqian Fang,
+Andrew Miller, Johnnie Weaver, David Corbett, Nils Moskopp,
+Rebecca Bettencourt, et al.
+
+As declared in the embedded OpenType license metadata of unifont.otf
+(Version 15.0.01):
+
+  "Dual license: SIL Open Font License version 1.1, and GNU GPL version 2
+   or later with the GNU Font Embedding Exception."
+
+Under this dual license, recipients may redistribute and/or embed the
+unmodified font file under either:
+
+1. SIL Open Font License, Version 1.1 (OFL-1.1)
+   Full verbatim text provided in:
+     public/fonts/licenses/OFL-1.1.txt
+
+2. GNU General Public License, Version 2.0 (or, at your option, any later
+   version) with the GNU Font Embedding Exception:
+
+   "As a special exception, if you create a document which uses this font,
+    and embed this font or unaltered portions of this font into the
+    document, this font does not by itself cause the resulting document to
+    be covered by the GNU General Public License. This exception does not
+    however invalidate any other reasons why the document might be covered
+    by the GNU General Public License. If you modify this font, you may
+    extend this exception to your version of the font, but you are not
+    obligated to do so. If you do not wish to do so, delete this exception
+    statement from your version."
+
+   Full verbatim text of GNU General Public License Version 2.0 provided in:
+     public/fonts/licenses/GPL-2.0.txt
+
+SaHARA distributes unifont.otf unmodified solely as a local on-demand
+Unicode BMP fallback font for client-side PDF generation (loaded only when
+a resume contains non-Latin characters outside the primary font family).

@@ -1233,11 +1233,10 @@ describe('Step 5E — G & H. Verified Reference Projection, Envelope Validation 
     assert.equal('section_visibility' in defaults, true);
     assert.equal('reference_display_mode' in defaults, true);
 
-    // validateResumePreferencesPatchBodyKeys allows optional expected_updated_at (null or valid ISO)
-    assert.equal(
-      validateResumePreferencesPatchBodyKeys({ preferences: defaults }).valid,
-      true
-    );
+    // QA-5H-005: validateResumePreferencesPatchBodyKeys requires explicit expected_updated_at (null or valid ISO)
+    const missingExpected = validateResumePreferencesPatchBodyKeys({ preferences: defaults });
+    assert.equal(missingExpected.valid, false);
+    assert.equal(missingExpected.field, 'expected_updated_at');
     assert.equal(
       validateResumePreferencesPatchBodyKeys({
         preferences: defaults,

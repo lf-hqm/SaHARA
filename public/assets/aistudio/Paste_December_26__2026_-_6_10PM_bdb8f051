@@ -1,0 +1,1294 @@
+# SaHARA — Step 5H: Final Quality Assurance, Consolidated Corrections and MVP Release Readiness
+
+Perform Step 5H, the final quality assurance milestone of the SaHARA graduate/student profile and resume development phase.
+
+This is a targeted stabilisation, regression-testing and release-readiness exercise.
+
+Do not introduce unnecessary new features or redesign completed functionality.
+
+Resolve outstanding Step 5G findings, verify previously implemented safeguards, correct genuine defects and prepare the application for a controlled MVP release.
+
+Stop after Step 5H and provide the final verification report.
+
+## 1. Current approved baseline
+
+The latest source baseline is SaHARA-main (5).zip following Step 5G Direct Downloadable PDF Resume.
+
+Completed milestones:
+
+- Step 0: Source code audit.
+- Step 1: Confirm password validation.
+- Step 1.1: Application-wide inline validation.
+- Step 1.2: Login error placement.
+- Step 2: Official social media integration.
+- Step 3: Interactive onboarding.
+- Step 5A: Profile and resume audit.
+- Step 5B.1: Existing profile improvements.
+- Step 5B.2: Database foundation preparation.
+- Step 5B.3: Database migration and verification.
+- Step 5C: Comprehensive graduate/student profile editor.
+- Step 5D: Eight professional resume templates.
+- Step 5E: Resume customisation and persistent design preferences.
+- Step 5G: Direct downloadable PDF resume.
+
+Intentionally skipped:
+
+- Step 4.
+- Step 5F.
+
+Previous verification results:
+
+- 104/104 live database verification checks passed.
+- 13/13 local database functional safety tests passed.
+- Step 5E: 120/120 application tests reported passing.
+- Step 5E: 87/87 shared tests independently reproduced.
+- Step 5G: 142/142 application tests reported passing.
+- Step 5G: Zero reported TypeScript errors.
+- Step 5G: Successful reported production build.
+- Step 5G: Eight direct PDF templates reported verified.
+
+An actual sample PDF named Aisyah_Binti_Rahman_Resume.pdf was independently reviewed.
+
+The sample demonstrated:
+
+- Genuine selectable text.
+- Professional two-column layout.
+- A4 document format.
+- Embedded fonts.
+- No observed overlapping or clipped content.
+- No application navigation or dashboard elements.
+- No private referee contact disclosure.
+- Correct exclusion of profile photographs.
+
+Do not treat the independent verification of this one sample as independent verification of all eight templates.
+
+## 2. Mandatory preservation requirements
+
+Preserve all existing functionality, including:
+
+- Landing page and existing website design.
+- Existing logos, illustrations, photographs and animations.
+- English and Bahasa Melayu support.
+- Graduate/Student dashboard.
+- CEDeC Officer dashboard.
+- Employer dashboard.
+- Authentication and registration.
+- Confirm password validation.
+- Inline field validation.
+- Login error placement.
+- Interactive onboarding tours.
+- Official social media integration.
+- Matching and referral workflows.
+- Existing analytics and CSV exports.
+- Application health endpoint.
+- Isolated demo workspaces.
+- Comprehensive nine-section profile editor.
+- All 15 extended graduate profile fields.
+- Private professional reference management.
+- Owner-only profile editing.
+- Existing profile completion score.
+- Unsaved profile navigation safeguards.
+- All eight resume templates.
+- Persistent resume preferences.
+- Preference loading safeguards.
+- Preference concurrency protection.
+- Safe conflict recovery.
+- Independent document language.
+- All customisation controls.
+- Native browser printing.
+- Direct PDF downloading.
+- Incomplete-document print and export safeguards.
+- Reference disclosure confirmation.
+- Stale asynchronous response protection.
+
+Preserve SaHARA branding:
+
+- Navy: #0D2942.
+- Teal: #008278.
+- Gold: #FFBF24.
+- Tagline: Local Talent. Connected Opportunities. Stronger Sabah.
+
+Preserve official social links.
+
+Instagram:
+
+https://www.instagram.com/sahara_kinatech?knvt=MTJ0dnozemFsdWFseQ==
+
+TikTok:
+
+https://www.tiktok.com/@sahara_kinatech?_r=1&_t=ZS-9CLQmnkCGl4
+
+WhatsApp Channel:
+
+https://whatsapp.com/channel/0029VbEl6jq0gcfIyseX8y3m
+
+Preserve internal role identifiers:
+
+- graduate
+- cedec_admin
+- employer
+
+Preserve user-facing terminology:
+
+- Graduate/Student.
+- Graduan/Pelajar.
+
+Do not replace working components merely for stylistic consistency.
+
+## 3. Conduct a focused source audit
+
+Inspect the actual repository before changing anything.
+
+Review:
+
+- package.json
+- package-lock.json
+- bun.lock, if present
+- Existing deployment configuration
+- public/fonts/
+- Existing font licence files
+- src/shared/profileContracts.ts
+- src/shared/profileFoundation.ts
+- src/shared/profileSaveLifecycle.ts
+- src/shared/resumeBuilder.ts
+- src/shared/resumeBuilderI18n.ts
+- src/shared/resumeTemplateDefaults.ts
+- src/shared/resumePdfModel.ts
+- src/components/GraduatePortal.tsx
+- src/components/GraduateProfileEditor.tsx
+- src/components/resume/
+- src/components/resume/pdf/
+- src/lib/apiClient.ts
+- src/server/apiRouter.ts
+- src/server/db.ts
+- src/server/privacySerializers.ts
+- src/server/seedData.ts
+- src/index.css
+- All existing automated test files
+- All existing database migration files
+
+Identify actual defects rather than assuming every previous report discrepancy requires a code change.
+
+Prepare an internal findings list and resolve only issues supported by the source or executed verification.
+
+Preserve correct contracts.
+
+## 4. FIX QA-5H-001 — Dependency reproducibility
+
+The independent Step 5G source review found:
+
+- package.json contains the newly introduced PDF renderer dependency.
+- package-lock.json was reported unchanged.
+- A new bun.lock was introduced.
+
+The implementation report previously claimed package-lock.json had been updated.
+
+Reconcile the actual dependency configuration.
+
+Requirements:
+
+- Inspect the package manager used by the development and deployment environment.
+- Verify the actual installed @react-pdf/renderer version.
+- Verify the pinned dependency version matches package.json.
+- Verify React compatibility.
+- Ensure the authoritative lockfile accurately represents all dependencies.
+- Ensure a clean installation can reproduce the application build.
+- Preserve existing dependency versions wherever practical.
+- Do not blindly delete bun.lock if the environment depends on it.
+- Do not maintain conflicting lockfiles without an explicit documented reason.
+- Do not manually fabricate lockfile entries.
+- Generate or update lockfiles using the appropriate package manager.
+- Avoid unnecessary dependency upgrades.
+- Avoid force-installation of incompatible peer dependencies.
+- Do not disable dependency integrity checks.
+
+If npm remains the intended installation method:
+
+- Ensure package-lock.json is synchronised.
+- Verify npm ci using an isolated clean installation environment where supported.
+
+If Bun is authoritative:
+
+- Verify its frozen-lockfile installation behaviour.
+- Document how npm-based scripts and deployment remain reproducible.
+
+Check the actual package licensing and relevant dependency security advisories.
+
+Report:
+
+- Authoritative package manager.
+- Exact runtime dependency versions.
+- Lockfiles retained or removed.
+- Reason for the chosen lockfile policy.
+- Clean installation command.
+- Actual installation result.
+- Dependency audit results.
+- Remaining environment limitations.
+
+Do not claim clean-install reproducibility unless it was actually verified.
+
+## 5. FIX QA-5H-002 — Font licence compliance
+
+Step 5G introduced locally hosted font assets, reportedly including:
+
+- Noto Sans.
+- Noto Serif.
+- Liberation Sans.
+- Liberation Serif.
+- JetBrains Mono.
+- GNU Unifont.
+
+Inspect the actual files in public/fonts/.
+
+Do not assume all fonts share the same licence.
+
+For every distributed font family:
+
+1. Identify the actual font file and version where available.
+2. Identify its original upstream source.
+3. Verify its applicable redistribution licence.
+4. Retain relevant copyright notices.
+5. Include the required full licence text.
+6. Include any applicable exceptions or additional notices.
+7. Check whether modifications trigger additional obligations.
+
+A summary LICENSES.txt alone may not satisfy every font's redistribution requirements.
+
+Include appropriate full upstream licence files and an accurate font attribution manifest.
+
+Pay particular attention to GNU Unifont because its licensing terms may differ from SIL Open Font License families.
+
+Do not:
+
+- Invent licence information.
+- Claim every font uses the same licence.
+- Copy proprietary system fonts into the repository.
+- Distribute fonts of uncertain provenance.
+- Remove font licence obligations merely because the project is academic.
+
+If an existing asset cannot be reliably attributed or redistributed, replace it with an appropriate verified open-source alternative, provided all relevant Unicode and PDF functionality remains supported.
+
+Do not introduce external runtime font CDNs or paid font services.
+
+Verify the final font assets load correctly.
+
+Report the total size of locally distributed font assets and whether they are loaded only when required.
+
+## 6. FIX QA-5H-003 — Long individual PDF entries
+
+Inspect the PDF section rendering and pagination implementation.
+
+The Step 5G report describes wrap={false} on individual entry cards.
+
+This is useful for short entries but may cause problems when one entry exceeds the available page height.
+
+Test genuinely long individual entries, not merely a collection of short entries.
+
+Construct valid fictional fixtures using the maximum permitted values under the existing profile contracts.
+
+Include:
+
+- Long professional summaries.
+- Long work experience descriptions.
+- Maximum supported work highlights.
+- Long project descriptions.
+- Multiple project highlights.
+- Long education details.
+- Long activity and award descriptions.
+- Long certification and organisation names.
+- Long professional URLs.
+- Long candidate names.
+- Multiple structured entries.
+
+Verify:
+
+- No content exceeds page boundaries.
+- No clipping.
+- No overlapping content.
+- No invisible overflow.
+- No lost descriptions or highlights.
+- No missing last entries.
+- No unintended blank pages.
+- No duplicated sections.
+- No unnecessary extremely small text.
+
+Allow oversized entries to split safely across pages where necessary.
+
+Use appropriate heading and entry pagination controls rather than forcing every entry to remain atomic.
+
+Retain short-entry grouping where it improves readability.
+
+Do not remove valid user information to make a resume shorter.
+
+Test all relevant single-column and two-column renderers.
+
+## 7. FIX QA-5H-004 — Complete PDF verification
+
+Generate actual direct-download PDFs using all eight templates:
+
+- ats_friendly
+- classic
+- modern
+- professional
+- executive
+- creative
+- fresh_graduate
+- stem_technical
+
+Use the real client-side PDF generation implementation, not only browser page.pdf().
+
+For each template verify:
+
+- Valid PDF signature.
+- Correct document dimensions.
+- Actual selectable text.
+- Complete visible content.
+- Correct template identity.
+- Appropriate layout.
+- Correct colour tokens.
+- Correct font mapping.
+- Correct section visibility.
+- Correct section ordering.
+- Appropriate pagination.
+- Correct reference mode.
+- Correct branding.
+- No private metadata leakage.
+
+Include representative test combinations covering:
+
+- A4.
+- US Letter.
+- English.
+- Bahasa Melayu.
+- Single-column layout.
+- Two-column layout.
+- Compact spacing.
+- Relaxed spacing.
+- Hidden sections.
+- Custom section ordering.
+- Optional branding.
+- Confirmed fictional professional references.
+- Sparse legacy-only profile.
+- Rich multi-page profile.
+- Oversized individual entries.
+
+Verify text extraction using an appropriate available PDF inspection tool.
+
+Verify actual page dimensions.
+
+Visually inspect rendered PDF pages.
+
+Do not rely only on valid PDF signatures or non-empty extracted text as proof of complete rendering.
+
+Check expected individual content values against the extracted PDF text.
+
+Retain a representative set of fictional sample PDFs for independent review.
+
+## 8. Unicode and typography verification
+
+Test actual PDF output containing:
+
+- English and Bahasa Melayu.
+- Accented Latin characters.
+- Chinese academic or organisation names, including 沙巴大学.
+- Common Unicode punctuation.
+- C++.
+- C#.
+- .NET.
+- Node.js.
+- MATLAB.
+- AutoCAD.
+
+Inspect the actual font coverage analyser and fallback handling.
+
+Do not assume that every character in the Basic Multilingual Plane is supported merely because a fallback font exists.
+
+Verify actual glyph coverage where supported.
+
+Ensure unsupported characters trigger a meaningful safe fallback rather than silent omission, corrupt text or blank glyph boxes.
+
+Do not misrepresent support for complex-script shaping, combining marks or right-to-left scripts unless actually tested.
+
+Preserve user-entered names and technical terms.
+
+Retain the native Print Résumé alternative for content that cannot be rendered reliably by the direct PDF engine.
+
+Document unsupported scripts or characters accurately.
+
+## 9. FIX QA-5H-005 — Preference concurrency safeguards
+
+Review the completed Step 5E persistence architecture.
+
+Known remaining limitation:
+
+The normal frontend sends expected_updated_at, but direct API callers may omit it.
+
+Strengthen the preference save contract where appropriate so a normal write cannot bypass the intended stale-client protection merely by omitting the concurrency baseline.
+
+Requirements:
+
+- Inspect the current GET and PATCH request/response contracts.
+- Preserve existing ResumePreferences property names and schema version.
+- Require an explicit valid concurrency baseline for new preference writes, including an explicit null baseline when the server confirmed no existing private record.
+- Reject missing or malformed baselines safely.
+- Preserve current owner-only authorisation.
+- Preserve graduate_id and authenticated user_id filters.
+- Preserve future-version overwrite protection.
+- Preserve conditional database updates.
+- Preserve separate concurrent_update and future_version error handling.
+- Preserve unsaved frontend drafts on conflicts.
+- Preserve explicit conflict recovery.
+- Preserve unrelated professional references.
+- Preserve unrelated profile_photo_path values.
+
+Verify existing frontend and demo callers comply with the final contract.
+
+Review timestamp generation and conditional-update behaviour.
+
+Do not claim strict multi-instance coordination unless the implementation actually guarantees it.
+
+The shared updated_at timestamp may be changed by legitimate reference updates. Preserve conservative conflict handling.
+
+If out-of-band database writes can bypass timestamp-based protection, document this limitation.
+
+Do not add a new version column or database trigger during Step 5H.
+
+Do not introduce database migrations.
+
+## 10. FIX QA-5H-006 — Private reference and asynchronous export protection
+
+Review the complete lifecycle across:
+
+- ResumeBuilder.tsx
+- ResumeCustomiserPanel.tsx
+- resumeBuilder.ts
+- resumePdfModel.ts
+- generateResumePdf.ts
+- Existing account and demo session handling
+
+Verify the following reference modes:
+
+### upon_request
+
+- General availability statement only.
+- No automatic private reference retrieval.
+
+### hidden
+
+- References omitted.
+- No private reference retrieval.
+
+### show_details
+
+- Current-session explicit confirmation required.
+- Saved preferences alone do not authorise disclosure.
+- Only consent-attested eligible references can be rendered.
+- No internal reference metadata appears.
+- Required retrieval failures prevent misleading complete exports.
+
+Verify delayed reference requests cannot restore previously cleared sensitive state.
+
+Test:
+
+- Confirm reference disclosure.
+- Begin a delayed reference retrieval.
+- Change reference mode.
+- Hide references.
+- Restore saved preferences through Discard Changes.
+- Navigate away from My Résumé.
+- Sign out.
+- Reset the demo workspace.
+- Switch demo roles.
+- Switch accounts.
+
+Ensure obsolete reference requests are ignored.
+
+### PDF generation lifecycle
+
+Test:
+
+- Begin PDF generation with confirmed fictional reference details.
+- Change the reference mode during generation.
+- Hide references during generation.
+- Change the active profile.
+- Change effective preferences.
+- Leave the resume builder.
+- Reset the demo workspace.
+- Sign out or switch accounts.
+
+The obsolete generated result must not initiate a download.
+
+Review synchronous refs, session identities and snapshot fingerprints to ensure the final delivery check is based on current state.
+
+Prevent rapid duplicate download requests.
+
+Ensure object URLs are revoked appropriately.
+
+Do not claim that already downloaded files can be remotely withdrawn or erased.
+
+Document that users remain responsible for previously distributed resumes.
+
+## 11. FIX QA-5H-007 — Fictional demo content consistency
+
+The independently reviewed Aisyah Binti Rahman resume contained:
+
+- Headline identifying her as a final-year software engineering student.
+- Career profile identifying her as a recent graduate.
+- Education showing expected graduation in October 2026.
+
+These statements are inconsistent.
+
+Inspect the existing fictional demo fixtures.
+
+Make the demo candidate's academic information internally consistent.
+
+Requirements:
+
+- Headline matches academic_stage.
+- Career summary matches academic_stage.
+- Transcript status is consistent.
+- Graduation dates and expected dates are appropriate.
+- Employment status is appropriate.
+- Opportunity preference is appropriate.
+- Internship and experience descriptions are coherent.
+- Current availability is not misleading.
+
+If the candidate remains a final-year student, use a consistent future expected graduation date relative to the demonstration scenario.
+
+If the candidate is a completed graduate, use completed graduation information rather than a stale expected date.
+
+Choose the smallest coherent correction.
+
+Review the other fictional graduate/student fixtures for similar contradictions.
+
+Use clearly fictional contact details and non-deliverable example email domains where practical.
+
+Do not accidentally use real personal contact information in newly created demonstration fixtures.
+
+Do not rewrite real users' profile summaries or saved information automatically.
+
+Do not fabricate real qualifications, endorsements, employers or recruitment outcomes.
+
+## 12. FIX QA-5H-008 — Resume visual quality and consistency
+
+Review all eight HTML preview templates, native print outputs and direct PDF outputs.
+
+Correct material issues only.
+
+Check:
+
+- Candidate name alignment.
+- Long headlines.
+- Long contact information.
+- Wrapped professional links.
+- Unwanted dangling separators.
+- Section heading alignment.
+- Education and experience dates.
+- CGPA presentation, including valid zero values.
+- Sidebar balance.
+- Font readability.
+- Background-free printing contrast.
+- Section spacing.
+- Branding placement.
+- Reference statement placement.
+- Page margins.
+- Empty sections.
+- Nearly empty final pages.
+
+Where practical, reduce references-only final pages and orphaned headings.
+
+Do not compromise readability or completeness merely to reduce page count.
+
+Preserve the distinct visual identity of all eight templates.
+
+Keep ATS-Friendly:
+
+- Single column.
+- Neutral monochrome.
+- Real text.
+- No photographs.
+- No platform branding.
+- Logical reading order.
+
+Do not claim guaranteed ATS compatibility.
+
+Do not redesign the surrounding website.
+
+## 13. Preserve all resume preference contracts
+
+Keep the existing schema version and exact approved fields:
+
+- schema_version
+- template_id
+- color_theme
+- font_preset
+- page_size
+- layout
+- section_order
+- section_visibility
+- language
+- show_photo
+- show_sahara_branding
+- reference_display_mode
+- spacing
+
+Preserve all six colour theme identifiers:
+
+- navy_teal
+- classic_slate
+- forest_emerald
+- burgundy_ink
+- charcoal_mono
+- royal_blue
+
+Preserve the five font identifiers:
+
+- inter_clean
+- source_serif
+- ibm_plex
+- georgia_classic
+- system_sans
+
+Preserve all nine section identifiers.
+
+Do not introduce replacement fields such as hidden_sections or reference_mode.
+
+Keep show_photo effectively false.
+
+Step 5F remains skipped.
+
+Do not retrieve or modify existing photo paths.
+
+## 14. Complete profile editor regression testing
+
+Verify the comprehensive profile editor remains functional.
+
+Test the existing nine sections:
+
+- Personal information.
+- Academic information.
+- Career information.
+- Work experiences.
+- Projects.
+- Activities and awards.
+- Skills and certifications.
+- Professional links.
+- Private references.
+
+Use the actual section names and contracts in the repository.
+
+Verify:
+
+- Field validation.
+- Inline error placement.
+- Strict numeric validation.
+- CGPA and scale pairing.
+- Academic stage handling.
+- Expected graduation dates.
+- Structured entry creation.
+- Structured entry editing.
+- Structured entry removal.
+- Duplicate prevention.
+- Private reference consent validation.
+- Save and retry behaviour.
+- Partial save handling.
+- Concurrent editing safeguards.
+- Unsaved-change navigation.
+- Current profile updates reflected in resumes.
+
+Do not change the existing profile completion score without an explicitly documented defect.
+
+Do not expose private references to CEDeC officers or employers.
+
+## 15. Authentication and role regression testing
+
+Verify existing functionality without redesigning authentication.
+
+Test:
+
+- Graduate registration.
+- Confirm password.
+- Invalid credentials.
+- Login error placement.
+- Role selection.
+- Authoritative role verification.
+- Existing session expiry behaviour.
+- Sign-out.
+- Demo entry.
+- Demo exit.
+- Demo reset.
+- Demo role switching.
+- Account isolation.
+
+Verify employer and CEDeC accounts cannot access:
+
+- Graduate owner-only profile updates.
+- Extended owner-only profile endpoints.
+- Private reference endpoints.
+- Resume preference endpoints.
+- Raw private profile data.
+
+Preserve existing CSRF and origin protections.
+
+Preserve server-side secret handling.
+
+Do not introduce Supabase Auth migration or new authentication infrastructure.
+
+Step 4 remains skipped.
+
+## 16. Existing employer and CEDeC workflow regression
+
+Verify existing dashboards continue to load and function.
+
+Test existing:
+
+- Employer profile views.
+- Company verification restrictions.
+- Employer demand workflows.
+- Candidate discovery.
+- Candidate masking.
+- Consent-related restrictions.
+- Authorised referrals.
+- Referral status changes.
+- CEDeC graduate directory.
+- CEDeC employer directory.
+- Existing analytics.
+- CSV export.
+
+Do not add new features to these dashboards in Step 5H.
+
+Do not weaken privacy safeguards to make tests pass.
+
+Document the existing institutional-scoping limitation identified during previous audits.
+
+Do not claim institution-level tenant isolation has been implemented.
+
+Future CEDeC and employer dashboard enhancement stages will address their own approved scope separately.
+
+## 17. API and data-minimisation regression
+
+Review active API routes.
+
+Preserve:
+
+- Explicit field allowlists.
+- Authoritative account resolution.
+- Owner-specific private profile queries.
+- Strict consent parsing.
+- Data-minimised preference queries.
+- Safe response serialization.
+- Existing error handling.
+- CSV injection protection.
+- Existing request body limits.
+- Demo isolation.
+
+Verify resume preferences do not appear in unrelated API responses.
+
+Verify professional references and profile photo paths do not appear in:
+
+- Employer discovery.
+- Employer referral summaries.
+- CEDeC directory.
+- CEDeC graduate detail.
+- General authentication responses.
+- CSV exports.
+- Analytics.
+- Public routes.
+
+Use synthetic sentinel values.
+
+Do not include real private records in logs or test output.
+
+## 18. Desktop, mobile and accessibility testing
+
+Execute real browser verification at:
+
+- Desktop: 1440 × 900.
+- Mobile: 390 × 844.
+- Mobile: 360 × 780.
+
+Test both English and Bahasa Melayu.
+
+Verify:
+
+- No unintended horizontal page overflow.
+- Readable profile forms.
+- Accessible template selectors.
+- Accessible design controls.
+- Save and discard controls.
+- Reference confirmation modal.
+- Navigation guard modal.
+- Modal focus trapping and restoration.
+- Keyboard navigation.
+- Visible focus indicators.
+- Download PDF button.
+- Print Résumé button.
+- Disabled-state explanations.
+- Accessible error and loading messages.
+- Responsive preview scaling.
+- No unexpected console errors.
+
+Where browser infrastructure permits, test additional browser engines.
+
+Distinguish actual mobile-browser verification from mobile viewport emulation.
+
+Do not claim iOS Safari, Android Chrome or Firefox compatibility was independently verified unless those browsers were actually executed.
+
+Retain the native print fallback.
+
+## 19. Bilingual consistency
+
+Review new and existing resume-related translation keys.
+
+Verify:
+
+- English/Bahasa Melayu translation parity.
+- No untranslated internal keys displayed.
+- No confusing mixture of UI languages in standard controls.
+- Independent resume document language works.
+- User-entered names and descriptions remain unchanged.
+- Validation messages are understandable.
+- Reference privacy notices are localised.
+- Save conflict errors are localised.
+- PDF download failures are localised.
+- Unsupported-character fallback notices are localised.
+
+Correct obvious translation mistakes without rewriting unrelated application copy.
+
+## 20. Performance and resource management
+
+Verify the PDF renderer remains lazy-loaded.
+
+Check:
+
+- Landing page does not request the PDF generation chunk.
+- Unrelated dashboards do not request the PDF generation chunk.
+- Opening My Résumé does not automatically generate PDFs.
+- PDF fonts load only when needed.
+- PDF generation occurs only after explicit user action.
+- Repeated downloads do not create uncontrolled memory growth.
+- Object URLs are revoked appropriately.
+- Failed generation does not leave the interface permanently busy.
+- Duplicate generation is prevented.
+- Demo reset invalidates obsolete resources.
+
+Measure actual production bundle output.
+
+Report:
+
+- Main JavaScript bundle size.
+- Compressed main bundle size where measured.
+- Lazy PDF chunk size.
+- Compressed PDF chunk size where measured.
+- Total local font asset size.
+
+Avoid unnecessary optimisation work unrelated to actual defects.
+
+## 21. Verify the complete automated test command
+
+The Step 5G report contained inaccurate test-file names.
+
+Inspect the actual package.json test script.
+
+Ensure every previous approved test file remains included.
+
+Previous test files include:
+
+- src/shared/logic.test.ts
+- src/shared/i18n.test.ts
+- src/shared/motion.test.ts
+- src/shared/tour.test.ts
+- src/shared/profileFoundation.test.ts
+- src/shared/resumeBuilder.test.ts
+- src/server/apiSecurity.test.ts
+- src/shared/resumePdf.test.ts
+
+Use the actual repository as the source of truth.
+
+Do not invent test filenames.
+
+Preserve the existing 142-test baseline unless a legitimate documented correction changes how tests are counted.
+
+Do not remove, skip or weaken existing tests to obtain a passing result.
+
+Add focused regression tests for genuinely corrected issues.
+
+Where practical, add tests for:
+
+- Missing concurrency baselines.
+- Invalid concurrency baselines.
+- Concurrent preference updates.
+- Future-version races.
+- Oversized PDF entries.
+- PDF content completeness.
+- Unsupported character handling.
+- Reference privacy.
+- Stale PDF export invalidation.
+- Demo academic consistency.
+
+If an existing test expectation is incorrect, document the correction and rationale.
+
+## 22. Consolidated end-to-end workflows
+
+Execute the following workflows using isolated demo sessions or mocked adapters.
+
+### Workflow A — Graduate/student profile
+
+1. Enter the graduate demo.
+2. Open My Profile.
+3. Update basic information.
+4. Update academic information.
+5. Add or edit an experience.
+6. Add or edit a project.
+7. Add or edit a certification.
+8. Save the relevant profile changes.
+9. Navigate to My Résumé.
+10. Verify saved content appears correctly.
+
+### Workflow B — Resume preferences
+
+1. Select a template.
+2. Change colour theme.
+3. Change font.
+4. Change paper size.
+5. Change layout where supported.
+6. Change spacing.
+7. Hide a section.
+8. Reorder a section.
+9. Change document language.
+10. Save preferences.
+11. Navigate away and return.
+12. Verify saved preferences are restored.
+13. Test discard and reset.
+
+### Workflow C — Direct PDF
+
+1. Generate a PDF from the current resume.
+2. Verify download initiation.
+3. Inspect the actual PDF.
+4. Change unsaved design preferences.
+5. Generate another PDF.
+6. Verify the output follows the current draft.
+7. Verify no automatic preference save occurred.
+8. Test all eight templates.
+
+### Workflow D — Native print
+
+1. Open several templates.
+2. Use Print Résumé.
+3. Verify printable content and correct page sizes.
+4. Verify print contrast.
+5. Simulate incomplete profile retrieval.
+6. Verify the incomplete-document print notice.
+7. Recover and verify normal printing.
+
+### Workflow E — Professional references
+
+1. Create or use a fictional consent-attested reference.
+2. Verify upon_request does not expose details.
+3. Verify hidden mode omits references.
+4. Verify show_details requires explicit confirmation.
+5. Confirm fictional reference inclusion.
+6. Generate a PDF.
+7. Inspect the reference output.
+8. Change mode during delayed generation.
+9. Verify obsolete output cannot be downloaded.
+
+### Workflow F — Failures and recovery
+
+Simulate:
+
+- Extended profile retrieval failure.
+- Preference retrieval failure.
+- Preference save failure.
+- Concurrent preference conflict.
+- Future-version preference conflict.
+- Private reference retrieval failure.
+- PDF renderer failure.
+
+Verify:
+
+- Safe error messages.
+- No unintended writes.
+- No lost drafts.
+- No misleading complete exports.
+- Functional retry or recovery actions.
+
+### Workflow G — Session isolation
+
+Test:
+
+- Demo reset.
+- Demo role switching.
+- Demo exit.
+- Account switching.
+- Sign-out.
+- Delayed responses.
+- In-progress PDF generation during session changes.
+
+Verify obsolete state cannot affect a new session.
+
+### Workflow H — Existing dashboard regression
+
+Verify:
+
+- Employer dashboard.
+- CEDeC dashboard.
+- Existing matching.
+- Existing referrals.
+- Existing privacy restrictions.
+- Existing onboarding.
+- Existing navigation.
+- Existing CSV exports.
+
+Do not claim production round-trip verification from demo-only tests.
+
+## 23. Database and deployment restrictions
+
+Do not:
+
+- Execute live SQL.
+- Add database migration files.
+- Modify existing database migrations.
+- Create tables or columns.
+- Create indexes.
+- Change RLS policies.
+- Change database grants.
+- Create Storage buckets.
+- Change Supabase credentials.
+- Create live accounts.
+- Mutate live Supabase records.
+- Implement profile photograph uploads.
+- Reintroduce Step 4.
+- Reintroduce Step 5F.
+- Create public resume-sharing links.
+- Create employer resume download endpoints.
+- Introduce paid services.
+- Automatically deploy.
+- Automatically publish.
+- Automatically push to GitHub.
+
+Use mocked APIs, local fixtures and isolated demo workspaces.
+
+Live production verification will be performed separately after user approval.
+
+Maintain the RM0 additional-cost objective.
+
+## 24. Production release preparation
+
+Prepare a concise release-readiness checklist.
+
+Include:
+
+- Correct approved source baseline.
+- Reproducible dependency installation.
+- Successful TypeScript verification.
+- Successful production build.
+- Passing automated tests.
+- Required font licence compliance.
+- Existing environment variable names.
+- Existing Supabase connection configuration.
+- Application health endpoint.
+- Existing hosting configuration.
+- Backup and rollback recommendations.
+
+Do not reveal environment secret values.
+
+Identify environment variable names only.
+
+Do not replace or reset existing secrets.
+
+Do not change deployment settings merely to satisfy the checklist.
+
+Provide the planned post-publication smoke-test workflow covering:
+
+- Published application loads.
+- Health endpoint.
+- All three demo dashboards.
+- Authorised real graduate registration/login.
+- Saved profile persistence.
+- Saved resume preference persistence.
+- Direct PDF download.
+- Native printing.
+- Sign-out.
+- Cross-account privacy restrictions.
+
+Do not execute real live registration or persistence testing without separate approval.
+
+Clearly distinguish release-candidate readiness from production certification.
+
+## 25. Verification commands
+
+Inspect the actual package.json.
+
+Execute the appropriate reproducible dependency installation check where supported.
+
+Run:
+
+npm test
+
+npm run lint
+
+npm run build
+
+Run the actual PDF generation verification tests.
+
+Report:
+
+- Exact executed commands.
+- Actual test filenames.
+- Total tests.
+- Passed tests.
+- Failed tests.
+- Skipped tests.
+- Cancelled tests.
+- Exit codes.
+- TypeScript errors.
+- Build results.
+- Dependency installation results.
+- Dependency security audit results.
+
+Provide real relevant output excerpts.
+
+Do not fabricate results or invent successful command executions.
+
+If a command cannot be executed, report NOT RUN and explain why.
+
+## 26. Retain independent verification evidence
+
+Export a representative fictional verification sample set where the environment permits.
+
+Prefer:
+
+1. ATS-Friendly A4 PDF.
+2. Classic Letter PDF.
+3. Modern two-column PDF.
+4. Professional Bahasa Melayu PDF.
+5. Executive customised PDF.
+6. Creative two-column PDF.
+7. Fresh Graduate PDF.
+8. STEM / Technical Unicode PDF.
+9. Long individual entry multi-page PDF.
+10. Explicitly confirmed fictional reference PDF.
+
+Include relevant screenshots showing:
+
+- Profile editor.
+- Resume customiser.
+- PDF download action.
+- Mobile layout.
+- Preference conflict recovery.
+- Reference confirmation.
+- Incomplete-document protection.
+
+Use fictional information only.
+
+Do not expose real user contact information, credentials, tokens or private records.
+
+Do not add temporary verification files to the production repository.
+
+If exporting artifacts is unsupported, state the limitation.
+
+Do not fabricate artifact paths or download links.
+
+## 27. Required final Step 5H report
+
+Provide a focused but complete verification report containing:
+
+1. Executive summary.
+2. Source baseline inspected.
+3. Actual defects identified.
+4. Exact files created.
+5. Exact files modified.
+6. Exact files removed.
+7. Dependency and lockfile correction.
+8. Clean-install verification.
+9. Font licence compliance.
+10. Long-entry pagination results.
+11. All eight PDF template results.
+12. Unicode verification.
+13. Preference concurrency verification.
+14. Private reference lifecycle verification.
+15. Stale PDF export protection.
+16. Demo content consistency.
+17. Profile editor regression results.
+18. Authentication and role regression results.
+19. Employer and CEDeC regression results.
+20. API privacy regression results.
+21. Desktop and mobile verification.
+22. English and Bahasa Melayu verification.
+23. Performance and bundle measurements.
+24. Exact automated test results.
+25. TypeScript and production build results.
+26. Exported fictional verification evidence.
+27. Remaining limitations.
+28. Deferred features.
+29. Release-readiness checklist.
+30. Confirmation of no database changes.
+31. Confirmation of no paid services.
+32. Confirmation of no automatic deployment.
+33. Recommendation on whether Step 5 can be closed.
+
+Provide a matrix using:
+
+- PASS
+- FAIL
+- PARTIAL
+- NOT RUN
+
+For each finding:
+
+- QA-5H-001
+- QA-5H-002
+- QA-5H-003
+- QA-5H-004
+- QA-5H-005
+- QA-5H-006
+- QA-5H-007
+- QA-5H-008
+- QA-5H-009
+- QA-5H-010
+
+Separate evidence into:
+
+- Source inspection.
+- Executed shared tests.
+- Executed API tests.
+- Executed demo tests.
+- Executed browser checks.
+- Actual direct PDF generation.
+- Actual PDF text extraction.
+- Actual PDF visual inspection.
+- Native print verification.
+- Clean dependency installation.
+- Live production verification intentionally not performed.
+
+Do not declare every requirement PASS merely because npm test succeeds.
+
+## 28. Final acceptance conditions
+
+Step 5H is ready for review when:
+
+- Existing functionality remains intact.
+- All eight resume templates work.
+- Direct PDF generation remains functional.
+- Dependency installation is reproducible or any blocker is explicitly documented.
+- Required font licences are included.
+- Long valid entries are not clipped or lost.
+- Private reference safeguards remain effective.
+- Preference concurrency protection remains effective.
+- Demo profiles are internally consistent.
+- No significant regression is detected.
+- Automated test results are honestly reported.
+- TypeScript and production build results are honestly reported.
+- Remaining limitations are documented.
+
+Do not claim the entire SaHARA platform is production-certified.
+
+Step 5 completion concerns the approved graduate/student profile and resume scope.
+
+Step 4 and Step 5F remain intentionally skipped.
+
+Do not proceed to Step 6 automatically.
+
+Stop after the final Step 5H report and await user review.

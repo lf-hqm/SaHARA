@@ -479,11 +479,53 @@ function collectDocumentTextStrings(
 }
 
 /**
+ * Returns true when a BMP code point belongs to a script/block verified to have glyph
+ * coverage in our bundled local fonts (`Noto Sans`, `Noto Serif`, `Liberation`, `JetBrains Mono`,
+ * and `unifont.otf` v15.0.01) AND does not depend on complex RTL/Indic/SE-Asian shaping that
+ * `@react-pdf/renderer` cannot guarantee cleanly.
+ *
+ * Explicitly excludes:
+ * - Non-BMP supplementary planes (`> U+FFFF`, e.g. emoji, Plane 2 CJK)
+ * - Surrogates (`U+D800–U+DFFF`)
+ * - Private Use Area (`U+E000–U+F8FF`, verified 0 glyphs in `unifont.otf`)
+ * - Noncharacters & replacement (`U+FDD0–U+FDEF`, `U+FFFD–U+FFFF`)
+ * - Right-to-left & complex-shaping scripts (Hebrew, Arabic/Syriac/Thaana, Indic scripts,
+ *   Thai/Lao/Tibetan/Myanmar/Khmer, uncomposed combining marks)
+ */
+function isVerifiedSupportedPdfCodePoint(cp: number): boolean {
+  // Basic Latin, Latin-1 Supplement, Latin Extended-A/B
+  if (cp >= 0x0020 && cp <= 0x024f) return true;
+  // Spacing Modifier Letters
+  if (cp >= 0x02b0 && cp <= 0x02ff) return true;
+  // Greek, Coptic, Cyrillic
+  if (cp >= 0x0370 && cp <= 0x04ff) return true;
+  // General Punctuation, Superscripts/Subscripts, Currency, Letterlike, Number Forms,
+  // Arrows, Mathematical Operators, Misc Technical, Box Drawing, Geometric Shapes, Dingbats
+  if (cp >= 0x2000 && cp <= 0x27bf) return true;
+  // CJK Radicals, Ideographic Description, CJK Symbols & Punctuation, Hiragana, Katakana,
+  // Bopomofo, Hangul Compatibility Jamo, CJK Enclosed/Compatibility
+  if (cp >= 0x2e80 && cp <= 0x33ff) return true;
+  // CJK Unified Ideographs Extension A
+  if (cp >= 0x3400 && cp <= 0x4dbf) return true;
+  // CJK Unified Ideographs (e.g. 沙巴大学)
+  if (cp >= 0x4e00 && cp <= 0x9fff) return true;
+  // Hangul Syllables
+  if (cp >= 0xac00 && cp <= 0xd7a3) return true;
+  // CJK Compatibility Ideographs
+  if (cp >= 0xf900 && cp <= 0xfaff) return true;
+  // Halfwidth & Fullwidth Forms
+  if (cp >= 0xff00 && cp <= 0xffef) return true;
+  return false;
+}
+
+/**
  * Inspects all printable text in the projected resume to determine:
  * 1. Whether the local open-source BMP Unicode/CJK fallback font (`unifont.otf`) is needed
- *    (e.g., for Chinese institution names like 沙巴大学, Arabic, Tamil, etc.).
- * 2. Whether any non-BMP characters (> U+FFFF, such as rare SMP emoji or Plane 2 CJK) exist
- *    that cannot be safely rendered by our embedded BMP fonts, so we never silently output tofu.
+ *    (e.g., for Chinese institution names like 沙巴大学 or specialised mathematical symbols).
+ * 2. Whether any unsupported characters exist (non-BMP emoji/symbols, PUA, noncharacters,
+ *    or complex-shaping/RTL scripts that `@react-pdf/renderer` cannot reliably shape), so
+ *    direct PDF export fails cleanly with a clear recommendation to use Print Résumé
+ *    instead of silently emitting tofu boxes or corrupted text.
  */
 export function analyzeResumeUnicodeNeeds(
   data: SafeResumeDocumentData,
@@ -493,15 +535,17 @@ export function analyzeResumeUnicodeNeeds(
   const unsupportedSet = new Set<string>();
 
   const strings = collectDocumentTextStrings(data, references);
-  for (const text of strings) {
-    if (!text) continue;
+  for (const rawText of strings) {
+    if (!rawText) continue;
+    // Normalize canonically so precomposable Latin accents (e + U+0301 -> é) are recognized cleanly
+    const text = rawText.normalize('NFC');
     for (const ch of text) {
       const cp = ch.codePointAt(0);
       if (cp === undefined) continue;
       // Ignore ASCII whitespace/controls
       if (cp <= 0x0020) continue;
-      // Non-BMP supplementary planes (U+10000+) cannot be guaranteed by BMP fonts
-      if (cp > 0xffff) {
+      // Reject non-BMP, surrogates, PUA, noncharacters, replacement char, and unverified/complex scripts
+      if (cp > 0xffff || !isVerifiedSupportedPdfCodePoint(cp)) {
         unsupportedSet.add(ch);
         continue;
       }
@@ -860,25 +904,36 @@ export function buildPdfReferenceFingerprint(
   return `${refDisplayState}|${refSessionConfirmed ? 'confirmed' : 'unconfirmed'}|${printableCount}`;
 }
 
+function fnv1aHex(input: string): string {
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return (hash >>> 0).toString(16).padStart(8, '0');
+}
+
 export function buildPdfProfileFingerprint(data: SafeResumeDocumentData): string {
-  return [
-    data.full_name,
-    data.headline,
-    data.email,
-    data.phone,
-    data.current_location,
-    data.career_summary.length,
-    data.education.length,
-    data.work_experiences.length,
-    data.projects.length,
-    data.activities_awards.length,
-    data.certifications.length,
-    data.skills.technical.length,
-    data.skills.practical.length,
-    data.skills.soft.length,
-    data.languages.length,
-    data.links.length,
-  ].join('|');
+  const serialized = JSON.stringify({
+    full_name: data.full_name,
+    headline: data.headline,
+    email: data.email,
+    phone: data.phone,
+    current_location: data.current_location,
+    academic_stage: data.academic_stage,
+    is_current_student: data.is_current_student,
+    expected_graduation_month: data.expected_graduation_month,
+    career_summary: data.career_summary,
+    links: data.links,
+    education: data.education,
+    work_experiences: data.work_experiences,
+    projects: data.projects,
+    activities_awards: data.activities_awards,
+    certifications: data.certifications,
+    skills: data.skills,
+    languages: data.languages,
+  });
+  return `${data.full_name}|${serialized.length}|${fnv1aHex(serialized)}`;
 }
 
 /**

@@ -6,6 +6,7 @@ import type { ResumePdfDocumentModel } from '../../../shared/resumePdfModel';
 import { TRANSLATIONS } from '../../../shared/i18n';
 import { resolvePdfFontFamily } from './pdfFonts';
 import {
+  getSectionHeadingMinPresenceAhead,
   PdfBrandingFooter,
   PdfSafeLink,
   PdfSectionBody,
@@ -163,7 +164,7 @@ function AtsFriendlyPdfPage({ model }: { model: ResumePdfDocumentModel }) {
         >
           <View
             wrap={false}
-            minPresenceAhead={96}
+            minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model)}
             style={{
               borderBottomWidth: 0.9,
               borderBottomColor: '#171717',
@@ -210,7 +211,7 @@ function ClassicPdfPage({ model }: { model: ResumePdfDocumentModel }) {
     >
       <View
         wrap={false}
-        minPresenceAhead={96}
+        minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model, compact)}
         style={{
           flexDirection: 'row',
           alignItems: 'center',
@@ -370,7 +371,7 @@ function ModernPdfPage({ model }: { model: ResumePdfDocumentModel }) {
       style={{ marginTop: idx === 0 ? 0 : spacing.sectionGap }}
     >
       <Text
-        minPresenceAhead={96}
+        minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model)}
         style={{
           fontFamily: headingFont,
           fontSize: 9.4,
@@ -538,8 +539,9 @@ function ModernPdfPage({ model }: { model: ResumePdfDocumentModel }) {
           ) : null}
 
           {data.links.length > 0 ? (
-            <View wrap={false} style={{ marginTop: spacing.sectionGap - 2 }}>
+            <View wrap={data.links.length > 3} style={{ marginTop: spacing.sectionGap - 2 }}>
               <Text
+                minPresenceAhead={36}
                 style={{
                   fontFamily: headingFont,
                   fontSize: 8.2,
@@ -559,7 +561,7 @@ function ModernPdfPage({ model }: { model: ResumePdfDocumentModel }) {
           {layoutPlan.sidebarSections.map((section) => (
             <View key={section} style={{ marginTop: spacing.sectionGap - 1 }}>
               <Text
-                minPresenceAhead={72}
+                minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model, true)}
                 style={{
                   fontFamily: headingFont,
                   fontSize: 8.2,
@@ -656,7 +658,7 @@ function ProfessionalPdfPage({ model }: { model: ResumePdfDocumentModel }) {
     >
       <View
         wrap={false}
-        minPresenceAhead={96}
+        minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model, compact)}
         style={{
           borderBottomWidth: 0.9,
           borderBottomColor: theme.border,
@@ -851,7 +853,7 @@ function ExecutivePdfPage({ model }: { model: ResumePdfDocumentModel }) {
           }}
         >
           <Text
-            minPresenceAhead={72}
+            minPresenceAhead={getSectionHeadingMinPresenceAhead('summary', model, compact)}
             style={{
               fontFamily: headingFont,
               fontSize: 8.6,
@@ -877,7 +879,7 @@ function ExecutivePdfPage({ model }: { model: ResumePdfDocumentModel }) {
       >
         <View
           wrap={false}
-          minPresenceAhead={96}
+          minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model, compact)}
           style={{
             borderBottomWidth: 0.75,
             borderBottomColor: theme.primary,
@@ -1037,7 +1039,7 @@ function CreativePdfPage({ model }: { model: ResumePdfDocumentModel }) {
     >
       <View
         wrap={false}
-        minPresenceAhead={96}
+        minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model)}
         style={{
           flexDirection: 'row',
           alignItems: 'center',
@@ -1179,8 +1181,9 @@ function CreativePdfPage({ model }: { model: ResumePdfDocumentModel }) {
             }}
           >
             {data.links.length > 0 ? (
-              <View wrap={false}>
+              <View wrap={data.links.length > 3}>
                 <Text
+                  minPresenceAhead={36}
                   style={{
                     fontFamily: headingFont,
                     fontSize: 8.2,
@@ -1205,7 +1208,7 @@ function CreativePdfPage({ model }: { model: ResumePdfDocumentModel }) {
                 }}
               >
                 <Text
-                  minPresenceAhead={72}
+                  minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model, true)}
                   style={{
                     fontFamily: headingFont,
                     fontSize: 8.2,
@@ -1270,7 +1273,7 @@ function FreshGraduatePdfPage({ model }: { model: ResumePdfDocumentModel }) {
     >
       <View
         wrap={false}
-        minPresenceAhead={96}
+        minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model, compact)}
         style={{
           borderBottomWidth: 0.9,
           borderBottomColor: theme.subtleBorder,
@@ -1460,7 +1463,7 @@ function StemTechnicalPdfPage({ model }: { model: ResumePdfDocumentModel }) {
     >
       <View
         wrap={false}
-        minPresenceAhead={96}
+        minPresenceAhead={getSectionHeadingMinPresenceAhead(section, model, compact)}
         style={{
           flexDirection: 'row',
           alignItems: 'baseline',

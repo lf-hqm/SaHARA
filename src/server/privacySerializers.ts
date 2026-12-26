@@ -1361,14 +1361,22 @@ export function validateResumePreferencesPatchBodyKeys(
   }
 
   if (
-    Object.prototype.hasOwnProperty.call(record, 'expected_updated_at') &&
-    record.expected_updated_at !== undefined &&
-    record.expected_updated_at !== null
+    !Object.prototype.hasOwnProperty.call(record, 'expected_updated_at') ||
+    record.expected_updated_at === undefined
   ) {
+    return {
+      valid: false,
+      field: 'expected_updated_at',
+      error:
+        'A concurrency baseline timestamp (expected_updated_at, or null when no record exists yet) is required to save resume preferences.',
+    };
+  }
+
+  if (record.expected_updated_at !== null) {
     const rawExpected = record.expected_updated_at;
     if (
       typeof rawExpected !== 'string' ||
-      rawExpected.length < 10 ||
+      rawExpected.trim().length < 10 ||
       rawExpected.length > 64 ||
       /[\r\n\0]/.test(rawExpected) ||
       Number.isNaN(Date.parse(rawExpected))

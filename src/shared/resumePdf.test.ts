@@ -977,4 +977,244 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
     assert.equal(text.toUpperCase().includes('WORK EXPERIENCE'), false);
     assert.equal(text.toUpperCase().includes('PROJECTS'), false);
   });
+
+  it('Scenario 14 (QA-5H-003): Oversized individual entries split cleanly across pages in single-column and two-column PDFs without clipping or lost text', async () => {
+    const longWorkHighlights = [
+      'LONG_WORK_HL_1: Architected and verified end-to-end distributed telemetry ingestion pipelines handling multi-campus solar photovoltaic arrays across Sabah with strict schema validation and zero silent packet drops.',
+      'LONG_WORK_HL_2: Authored comprehensive bilingual technical documentation and runbooks for operations teams covering automated inverter fault triage, PostgreSQL backup verification, and scheduled calibration checks.',
+      'LONG_WORK_HL_3: Refactored legacy reporting queries using composite indexing and deterministic pagination, lowering monthly export latency by more than sixty percent under peak end-of-semester load.',
+      'LONG_WORK_HL_4: Coordinated weekly quality assurance reviews with engineering leads, introducing automated regression test suites covering edge-case boundary validation, numeric precision, and role-based access control.',
+      'LONG_WORK_HL_5: Delivered live stakeholder demonstrations for institutional partners and mentored incoming junior interns on version control discipline, code reviews, and accessible user interface conventions.',
+      'LONG_WORK_HL_6: Final concluding highlight marker LONG_WORK_HL_TAIL_MARKER confirming the last bullet of an oversized work entry is fully rendered and never clipped.',
+    ];
+    const longProjectHighlights = [
+      'LONG_PROJ_HL_1: Implemented deterministic offline-capable anomaly scoring algorithms calibrated against real laboratory irradiance datasets collected across twelve consecutive months.',
+      'LONG_PROJ_HL_2: Designed clean tabular inspection views with WCAG AA colour contrast, keyboard navigation, and safe URL validation across desktop and narrow mobile viewports.',
+      'LONG_PROJ_HL_3: Integrated automated CI checks validating TypeScript strict types, bundle splitting, and privacy-safe projection contracts before every release candidate.',
+      'LONG_PROJ_HL_4: Final concluding project marker LONG_PROJ_HL_TAIL_MARKER confirming zero truncation in showcase and standard project renderers.',
+    ];
+
+    const oversizedCore: Partial<GraduateProfile> = {
+      ...FICTIONAL_CORE_PROFILE,
+      full_name: 'Muhammad Iskandar Zulkarnain Al-Hafiz Bin Abdul Rahman',
+      programme:
+        'Software Engineering with Specialisation in Distributed Cloud Systems and Industrial Automation',
+      career_summary:
+        'LONG_SUMMARY_START: ' +
+        'Dedicated software engineering graduate from Universiti Malaysia Sabah with extensive hands-on experience designing resilient web platforms, automated quality verification pipelines, and bilingual technical reporting systems for regional STEM employers. '.repeat(
+          3
+        ) +
+        'LONG_SUMMARY_END.',
+      technical_skills: [
+        'TypeScript',
+        'JavaScript',
+        'Python',
+        'PostgreSQL',
+        'React',
+        'Node.js',
+        'C++',
+        'C#',
+        '.NET',
+        'MATLAB',
+        'AutoCAD',
+        'Docker',
+        'Linux Administration',
+        'REST API Design',
+        'Automated Testing',
+        'Data Visualisation',
+      ],
+    };
+
+    const oversizedExt: ExtendedGraduateProfileFields = {
+      ...FICTIONAL_EXTENDED_PROFILE,
+      headline:
+        'Full-Stack Software Engineer & Industrial Telemetry Systems Specialist | Bilingual English & Bahasa Melayu Technical Communicator',
+      additional_education: [
+        {
+          id: 'edu-oversized-1',
+          institution: 'Universiti Malaysia Sabah — Centre for Postgraduate & Technical Studies',
+          qualification: 'Bachelor Degree',
+          programme:
+            'Honours Foundation in Applied Computing, Embedded Instrumentation & Renewable Energy Informatics',
+          start_month: '2021-09',
+          end_month: '2025-07',
+          is_current: false,
+          cgpa: 3.91,
+          cgpa_scale: 4.0,
+          academic_honours:
+            'Dean’s List Honours Across Eight Semesters & Best Industrial Software Capstone Award (LONG_EDU_HONOURS_MARKER)',
+          relevant_coursework: [
+            'Distributed Systems Architecture',
+            'Database Management & Query Optimisation',
+            'Software Quality Assurance & Formal Testing',
+            'Embedded Microcontrollers & Industrial IoT',
+            'Human-Computer Interaction & Accessibility',
+            'Renewable Energy Power Electronics',
+            'Network Security & Applied Cryptography',
+            'Statistical Data Analysis & Machine Learning',
+            'Cloud Infrastructure Operations',
+            'FINAL_COURSEWORK_MARKER_10',
+          ],
+        },
+      ],
+      work_experiences: [
+        {
+          id: 'exp-oversized-1',
+          organisation:
+            'Borneo Advanced Industrial Automation & Renewable Energy Telemetry Engineering Consortium Sdn Bhd',
+          position: 'Junior Full-Stack Software & Systems Verification Engineer (Industrial Placement)',
+          experience_type: 'internship',
+          location: 'Kota Kinabalu Industrial Park (KKIP), Sabah',
+          start_month: '2025-01',
+          end_month: '2025-12',
+          is_current: false,
+          description:
+            'LONG_WORK_DESC_START: Spearheaded full-lifecycle development of internal operational monitoring portals, structured database validation adapters, and automated diagnostic reporting utilities supporting regional clean-energy engineering teams across Kota Kinabalu, Sandakan, and Tawau facilities while maintaining rigorous documentation and security standards. LONG_WORK_DESC_END.',
+          highlights: longWorkHighlights,
+        },
+      ],
+      projects: [
+        {
+          id: 'proj-oversized-1',
+          title:
+            'Regional Multi-Site Solar Photovoltaic Inverter Diagnostics & Predictive Maintenance Web Platform',
+          category: 'fyp',
+          role: 'Lead Systems Architect & Full-Stack Developer',
+          start_month: '2024-09',
+          end_month: '2025-06',
+          is_ongoing: false,
+          description:
+            'LONG_PROJ_DESC_START: Built an end-to-end engineering telemetry and fault-alerting suite capable of ingesting high-frequency inverter readings, highlighting anomalous thermal or voltage drift, and exporting structured maintenance checklists for field technicians. LONG_PROJ_DESC_END.',
+          highlights: longProjectHighlights,
+          technologies: [
+            'TypeScript',
+            'React',
+            'Node.js',
+            'PostgreSQL',
+            'Python',
+            'C++',
+            'MATLAB',
+            'AutoCAD',
+            'Tailwind CSS',
+            'REST APIs',
+          ],
+          url: 'https://portfolio.example.com/sabah-engineering/projects/regional-multi-site-solar-photovoltaic-inverter-diagnostics-platform/overview',
+        },
+      ],
+      activities_awards: [
+        {
+          id: 'act-oversized-1',
+          title:
+            'Sabah Inter-University STEM Innovation, Robotics & Clean Energy Engineering Symposium',
+          organisation: 'Universiti Malaysia Sabah Engineering Student Society',
+          role: 'Technical Programme Lead & Workshop Coordinator',
+          category: 'award',
+          start_month: '2024-03',
+          end_month: '2025-05',
+          is_ongoing: false,
+          achievement:
+            'First Place Overall Winner & Best Engineering Architecture Commendation (LONG_ACT_ACHIEVEMENT_MARKER)',
+          description:
+            'LONG_ACT_DESC_START: Organised technical workshops for over two hundred engineering undergraduates, coordinated industry judging panels from KKIP manufacturing partners, and published open-source lab starter kits covering sensor calibration, automated QA, and clean technical documentation. LONG_ACT_DESC_END.',
+        },
+      ],
+      detailed_certifications: [
+        {
+          id: 'cert-oversized-1',
+          name: 'Certified Industrial Cloud Architecture, Automated Quality Engineering & Secure Data Governance Practitioner',
+          issuer: 'Malaysia Regional Professional STEM & TVET Accreditation Council',
+          issue_month: '2025-08',
+          expiry_month: '2028-08',
+          credential_id: 'MRSTAC-2025-089412',
+          credential_url:
+            'https://credentials.example.com/verify/malaysia-regional-professional-stem-tvet-accreditation-2025-089412',
+        },
+      ],
+    };
+
+    const oversizedData = buildSafeResumeDocumentData(oversizedCore, oversizedExt, 'en');
+
+    for (const templateId of ['ats_friendly', 'modern', 'creative'] as const) {
+      const model = prepareResumePdfDocumentModel({
+        data: oversizedData,
+        preferences: {
+          ...createCanonicalDefaultPreferences(templateId, 'en'),
+          spacing: 'relaxed',
+        },
+        referenceDisplayState: 'upon_request',
+      });
+      const pdfBuf = await renderModelToBuffer(model);
+      assert.equal(pdfBuf.subarray(0, 5).toString('ascii'), '%PDF-');
+      const boxes = extractPdfMediaBoxes(pdfBuf);
+      assert.ok(
+        boxes.length >= 2,
+        `Oversized ${templateId} PDF should flow across >= 2 pages, got ${boxes.length}`
+      );
+      const text = extractTextWithGhostscript(pdfBuf).replace(/\s+/g, ' ');
+      for (const marker of [
+        'Muhammad Iskandar Zulkarnain',
+        'LONG_SUMMARY_START',
+        'LONG_SUMMARY_END',
+        'LONG_EDU_HONOURS_MARKER',
+        'FINAL_COURSEWORK_MARKER_10',
+        'LONG_WORK_DESC_START',
+        'LONG_WORK_HL_1',
+        'LONG_WORK_HL_TAIL_MARKER',
+        'LONG_PROJ_DESC_START',
+        'LONG_PROJ_HL_TAIL_MARKER',
+        'LONG_ACT_ACHIEVEMENT_MARKER',
+        'LONG_ACT_DESC_END',
+        'Accreditation Council',
+      ]) {
+        assert.ok(
+          text.includes(marker),
+          `Oversized ${templateId} PDF missing expected content marker: ${marker}`
+        );
+      }
+    }
+  });
+
+  it('Scenario 15 (Section 8 & QA-5H-006): Strict Unicode verification & content-hashed profile fingerprint', () => {
+    const baseData = buildSafeResumeDocumentData(
+      FICTIONAL_CORE_PROFILE,
+      FICTIONAL_EXTENDED_PROFILE,
+      'en'
+    );
+
+    // Precomposable NFD Latin accent + CJK + STEM symbols are verified supported
+    const nfdAndStem = {
+      ...baseData,
+      headline: 'Cafe\u0301 & C++ / C# / .NET / Node.js / MATLAB / AutoCAD ≥ 99.5% ± 0.1°C — 沙巴大学',
+    };
+    const okAnalysis = analyzeResumeUnicodeNeeds(nfdAndStem, []);
+    assert.equal(okAnalysis.needsUnicodeFallback, true);
+    assert.deepEqual(okAnalysis.unsupportedCharacters, []);
+
+    // Non-BMP emoji, Private Use Area, Replacement Char, and unshaped RTL/Indic scripts fail safely
+    for (const [label, sample] of [
+      ['Non-BMP emoji', 'Engineer 🚀'],
+      ['Private Use Area', 'Badge \uE000'],
+      ['Replacement char', 'Broken \uFFFD'],
+      ['Arabic RTL', 'مهندس برمجيات'],
+      ['Tamil Indic', 'மென்பொருள் பொறியாளர்'],
+    ] as const) {
+      const badAnalysis = analyzeResumeUnicodeNeeds({ ...baseData, headline: sample }, []);
+      assert.ok(
+        badAnalysis.unsupportedCharacters.length > 0,
+        `Expected ${label} to be flagged as unsupported for direct PDF export`
+      );
+    }
+
+    // Same-length profile text edit MUST change buildPdfProfileFingerprint
+    const fpA = buildPdfProfileFingerprint({
+      ...baseData,
+      career_summary: 'Focused on Sabah engineering projects.',
+    });
+    const fpB = buildPdfProfileFingerprint({
+      ...baseData,
+      career_summary: 'Focused on Kedah engineering projects.',
+    });
+    assert.notEqual(fpA, fpB);
+  });
 });
+

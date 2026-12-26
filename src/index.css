@@ -567,6 +567,11 @@
     page-break-inside: avoid;
   }
 
+  .resume-entry-long {
+    break-inside: auto !important;
+    page-break-inside: auto !important;
+  }
+
   /* True side-by-side two-column print grids for Modern, Creative, and two-column adaptations
      so two_column layouts remain visibly two-column in actual printed/PDF output and the
      candidate header stays at the top of Page 1. */

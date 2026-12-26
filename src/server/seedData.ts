@@ -549,14 +549,14 @@ export function createDemoSeedStore(): InMemoryStore {
   const extendedProfiles: Record<string, Required<ExtendedGraduateProfileFields>> = {
     'grad-aisyah': {
       ...createEmptyExtendedProfileFields(),
-      headline: 'Final-Year Software Engineering Student | Aspiring Full-Stack Developer',
+      headline: 'Fresh Software Engineering Graduate | Aspiring Full-Stack Developer',
       current_location: 'Kota Kinabalu, Sabah',
-      academic_stage: 'final_year_student',
+      academic_stage: 'fresh_graduate',
       opportunity_preference: 'full_time',
-      expected_graduation_month: '2026-10',
+      expected_graduation_month: null,
       cgpa: 3.72,
       cgpa_scale: 4.0,
-      github_url: 'https://github.com/aisyah-sabah',
+      github_url: 'https://github.com/aisyah-sabah-sample',
     },
   };
 

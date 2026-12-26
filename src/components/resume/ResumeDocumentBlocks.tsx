@@ -147,8 +147,17 @@ export function ResumeEducationList({
             ? getTranscriptStatusLabel(edu.transcript_status, locale)
             : '';
 
+        const isLongEntry =
+          (degreeLine || edu.institution).length +
+            edu.honours_or_awards.length +
+            edu.relevant_coursework.join(', ').length >
+          340;
+
         return (
-          <div key={edu.id} className="resume-entry break-inside-avoid">
+          <div
+            key={edu.id}
+            className={`resume-entry ${isLongEntry ? 'resume-entry-long' : 'break-inside-avoid'}`}
+          >
             <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
               <h4 className={`${titleCls} break-words`}>
                 {degreeLine || edu.institution}
@@ -217,8 +226,15 @@ export function ResumeExperienceList({
           .filter(Boolean)
           .join(' · ');
 
+        const isLongEntry =
+          exp.summary.length + exp.highlights.reduce((s, h) => s + h.length, 0) > 360 ||
+          exp.highlights.length > 3;
+
         return (
-          <div key={exp.id} className="resume-entry break-inside-avoid">
+          <div
+            key={exp.id}
+            className={`resume-entry ${isLongEntry ? 'resume-entry-long' : 'break-inside-avoid'}`}
+          >
             <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
               <h4 className={`${titleCls} break-words`}>
                 {exp.role_title || exp.organisation}
@@ -275,10 +291,16 @@ export function ResumeProjectsList({
         const catLabel = getProjectCategoryLabel(proj.category, locale);
         const metaLine = [catLabel, proj.role].filter(Boolean).join(' · ');
 
+        const isLongEntry =
+          proj.summary.length +
+            proj.highlights.reduce((s, h) => s + h.length, 0) +
+            proj.technologies.join(', ').length >
+            360 || proj.highlights.length > 3;
+
         return (
           <div
             key={proj.id}
-            className={`resume-entry break-inside-avoid ${
+            className={`resume-entry ${isLongEntry ? 'resume-entry-long' : 'break-inside-avoid'} ${
               showcase
                 ? 'rounded-lg border border-[color:var(--r-subtle-border)] bg-[color:var(--r-surface)] p-3.5 print:bg-white'
                 : ''
@@ -520,8 +542,13 @@ export function ResumeActivitiesList({
         const catLabel = getActivityCategoryLabel(act.category, locale);
         const meta = [act.organisation, act.role, catLabel].filter(Boolean).join(' · ');
 
+        const isLongEntry = act.achievement.length + act.summary.length > 340;
+
         return (
-          <div key={act.id} className="resume-entry break-inside-avoid">
+          <div
+            key={act.id}
+            className={`resume-entry ${isLongEntry ? 'resume-entry-long' : 'break-inside-avoid'}`}
+          >
             <div className="flex flex-col gap-0.5 sm:flex-row sm:items-baseline sm:justify-between sm:gap-4">
               <h4 className={`${titleCls} break-words`}>
                 {act.title || act.organisation}

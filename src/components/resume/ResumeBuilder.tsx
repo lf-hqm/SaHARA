@@ -151,6 +151,7 @@ export function ResumeBuilder({
   activeSessionRef.current = `${profile.id}::${sessionResetKey}`;
 
   // PDF async invalidation & Object URL cleanup refs
+  const isMountedRef = useRef(true);
   const pdfRequestIdRef = useRef(0);
   const pdfInFlightRef = useRef(false);
   const activeDownloadHandlesRef = useRef<ManagedDownloadHandle[]>([]);
@@ -207,6 +208,7 @@ export function ResumeBuilder({
   const clearPrivateReferencesMemory = useCallback(() => {
     refFetchGenRef.current += 1;
     refSessionConfirmedRef.current = false;
+    refFingerprintRef.current = buildPdfReferenceFingerprint('upon_request', false, 0);
     setRefSessionConfirmed(false);
     setPrivateReferences([]);
     setRefLoadState('idle');
@@ -319,6 +321,14 @@ export function ResumeBuilder({
     }
   }, [profile.id, sessionResetKey]);
 
+  // Track component lifecycle so unmounted builders never trigger downloads or setState
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
   // Initial & session/reset load for preferences + strict privacy reset for references & PDFs
   useEffect(() => {
     invalidateActivePdfExports({ markCancelledIfGenerating: false, revokeUrls: true });
@@ -336,6 +346,7 @@ export function ResumeBuilder({
       pdfInFlightRef.current = false;
       revokeAllActivePdfUrls();
       refSessionConfirmedRef.current = false;
+      refFingerprintRef.current = buildPdfReferenceFingerprint('upon_request', false, 0);
       setPrivateReferences([]);
       setRefSessionConfirmed(false);
     };
@@ -378,6 +389,7 @@ export function ResumeBuilder({
       if (!isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
       const next = updater(draftRef.current);
       draftRef.current = next;
+      settingsFingerprintRef.current = buildPdfSettingsFingerprint(next);
       setDraft(next);
       setSaveState((prev) => (prev === 'saved' || prev === 'error' ? 'idle' : prev));
       setSaveError('');
@@ -461,10 +473,9 @@ export function ResumeBuilder({
 
   const handleDiscardChanges = useCallback(() => {
     if (saveInFlightRef.current || !isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
-    invalidateActivePdfExports({ markCancelledIfGenerating: true, revokeUrls: false });
-    const prevDraft = draftRef.current;
     const restored = resolveEffectiveResumePreferences(savedBaselineRef.current).effective;
     draftRef.current = restored;
+    settingsFingerprintRef.current = buildPdfSettingsFingerprint(restored);
     setDraft(restored);
     saveStateRef.current = 'idle';
     setSaveState('idle');
@@ -472,15 +483,10 @@ export function ResumeBuilder({
     setSaveErrorField(undefined);
     setNewerEditsNotice(false);
     setConflictResolvedNotice(false);
-    const leftOrRestoredShowDetails =
-      restored.reference_display_mode !== 'show_details' ||
-      restored.section_visibility.references === false ||
-      prevDraft.reference_display_mode !== 'show_details' ||
-      prevDraft.section_visibility.references === false;
-    if (leftOrRestoredShowDetails) {
-      clearPrivateReferencesMemory();
-    }
-  }, [clearPrivateReferencesMemory, invalidateActivePdfExports]);
+    // QA-5H-006: Discarding changes unconditionally clears sensitive in-memory references,
+    // cancels any delayed reference fetch, and invalidates any in-flight PDF generation.
+    clearPrivateReferencesMemory();
+  }, [clearPrivateReferencesMemory]);
 
   // Conflict recovery Option 1: Fetch latest server baseline while preserving current unsaved draft
   const handleConflictRefreshKeepDraft = useCallback(async () => {
@@ -825,6 +831,7 @@ export function ResumeBuilder({
 
       // Re-verify snapshot before rendering in case user switched account/settings while chunk loaded
       if (
+        !isMountedRef.current ||
         !isPdfExportSnapshotCurrent(snapshot, {
           sessionKey: activeSessionRef.current,
           latestRequestId: pdfRequestIdRef.current,
@@ -848,6 +855,7 @@ export function ResumeBuilder({
 
       // Re-verify snapshot AFTER async generation before delivering Blob
       if (
+        !isMountedRef.current ||
         !isPdfExportSnapshotCurrent(snapshot, {
           sessionKey: activeSessionRef.current,
           latestRequestId: pdfRequestIdRef.current,
@@ -866,6 +874,7 @@ export function ResumeBuilder({
       setPdfExportState('initiated');
     } catch (err) {
       if (
+        !isMountedRef.current ||
         activeSessionRef.current !== snapshot.sessionKey ||
         pdfRequestIdRef.current !== snapshot.requestId
       ) {

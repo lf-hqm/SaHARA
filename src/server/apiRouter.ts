@@ -1666,12 +1666,11 @@ export function createApiRouter(): express.Router {
           return;
         }
 
-        const hasExpectedUpdatedAt =
-          Object.prototype.hasOwnProperty.call(bodyRecord, 'expected_updated_at') &&
-          bodyRecord.expected_updated_at !== undefined;
+        // QA-5H-005: validateResumePreferencesPatchBodyKeys enforces that expected_updated_at
+        // is explicitly present (either null for first write or a valid ISO timestamp string).
         const expectedUpdatedAt =
           typeof bodyRecord.expected_updated_at === 'string'
-            ? bodyRecord.expected_updated_at
+            ? bodyRecord.expected_updated_at.trim()
             : null;
 
         const now = new Date().toISOString();
@@ -1681,7 +1680,7 @@ export function createApiRouter(): express.Router {
           validated.value,
           now,
           {
-            hasExpectedUpdatedAt,
+            hasExpectedUpdatedAt: true,
             expectedUpdatedAt,
           }
         );
