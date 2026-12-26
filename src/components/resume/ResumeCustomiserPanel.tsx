@@ -876,7 +876,7 @@ export function ResumeCustomiserPanel({
         )}
       </section>
 
-      {/* GROUP 3: REFERENCES, OPTIONAL BRANDING & DEFERRED PHOTO */}
+      {/* GROUP 3: REFERENCES & OPTIONAL BRANDING */}
       <section className="rounded-2xl border border-[#DFE5EB] bg-white shadow-2xs overflow-hidden">
         <button
           type="button"
@@ -1084,30 +1084,6 @@ export function ResumeCustomiserPanel({
                 </span>
               </label>
               <p className="text-[11px] text-[#607080]">{rb.brandingHint}</p>
-            </div>
-
-            {/* Deferred Step 5F Photo Control */}
-            <div className="space-y-1.5 border-t border-[#EEF2F6] pt-4">
-              <div className="flex flex-wrap items-center justify-between gap-1.5">
-                <span className="text-xs font-bold uppercase tracking-wider text-[#475569]">
-                  {rb.photoLabel}
-                </span>
-                <span className="rounded border border-[#CBD5E1] bg-[#F8FAFC] px-2 py-0.5 text-[10px] font-semibold text-[#475569]">
-                  {rb.photoDeferredBadge}
-                </span>
-              </div>
-              <label className="flex min-h-11 items-start gap-2.5 rounded-xl border border-[#E2E8F0] bg-[#F8FAFC] p-2.5 opacity-65 cursor-not-allowed">
-                <input
-                  type="checkbox"
-                  disabled
-                  checked={false}
-                  readOnly
-                  className="mt-0.5 h-4 w-4 shrink-0 rounded border-[#CBD5E1]"
-                />
-                <span className="text-xs leading-snug text-[#475569]">
-                  {rb.photoDeferredBody}
-                </span>
-              </label>
             </div>
           </div>
         )}

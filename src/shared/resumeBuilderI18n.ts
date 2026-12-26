@@ -2,11 +2,13 @@ export const RESUME_BUILDER_EN = {
   kicker: 'Résumé Builder',
   title: 'Reusable Graduate/Student Résumé',
   subtitle:
-    'Automatically populated from your saved profile. Customise the template, layout, colours, typography, and sections with immediate live preview, then print or save as PDF from your browser.',
+    'Automatically populated from your saved profile. Customise the template, layout, colours, typography, and sections with immediate live preview, then download a selectable-text PDF or print directly from your browser.',
   editProfileBtn: 'Edit Profile',
-  printBtn: 'Print / Save as PDF',
+  downloadPdfBtn: 'Download PDF',
+  downloadingPdfBtn: 'Generating PDF…',
+  printBtn: 'Print Résumé',
   printHint:
-    'Tip: Use Print / Save as PDF in your browser. Your selected paper size is applied to the print sheet, though your browser print dialog may allow overriding paper settings.',
+    'Tip: Use Download PDF for a direct selectable-text file, or Print Résumé for your browser print dialog. Your selected paper size is applied to both.',
   selectorTitle: 'Choose a Résumé Template',
   selectorAria: 'Select a résumé template',
   selectedBadge: 'Selected',
@@ -16,10 +18,10 @@ export const RESUME_BUILDER_EN = {
   loadingExtended: 'Loading your full profile details for the résumé preview…',
   extendedErrorTitle: 'Could not load extended profile details',
   extendedErrorBody:
-    'Your work experience, projects, education history, links, or activities could not be loaded right now. Retry to ensure your résumé is complete before printing.',
+    'Your work experience, projects, education history, links, or activities could not be loaded right now. Retry to ensure your résumé is complete before downloading or printing.',
   retryBtn: 'Retry Loading',
   printBlockedErrorHint:
-    'The Print button is disabled and partial previews are excluded from print output until required details load successfully.',
+    'Download PDF and Print Résumé are disabled and partial previews are excluded from export until required details load successfully.',
   printIncompleteTitle: 'Incomplete Résumé — Not Ready to Print',
   printIncompleteBody:
     'Your extended profile details (work experience, projects, education history, links, or activities) could not be loaded. Return to SaHARA, retry loading your full profile, and print again once complete.',
@@ -46,7 +48,32 @@ export const RESUME_BUILDER_EN = {
     'Preview changes update immediately without altering your saved profile. Save Preferences to keep your design across sessions.',
   groupDesignTitle: 'Design Settings',
   groupContentTitle: 'Content & Section Order',
-  groupReferencesBrandingTitle: 'References, Branding & Photo',
+  groupReferencesBrandingTitle: 'References & Branding',
+
+  // Step 5G Direct Downloadable PDF Status, Errors & Blocked Explanations
+  downloadPdfInitiated:
+    'PDF download initiated ({filename}). Check your browser downloads to open or save the file.',
+  downloadPdfCancelledNotice:
+    'The previous PDF export was cancelled because your résumé settings or references changed. Click Download PDF again to export your updated design.',
+  downloadPdfErrorTitle: 'Could not generate your PDF résumé',
+  downloadPdfErrorBody:
+    'Your résumé could not be packaged as a PDF right now. Your profile data and current design preview are unchanged. You can retry the PDF download or use Print Résumé instead.',
+  downloadPdfUnsupportedCharsBody:
+    'Your résumé contains special characters ({chars}) that are outside the local PDF font set. Remove or replace those symbols to download a clean PDF, or use Print Résumé as an alternative.',
+  retryDownloadPdfBtn: 'Retry Download',
+  usePrintFallbackBtn: 'Use Print Résumé',
+  pdfBlockedReasons: {
+    extended_loading: 'Download PDF is waiting for your extended profile details to finish loading.',
+    extended_error: 'Download PDF is disabled until your extended profile details load successfully.',
+    preferences_loading: 'Download PDF is waiting for your saved résumé preferences to load.',
+    preferences_error:
+      'Download PDF is paused because your saved résumé preferences could not be loaded. Retry loading preferences first.',
+    references_loading: 'Download PDF is waiting for your selected professional references to load.',
+    references_error:
+      'Download PDF is paused because selected professional references failed to load. Retry or change reference display mode.',
+    empty_profile: 'Add details in My Profile before downloading or printing your résumé.',
+    session_invalid: 'Your session is no longer active. Sign in again to download your résumé.',
+  },
 
   // Persistence status & actions
   savePreferencesBtn: 'Save Preferences',
@@ -70,7 +97,7 @@ export const RESUME_BUILDER_EN = {
   newerEditsPreservedNotice:
     'Your earlier design changes were saved, and newer edits made during saving were kept as unsaved changes.',
   unsavedDraftPrintNotice:
-    'Printing now will use your current preview design. Your design preferences have not been saved yet.',
+    'Downloading PDF or printing now will use your current preview design without saving your preferences. Click Save Preferences if you want to keep this design.',
   prefsLoadErrorTitle: 'Temporary fallback design — saved preferences could not be loaded',
   prefsLoadErrorBody:
     'Your saved résumé design preferences could not be retrieved right now. This preview is using temporary fallback defaults, and editing and saving are paused to protect your saved design from being overwritten.',
@@ -207,7 +234,7 @@ export const RESUME_BUILDER_EN = {
   // ATS-Friendly restrictions
   atsBannerTitle: 'ATS-Friendly Safeguards Active',
   atsBannerBody:
-    'ATS-Friendly enforces a single-column, neutral charcoal layout without branding or photographs to keep reading order clean for recruitment screening. It does not guarantee ATS outcomes.',
+    'ATS-Friendly enforces a single-column, neutral charcoal layout without branding to keep reading order clean for recruitment screening. It does not guarantee ATS outcomes.',
   atsLockedShort: 'Fixed for ATS-Friendly',
 
   // Section visibility & ordering
@@ -244,7 +271,7 @@ export const RESUME_BUILDER_EN = {
   refLoadingText: 'Loading your consent-attested professional references…',
   refErrorTitle: 'Could not load private professional references',
   refErrorBody:
-    'Complete-résumé printing is paused while Include Referee Details is selected and references could not be loaded. Retry, or switch to "Available Upon Request" or "Hidden" to print without referee details.',
+    'Complete-résumé PDF download and printing are paused while Include Referee Details is selected and references could not be loaded. Retry, or switch to "Available Upon Request" or "Hidden" to export without referee details.',
   refRetryBtn: 'Retry Loading References',
   refSwitchUponRequestBtn: 'Use "Upon Request"',
   refNoEligibleTitle: 'No eligible consent-attested references available',
@@ -258,8 +285,8 @@ export const RESUME_BUILDER_EN = {
   refModalIntro:
     'Before loading your private professional references into this résumé session, please review and acknowledge these privacy points:',
   refModalPoints: [
-    'Your referees’ names, roles, organisations, emails, and phone numbers will appear in the résumé preview and printed document.',
-    'Anyone who receives your printed or shared résumé will be able to see that contact information.',
+    'Your referees’ names, roles, organisations, emails, and phone numbers will appear in the résumé preview, downloaded PDF, and printed document.',
+    'Anyone who receives your downloaded PDF, printed, or shared résumé will be able to see that contact information.',
     'Please confirm that each referee has permitted you to share their contact details on your résumé.',
     'Previously recorded permission in SaHARA is your own declaration, not independently verified consent from the referee.',
     'Removing a referee from your profile later cannot retract résumés you have already distributed.',
@@ -267,15 +294,11 @@ export const RESUME_BUILDER_EN = {
   refModalCancelBtn: 'Cancel',
   refModalConfirmBtn: 'I Understand — Show Details for This Session',
 
-  // Optional SaHARA branding & deferred photo
+  // Optional SaHARA branding
   brandingLabel: 'Optional SaHARA Attribution',
   brandingToggleLabel: 'Show discreet "Created with SaHARA" footer on résumé',
   brandingHint:
     'Optional and off by default. Hidden automatically in ATS-Friendly.',
-  photoLabel: 'Profile Photograph',
-  photoDeferredBadge: 'Available in a later update',
-  photoDeferredBody:
-    'Profile photograph uploads and optional résumé photos are planned for a later update. No photograph placeholder is added to your résumé.',
 
   // Reset confirmation modal
   resetModalTitle: 'Reset to Template Defaults?',
@@ -447,11 +470,13 @@ export const RESUME_BUILDER_BM = {
   kicker: 'Pembina Resume',
   title: 'Resume Graduan/Pelajar Boleh Guna Semula',
   subtitle:
-    'Diisi secara automatik daripada profil tersimpan anda. Sesuaikan templat, susun atur, warna, tipografi, dan bahagian dengan pratonton langsung, kemudian cetak atau simpan sebagai PDF melalui pelayar anda.',
+    'Diisi secara automatik daripada profil tersimpan anda. Sesuaikan templat, susun atur, warna, tipografi, dan bahagian dengan pratonton langsung, kemudian muat turun fail PDF berteks boleh pilih atau cetak terus daripada pelayar anda.',
   editProfileBtn: 'Sunting Profil',
-  printBtn: 'Cetak / Simpan sebagai PDF',
+  downloadPdfBtn: 'Muat Turun PDF',
+  downloadingPdfBtn: 'Menjana PDF…',
+  printBtn: 'Cetak Résumé',
   printHint:
-    'Tip: Gunakan Cetak / Simpan sebagai PDF dalam pelayar anda. Saiz kertas pilihan anda digunakan pada helaian cetakan, namun dialog cetakan pelayar masih boleh mengatasi tetapan kertas.',
+    'Tip: Gunakan Muat Turun PDF untuk fail PDF berteks boleh pilih secara terus, atau Cetak Résumé untuk dialog cetakan pelayar. Saiz kertas pilihan anda digunakan pada kedua-duanya.',
   selectorTitle: 'Pilih Templat Resume',
   selectorAria: 'Pilih templat resume',
   selectedBadge: 'Dipilih',
@@ -461,10 +486,10 @@ export const RESUME_BUILDER_BM = {
   loadingExtended: 'Memuatkan butiran penuh profil anda untuk pratonton resume…',
   extendedErrorTitle: 'Tidak dapat memuatkan butiran profil lanjutan',
   extendedErrorBody:
-    'Pengalaman kerja, projek, sejarah pendidikan, pautan, atau aktiviti anda tidak dapat dimuatkan buat masa ini. Cuba lagi supaya resume anda lengkap sebelum dicetak.',
+    'Pengalaman kerja, projek, sejarah pendidikan, pautan, atau aktiviti anda tidak dapat dimuatkan buat masa ini. Cuba lagi supaya resume anda lengkap sebelum dimuat turun atau dicetak.',
   retryBtn: 'Cuba Muat Semula',
   printBlockedErrorHint:
-    'Butang Cetak dinyahdayakan dan pratonton separa dikecualikan daripada output cetakan sehingga butiran yang diperlukan berjaya dimuatkan.',
+    'Muat Turun PDF dan Cetak Résumé dinyahdayakan dan pratonton separa dikecualikan daripada eksport sehingga butiran yang diperlukan berjaya dimuatkan.',
   printIncompleteTitle: 'Resume Tidak Lengkap — Belum Sedia Dicetak',
   printIncompleteBody:
     'Butiran profil lanjutan anda (pengalaman kerja, projek, sejarah pendidikan, pautan, atau aktiviti) tidak dapat dimuatkan. Kembali ke SaHARA, cuba muat semula profil penuh anda, dan cetak semula apabila lengkap.',
@@ -491,7 +516,32 @@ export const RESUME_BUILDER_BM = {
     'Perubahan pratonton dikemas kini serta-merta tanpa mengubah profil tersimpan anda. Simpan Pilihan untuk mengekalkan reka bentuk anda merentas sesi.',
   groupDesignTitle: 'Tetapan Reka Bentuk',
   groupContentTitle: 'Kandungan & Susunan Bahagian',
-  groupReferencesBrandingTitle: 'Rujukan, Penjenamaan & Foto',
+  groupReferencesBrandingTitle: 'Rujukan & Penjenamaan',
+
+  // Step 5G Direct Downloadable PDF Status, Errors & Blocked Explanations
+  downloadPdfInitiated:
+    'Muat turun PDF telah dimulakan ({filename}). Semak senarai muat turun pelayar anda untuk membuka atau menyimpan fail tersebut.',
+  downloadPdfCancelledNotice:
+    'Eksport PDF terdahulu dibatalkan kerana tetapan atau rujukan resume anda telah berubah. Klik Muat Turun PDF semula untuk mengeksport reka bentuk terkini anda.',
+  downloadPdfErrorTitle: 'Tidak dapat menjana fail PDF resume anda',
+  downloadPdfErrorBody:
+    'Resume anda tidak dapat dijana sebagai PDF buat masa ini. Data profil dan pratonton reka bentuk semasa anda kekal selamat. Anda boleh cuba muat turun PDF semula atau gunakan Cetak Résumé sebagai alternatif.',
+  downloadPdfUnsupportedCharsBody:
+    'Resume anda mengandungi aksara khas ({chars}) di luar liputan fon PDF tempatan. Padam atau gantikan simbol tersebut untuk memuat turun PDF yang kemas, atau gunakan Cetak Résumé sebagai alternatif.',
+  retryDownloadPdfBtn: 'Cuba Muat Turun Semula',
+  usePrintFallbackBtn: 'Guna Cetak Résumé',
+  pdfBlockedReasons: {
+    extended_loading: 'Muat Turun PDF sedang menunggu butiran profil lanjutan anda selesai dimuatkan.',
+    extended_error: 'Muat Turun PDF dinyahdayakan sehingga butiran profil lanjutan anda berjaya dimuatkan.',
+    preferences_loading: 'Muat Turun PDF sedang menunggu pilihan reka bentuk tersimpan anda dimuatkan.',
+    preferences_error:
+      'Muat Turun PDF dijeda kerana pilihan reka bentuk tersimpan anda tidak dapat dimuatkan. Cuba muat semula pilihan terlebih dahulu.',
+    references_loading: 'Muat Turun PDF sedang menunggu rujukan profesional pilihan anda selesai dimuatkan.',
+    references_error:
+      'Muat Turun PDF dijeda kerana rujukan profesional pilihan gagal dimuatkan. Cuba muat semula atau tukar mod paparan rujukan.',
+    empty_profile: 'Tambah butiran di Profil Saya sebelum memuat turun atau mencetak resume anda.',
+    session_invalid: 'Sesi anda tidak lagi aktif. Log masuk semula untuk memuat turun resume anda.',
+  },
 
   // Persistence status & actions
   savePreferencesBtn: 'Simpan Pilihan',
@@ -515,7 +565,7 @@ export const RESUME_BUILDER_BM = {
   newerEditsPreservedNotice:
     'Perubahan reka bentuk terdahulu anda telah disimpan, dan suntingan baharu semasa penyimpanan dikekalkan sebagai perubahan belum disimpan.',
   unsavedDraftPrintNotice:
-    'Cetakan sekarang akan menggunakan pratonton reka bentuk semasa anda. Pilihan reka bentuk anda belum disimpan lagi.',
+    'Muat turun PDF atau cetakan sekarang akan menggunakan pratonton reka bentuk semasa anda tanpa menyimpan pilihan. Klik Simpan Pilihan jika anda mahu mengekalkan reka bentuk ini.',
   prefsLoadErrorTitle: 'Reka bentuk sandaran sementara — pilihan tersimpan tidak dapat dimuatkan',
   prefsLoadErrorBody:
     'Pilihan reka bentuk resume tersimpan anda tidak dapat diperoleh buat masa ini. Pratonton ini menggunakan tetapan lalai sandaran sementara, dan penyuntingan serta penyimpanan dijeda bagi melindungi reka bentuk tersimpan anda daripada ditimpa.',
@@ -652,7 +702,7 @@ export const RESUME_BUILDER_BM = {
   // ATS-Friendly restrictions
   atsBannerTitle: 'Perlindungan Mesra ATS Aktif',
   atsBannerBody:
-    'Mesra ATS menetapkan susun atur satu lajur warna arang neutral tanpa penjenamaan atau gambar bagi memastikan susunan bacaan jelas untuk saringan pengambilan. Ia tidak menjamin keputusan ATS.',
+    'Mesra ATS menetapkan susun atur satu lajur warna arang neutral tanpa penjenamaan bagi memastikan susunan bacaan jelas untuk saringan pengambilan. Ia tidak menjamin keputusan ATS.',
   atsLockedShort: 'Ditetapkan untuk Mesra ATS',
 
   // Section visibility & ordering
@@ -689,7 +739,7 @@ export const RESUME_BUILDER_BM = {
   refLoadingText: 'Memuatkan rujukan profesional anda yang disahkan kebenarannya…',
   refErrorTitle: 'Tidak dapat memuatkan rujukan profesional peribadi',
   refErrorBody:
-    'Cetakan resume lengkap dijeda semasa Sertakan Butiran Perujuk dipilih dan rujukan gagal dimuatkan. Cuba semula, atau tukar kepada "Tersedia Atas Permintaan" atau "Disembunyikan" untuk mencetak tanpa butiran perujuk.',
+    'Muat turun PDF dan cetakan resume lengkap dijeda semasa Sertakan Butiran Perujuk dipilih dan rujukan gagal dimuatkan. Cuba semula, atau tukar kepada "Tersedia Atas Permintaan" atau "Disembunyikan" untuk mengeksport tanpa butiran perujuk.',
   refRetryBtn: 'Cuba Muat Semula Rujukan',
   refSwitchUponRequestBtn: 'Guna "Atas Permintaan"',
   refNoEligibleTitle: 'Tiada rujukan disahkan kebenaran yang layak tersedia',
@@ -703,8 +753,8 @@ export const RESUME_BUILDER_BM = {
   refModalIntro:
     'Sebelum memuatkan rujukan profesional peribadi anda ke dalam sesi resume ini, sila semak dan akui perkara privasi berikut:',
   refModalPoints: [
-    'Nama, jawatan, organisasi, e-mel, dan nombor telefon perujuk anda akan dipaparkan dalam pratonton resume dan dokumen cetakan.',
-    'Sesiapa yang menerima resume bercetak atau dikongsi anda boleh melihat maklumat hubungan tersebut.',
+    'Nama, jawatan, organisasi, e-mel, dan nombor telefon perujuk anda akan dipaparkan dalam pratonton resume, PDF yang dimuat turun, dan dokumen cetakan.',
+    'Sesiapa yang menerima PDF yang dimuat turun, cetakan, atau resume dikongsi anda boleh melihat maklumat hubungan tersebut.',
     'Sila pastikan setiap perujuk telah memberi kebenaran untuk anda berkongsi maklumat hubungan mereka pada resume anda.',
     'Kebenaran yang direkodkan sebelum ini dalam SaHARA ialah perakuan pengguna anda sendiri, bukan persetujuan yang disahkan secara bebas daripada perujuk.',
     'Memadamkan perujuk daripada profil anda kemudian tidak dapat menarik balik resume yang telah diedarkan.',
@@ -712,15 +762,11 @@ export const RESUME_BUILDER_BM = {
   refModalCancelBtn: 'Batal',
   refModalConfirmBtn: 'Saya Faham — Papar Butiran untuk Sesi Ini',
 
-  // Optional SaHARA branding & deferred photo
+  // Optional SaHARA branding
   brandingLabel: 'Atribusi SaHARA Pilihan',
   brandingToggleLabel: 'Paparkan pengaki ringkas "Dihasilkan dengan SaHARA" pada resume',
   brandingHint:
     'Pilihan dan dimatikan secara lalai. Disembunyikan secara automatik dalam Mesra ATS.',
-  photoLabel: 'Gambar Profil',
-  photoDeferredBadge: 'Tersedia dalam kemas kini akan datang',
-  photoDeferredBody:
-    'Muat naik gambar profil dan gambar resume pilihan dirancang untuk kemas kini akan datang. Tiada ruang gambar kosong ditambah pada resume anda.',
 
   // Reset confirmation modal
   resetModalTitle: 'Tetap Semula ke Lalai Templat?',

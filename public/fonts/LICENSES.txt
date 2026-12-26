@@ -1,0 +1,37 @@
+SaHARA Local PDF Font Assets — Open-Source Licence Notices
+==========================================================
+
+All font files in this directory are legally redistributable open-source fonts
+bundled locally to support offline/same-origin client-side PDF generation with
+full Unicode and selectable text support (RM0 operating cost, zero external
+font fetching).
+
+1. Noto Sans & Noto Serif
+   Files:
+   - NotoSans-Regular.ttf, NotoSans-Bold.ttf, NotoSans-Italic.ttf, NotoSans-BoldItalic.ttf
+   - NotoSerif-Regular.ttf, NotoSerif-Bold.ttf, NotoSerif-Italic.ttf, NotoSerif-BoldItalic.ttf
+   Copyright: 2010, 2012-2020 Google Inc.; 2015-2020 Google LLC.
+   Licence: SIL Open Font License, Version 1.1 (https://scripts.sil.org/OFL)
+   Source: https://github.com/notofonts/noto-fonts
+
+2. JetBrains Mono
+   Files:
+   - JetBrainsMono-Regular.ttf, JetBrainsMono-Bold.ttf
+   Copyright: 2020 JetBrains s.r.o.
+   Licence: SIL Open Font License, Version 1.1 / Apache License, Version 2.0
+   Source: https://github.com/JetBrains/JetBrainsMono
+
+3. Liberation Sans & Liberation Serif
+   Files:
+   - LiberationSans-Regular.ttf, LiberationSans-Bold.ttf, LiberationSans-Italic.ttf, LiberationSans-BoldItalic.ttf
+   - LiberationSerif-Regular.ttf, LiberationSerif-Bold.ttf, LiberationSerif-Italic.ttf, LiberationSerif-BoldItalic.ttf
+   Copyright: 2007 Red Hat, Inc. / Ascender Corporation.
+   Licence: SIL Open Font License, Version 1.1 / GNU GPL v2 with Font Embedding Exception
+   Source: https://github.com/liberationfonts/liberation-fonts
+
+4. GNU Unifont (On-Demand Unicode / CJK Fallback)
+   Files:
+   - unifont.otf
+   Copyright: 1998-2022 Roman Czyborra, Paul Hardy, Qianqian Fang, and contributors.
+   Licence: Dual-licensed under SIL Open Font License, Version 1.1 and GNU GPL v2+ with Font Embedding Exception.
+   Source: https://unifoundry.com/unifont/

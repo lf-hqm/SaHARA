@@ -1,0 +1,1531 @@
+# SaHARA — Step 5G: Direct Downloadable PDF Resume
+
+Implement Step 5G of the approved SaHARA development roadmap.
+
+Introduce a functional, one-click Download PDF feature within the existing My Résumé tab.
+
+Generate professional, selectable-text PDF documents using the graduate/student's current resume preview, selected template and effective customisation preferences.
+
+Preserve native browser Print / Save as PDF as an alternative.
+
+Step 5F — Profile Photo Upload — has been intentionally skipped by the project owner.
+
+Do not implement profile photographs, Storage configuration or signed photo URLs.
+
+Stop after Step 5G and await review before proceeding to Step 5H.
+
+## 1. Current approved baseline
+
+The latest approved source baseline is SaHARA-main (4).zip following Step 5E Final Preference Persistence and Reliability Safeguards.
+
+Completed milestones:
+
+- Step 0: Source code audit.
+- Step 1: Confirm password validation.
+- Step 1.1: Application-wide inline validation.
+- Step 1.2: Login error placement.
+- Step 2: Official social media integration.
+- Step 3: Interactive onboarding.
+- Step 5A: Profile and resume audit.
+- Step 5B.1: Existing profile improvements.
+- Step 5B.2: Database foundation preparation.
+- Step 5B.3: Database migration and verification.
+- Step 5C: Comprehensive graduate/student profile editor.
+- Step 5D: Eight professional resume templates.
+- Step 5E: Resume customisation and persistent design preferences.
+
+Intentionally skipped:
+
+- Step 4.
+- Step 5F.
+
+Previous verification results:
+
+- 104/104 live database verification checks passed.
+- 13/13 local database safety tests passed.
+- 120/120 application automated tests reported passing.
+- 87/87 shared tests independently reproduced.
+- Zero reported TypeScript errors.
+- Successful reported production build.
+
+Preserve all completed functionality.
+
+## 2. Mandatory preservation requirements
+
+Preserve:
+
+- Existing landing page.
+- SaHARA branding, logos, illustrations, photographs and animations.
+- Graduate/Student dashboard.
+- CEDeC Officer dashboard.
+- Employer dashboard.
+- English and Bahasa Melayu functionality.
+- Desktop and mobile responsiveness.
+- Registration and authentication.
+- Confirm password validation.
+- Application-wide inline validation.
+- Existing onboarding tours.
+- Official social links.
+- Existing matching and referral functionality.
+- Existing CSV exports and analytics.
+- Existing privacy safeguards.
+- Comprehensive nine-section profile editor.
+- All 15 extended profile fields.
+- Private professional reference handling.
+- Profile and resume unsaved-change protection.
+- Save lifecycle and stale-response protection.
+- All eight resume templates.
+- Persistent resume customisation.
+- Preference loading safeguards.
+- Preference conflict recovery.
+- Schema version protection.
+- Data-minimised database queries.
+- ATS-Friendly constraints.
+- Native browser printing.
+- Incomplete-document print protection.
+- Isolated demo workspaces.
+
+Preserve SaHARA's branding:
+
+- Navy: #0D2942.
+- Teal: #008278.
+- Gold: #FFBF24.
+- Tagline: Local Talent. Connected Opportunities. Stronger Sabah.
+
+Preserve internal role identifiers:
+
+- graduate
+- cedec_admin
+- employer
+
+Preserve user-facing terminology:
+
+- Graduate/Student.
+- Graduan/Pelajar.
+
+Do not redesign unrelated features.
+
+## 3. Inspect the actual existing source
+
+Before implementation, inspect:
+
+- package.json
+- package-lock.json
+- src/shared/profileContracts.ts
+- src/shared/profileFoundation.ts
+- src/shared/resumeBuilder.ts
+- src/shared/resumeBuilderI18n.ts
+- src/shared/resumeTemplateDefaults.ts
+- src/shared/profileSaveLifecycle.ts
+- src/components/GraduatePortal.tsx
+- src/components/resume/ResumeBuilder.tsx
+- src/components/resume/ResumePreview.tsx
+- src/components/resume/ResumeCustomiserPanel.tsx
+- src/components/resume/ResumeDocumentBlocks.tsx
+- src/components/resume/ResumeTemplateSelector.tsx
+- src/components/resume/templateRegistry.ts
+- src/components/resume/templates/SingleColumnTemplates.tsx
+- src/components/resume/templates/TwoColumnTemplates.tsx
+- src/lib/apiClient.ts
+- src/index.css
+- Existing resume and API security tests.
+
+Identify the existing:
+
+1. Normalised resume document data model.
+2. Safe document projection.
+3. Effective ResumePreferences resolver.
+4. Template registry.
+5. Template-specific default section orders.
+6. Layout planning utility.
+7. Colour and typography registries.
+8. Date and academic timeline formatters.
+9. Verified printable reference projection.
+10. Incomplete-document printing eligibility conditions.
+11. Current-session reference confirmation safeguards.
+12. Account and demo workspace identity guards.
+
+Reuse these existing shared utilities.
+
+Do not introduce duplicate preference schemas or conflicting resume data normalisation.
+
+## 4. Step 5F is intentionally skipped
+
+Remove the disabled photograph control and any user-facing placeholder or notice promising photograph support in the current resume customiser.
+
+Keep the existing show_photo property in ResumePreferences for compatibility.
+
+Continue enforcing:
+
+- Effective show_photo: false.
+- New preference writes cannot enable photographs.
+- ATS-Friendly never includes photographs.
+
+Preserve the existing nullable profile_photo_path database column.
+
+Do not delete or modify existing unrelated photo path values.
+
+Do not:
+
+- Create a Supabase Storage bucket.
+- Upload photographs.
+- Generate signed URLs.
+- Retrieve private photograph paths.
+- Implement image cropping.
+- Implement image compression.
+- Add photo placeholders to the resume.
+- Add photo upload routes.
+- Implement Step 5F indirectly.
+
+No database migration is required for this skipped feature.
+
+## 5. PDF generation architecture
+
+Preferred implementation:
+
+Use a suitable open-source client-side PDF renderer, preferably @react-pdf/renderer, provided it is compatible with the actual project.
+
+Before installing:
+
+- Inspect the current React, Vite, TypeScript and Node.js versions.
+- Check the renderer's official documentation.
+- Verify React 19 compatibility.
+- Verify browser-side PDF generation support.
+- Review package licensing.
+- Review relevant dependency security advisories.
+- Verify compatibility with the Google AI Studio preview environment.
+- Select and pin a compatible stable package version.
+
+Do not guess a package version.
+
+Use the correct PDF generation package, not a PDF viewer package with a similar name.
+
+The preferred package is:
+
+@react-pdf/renderer
+
+Do not introduce:
+
+- HTML-to-canvas screenshot PDF generation.
+- Rasterised full-page resumes.
+- Paid PDF services.
+- External document conversion APIs.
+- Additional server-side Chromium infrastructure.
+- Unnecessary browser automation dependencies at runtime.
+
+If the preferred library cannot build or run reliably in the current environment, investigate an appropriate free client-side structured PDF alternative.
+
+Do not silently substitute native browser printing and claim that direct downloading has been implemented.
+
+Report any implementation blocker accurately.
+
+## 6. Dependency management
+
+Only add dependencies genuinely required for direct structured PDF generation.
+
+Requirements:
+
+- Pin the selected runtime dependency version.
+- Update package-lock.json correctly.
+- Preserve existing application dependencies.
+- Avoid unrelated dependency upgrades.
+- Avoid force-installing incompatible peer dependencies.
+- Avoid suppressing genuine TypeScript errors.
+- Avoid disabling security checks to make the dependency install.
+
+Report:
+
+- Exact installed package.
+- Exact installed version.
+- License.
+- Reason for selecting it.
+- Added direct and transitive dependencies.
+- Production bundle impact.
+- Relevant security audit findings.
+
+Do not claim all dependencies are vulnerability-free unless supported by actual verification.
+
+Maintain the RM0 additional operating-cost objective.
+
+## 7. Client-side generation and privacy architecture
+
+Generate PDFs within the authenticated graduate/student's browser.
+
+The preferred flow is:
+
+Saved profile information
+→ Existing safe resume document projection
+→ Current effective ResumePreferences
+→ PDF-specific document layout
+→ Locally generated PDF Blob
+→ Browser download
+
+Requirements:
+
+- No new PDF upload endpoint.
+- No permanent server-side PDF storage.
+- No Supabase Storage integration.
+- No public PDF URLs.
+- No external resume-processing service.
+- No remote submission of resume content.
+- No server logging of document contents.
+- No persistent browser storage of complete resume documents.
+
+Reuse the profile and reference data already legitimately available to the current Resume Builder.
+
+Do not fetch private profile records solely for PDF generation.
+
+Do not introduce a generic unrestricted resume API.
+
+## 8. Shared resume data and PDF document model
+
+The PDF must consume the same safe document data used by the existing preview.
+
+Reuse:
+
+- buildSafeResumeDocumentData.
+- Existing profile normalisation.
+- Existing safe URL validation.
+- Existing graduation timeline logic.
+- Existing certification filtering.
+- Existing section visibility helpers.
+- Existing layout planning.
+- Existing effective preference resolver.
+- Existing verified printable reference projection.
+
+Introduce a PDF-specific rendering model only where necessary.
+
+The PDF renderer must not use raw database records.
+
+Do not include:
+
+- Database identifiers.
+- user_id.
+- Consent flags.
+- Internal reference IDs.
+- Referee consent timestamps.
+- Password hashes.
+- Session tokens.
+- Raw storage paths.
+- Completion scores.
+- Internal verification fields.
+- Arbitrary unknown profile properties.
+
+Use an explicit document projection containing only information intended for the actual resume.
+
+Do not mutate the original saved profile or preference objects.
+
+## 9. Preserve all eight resume templates
+
+Implement working direct PDF output for every existing template identifier:
+
+- ats_friendly
+- classic
+- modern
+- professional
+- executive
+- creative
+- fresh_graduate
+- stem_technical
+
+The PDF designs must retain the corresponding preview template's meaningful visual identity.
+
+### ATS-Friendly
+
+- Neutral monochrome styling.
+- Strict single column.
+- Straightforward text reading order.
+- Conventional headings.
+- Real text.
+- No decorative icons required to understand content.
+- No photographs.
+- No platform branding.
+
+### Classic
+
+- Traditional professional styling.
+- Appropriate serif typography where selected.
+- Refined candidate header.
+- Restrained section rules.
+- Clear education and experience presentation.
+
+### Modern
+
+- Contemporary header and section hierarchy.
+- Supported left-sidebar arrangement.
+- Respect the selected single-column or two-column preference.
+
+### Professional
+
+- Corporate visual styling.
+- Clear candidate name and contact hierarchy.
+- Professional header treatment.
+- Suitable theme accents.
+
+### Executive
+
+- Refined professional typography.
+- Summary, experience and achievements prioritisation.
+- No invented leadership achievements.
+
+### Creative
+
+- Distinctive portfolio-oriented styling.
+- Project presentation.
+- Supported right-sidebar arrangement.
+- Respect the selected layout preference.
+
+### Fresh Graduate
+
+- Education, internship and academic-project emphasis.
+- Correct expected graduation presentation.
+- Appropriate handling of limited employment history.
+
+### STEM / Technical
+
+- Technical skills and projects emphasised.
+- Preserve technical terminology.
+- Distinct technical section styling.
+- Preserve the selected font preset where appropriate.
+
+Do not create eight identical PDF renderers with only colour changes.
+
+Do not drop sections solely to simplify implementation.
+
+## 10. Preview-to-PDF consistency
+
+The HTML preview and direct PDF renderer may use different rendering engines.
+
+Therefore, perfect pixel-level equivalence is not a reasonable guarantee without actual verification.
+
+However, the direct PDF must preserve:
+
+- Selected template.
+- Candidate identity.
+- Contact information.
+- Effective colour theme.
+- Selected font preset or documented corresponding font.
+- Paper size.
+- Selected supported layout.
+- Section visibility.
+- Section order within the documented layout rules.
+- Content spacing.
+- Document language.
+- Reference display mode.
+- Optional SaHARA attribution.
+- Complete meaningful profile content.
+
+Use shared design tokens and formatting utilities to minimise visual drift.
+
+Do not maintain unrelated duplicate business logic for HTML and PDF output.
+
+If any layout differences are required for reliable PDF pagination, document them clearly.
+
+Do not silently convert all two-column templates to identical single-column PDFs.
+
+If multi-page two-column rendering requires a different continuation-page layout, maintain all content and explain the resulting behaviour.
+
+## 11. Respect the current resume draft
+
+Users may customise a resume without immediately saving their preferences.
+
+The Download PDF action must use the current effective resume preview configuration.
+
+It must not automatically use an older saved design when the user is viewing an unsaved customised draft.
+
+Do not automatically persist resume preferences merely because the user downloads a PDF.
+
+Preserve explicit Save Preferences behaviour.
+
+Use the existing saved profile information rather than uncommitted profile editor drafts.
+
+When resume design preferences are unsaved, display an appropriate bilingual notice explaining that:
+
+- The PDF uses the currently previewed design.
+- Downloading does not save the design preferences.
+
+Do not confuse unsaved design preferences with incomplete profile retrieval.
+
+## 12. Paper sizes
+
+Respect the existing page_size preference.
+
+Supported:
+
+- A4.
+- Letter.
+
+A4 dimensions:
+
+- Approximately 595.28 × 841.89 PDF points.
+
+US Letter dimensions:
+
+- 612 × 792 PDF points.
+
+Requirements:
+
+- Actual PDF page dimensions must reflect the selected preference.
+- Appropriate document margins.
+- Correct content width.
+- Consistent page dimensions across the document.
+- No unintended changes to page orientation.
+- No clipping beyond page boundaries.
+
+Do not simply change the displayed paper size label.
+
+Verify the generated PDF page geometry directly.
+
+## 13. Font handling and Unicode
+
+Use the existing approved font presets:
+
+- inter_clean
+- source_serif
+- ibm_plex
+- georgia_classic
+- system_sans
+
+Map each preset to an appropriate PDF-supported font family.
+
+Inspect existing bundled font assets.
+
+Where necessary, use suitable legally redistributable open-source fonts and their licence notices.
+
+Requirements:
+
+- Embed fonts where needed.
+- Preserve selectable text.
+- Preserve bold and regular styling.
+- Preserve readable headings.
+- Support English and Bahasa Melayu.
+- Preserve Unicode names and academic information.
+- Preserve technical characters and punctuation.
+- Handle long names and mixed-language content safely.
+
+Do not rely on standard PDF fonts alone if they cannot represent the user's saved characters.
+
+Test content containing:
+
+- C++.
+- C#.
+- .NET.
+- Node.js.
+- MATLAB.
+- AutoCAD.
+- Unicode names.
+- Chinese academic or organisation names such as 沙巴大学.
+- Accented characters.
+- Common Malay and English punctuation.
+
+Use an appropriate embedded fallback strategy where the library supports it.
+
+If a character cannot be safely rendered, do not silently replace meaningful text with missing-glyph boxes or omit it.
+
+Provide a clear failure or documented fallback workflow when necessary.
+
+Do not fetch fonts from arbitrary user-supplied URLs.
+
+Prefer local assets over runtime external font fetching.
+
+Do not introduce paid font services.
+
+Do not copy proprietary operating-system font files into the repository without appropriate redistribution rights.
+
+## 14. Colour themes
+
+Reuse the existing approved theme identifiers:
+
+- navy_teal
+- classic_slate
+- forest_emerald
+- burgundy_ink
+- charcoal_mono
+- royal_blue
+
+Use the existing central colour token registry.
+
+Apply meaningful colour changes to the PDF:
+
+- Candidate header.
+- Section headings.
+- Divider lines.
+- Sidebar surfaces.
+- Links.
+- Supported accent elements.
+
+Preserve readable contrast.
+
+ATS-Friendly must remain neutral monochrome.
+
+Do not accept arbitrary user-provided CSS or colour expressions.
+
+## 15. Section visibility and ordering
+
+Use the existing ResumePreferences properties:
+
+- section_visibility
+- section_order
+
+Use the existing canonical section identifiers:
+
+- summary
+- education
+- experience
+- projects
+- skills
+- certifications
+- activities_awards
+- languages
+- references
+
+Requirements:
+
+- Hidden sections do not appear in the PDF.
+- Empty sections are omitted.
+- No duplicate section rendering.
+- No duplicated legacy and structured records.
+- Reordered sections follow the documented layout behaviour.
+- Meaningful content is not dropped.
+- Hidden sections do not delete source profile information.
+- Candidate identity remains present.
+
+Reuse the existing two-column section planning rules.
+
+Ensure sections assigned to secondary columns remain present exactly once.
+
+Do not imply a global reading order that is not actually preserved by the chosen multi-column design.
+
+ATS-Friendly must maintain a straightforward single-column reading order.
+
+## 16. Spacing and multi-page pagination
+
+Respect:
+
+- compact
+- standard
+- relaxed
+
+Implement spacing differences through appropriate PDF style tokens.
+
+Apply them consistently to:
+
+- Section gaps.
+- Entry gaps.
+- Paragraph spacing.
+- Bullet spacing.
+- Heading margins.
+- Page layout.
+
+Support resumes longer than one or two pages.
+
+Requirements:
+
+- Automatic page wrapping.
+- No fixed-height clipping.
+- No overlapping text.
+- No hidden overflow content.
+- No truncated long descriptions.
+- No missing last entries.
+- No duplicated pages.
+- No unexpected blank pages.
+- Avoid orphaned headings where practical.
+- Keep short entries together where appropriate.
+- Allow entries taller than the remaining page space to continue safely.
+- Preserve readability.
+
+Review the previous short references-only final page observation.
+
+Avoid unnecessary nearly empty final pages where practical.
+
+Do not shrink the entire resume to unreadable text or silently omit information to reduce page count.
+
+## 17. Links and contact details
+
+Reuse existing resume URL sanitisation.
+
+Only include validated supported professional links.
+
+Reject:
+
+- javascript: URLs.
+- data: URLs.
+- file: URLs.
+- Embedded URL credentials.
+- Malformed hostnames.
+- Unsupported or unsafe destinations under the existing rules.
+
+Do not automatically retrieve remote content from candidate links.
+
+Display contact information as readable text.
+
+Where supported, include safe clickable links.
+
+Verify long URLs can wrap without exceeding the document width.
+
+Do not place hidden malicious URLs in PDF link annotations.
+
+Do not include unsafe credential identifiers or internal profile metadata.
+
+## 18. Correct academic timeline
+
+Preserve the completed Step 5D timeline safeguards.
+
+For active students and final-year students:
+
+- Use expected graduation wording where supported.
+
+For completed qualifications:
+
+- Prioritise actual completed graduation information.
+- Do not display stale expected graduation dates as completed dates.
+
+For ambiguous or conflicting academic information:
+
+- Use the existing conservative timeline logic.
+
+Preserve valid zero CGPA.
+
+Do not invent dates, academic honours or qualification details.
+
+Reuse existing localised formatters.
+
+## 19. Private professional reference safeguards
+
+Direct PDF generation must obey every existing Step 5E reference privacy restriction.
+
+### upon_request
+
+Include only the appropriate general reference availability statement.
+
+Do not fetch referee details.
+
+### hidden
+
+Omit the references section.
+
+Do not fetch referee details.
+
+### show_details
+
+Include reference details only when:
+
+- The current user owns the graduate profile.
+- References section visibility is enabled.
+- The current session's explicit disclosure confirmation exists.
+- Reference retrieval completed successfully.
+- The existing verified printable reference projection approves the entries.
+
+A saved show_details preference alone is not sufficient.
+
+Do not automatically retrieve references when the user clicks Download PDF.
+
+Use the same explicitly confirmed and successfully loaded reference projection as the current preview.
+
+Do not include:
+
+- Unconsented referees.
+- Invalid consent attestations.
+- Internal reference IDs.
+- Consent timestamps.
+- Raw private profile records.
+
+If current-session confirmation has not been provided, do not quietly include private details.
+
+Clearly describe the actual safe effective reference mode used by the preview and PDF.
+
+If references were explicitly requested and confirmed but retrieval fails or remains incomplete, block direct PDF generation until recovery or an explicit safe mode change.
+
+Preserve the existing reference confirmation lifecycle.
+
+When the user changes mode or hides references, invalidate any in-progress PDF generation that contains now-unapproved referee details.
+
+Do not deliver an obsolete PDF containing reference details after permission for their inclusion has been withdrawn from the current preview.
+
+## 20. Incomplete-document safeguards
+
+Reuse and strengthen the existing complete-document eligibility logic.
+
+Disable Download PDF when:
+
+- Required profile data is loading.
+- Extended profile retrieval failed.
+- Extended profile response is malformed.
+- The current preview is a partial core-only preview.
+- Required reference information is loading after explicit confirmation.
+- Required reference retrieval failed.
+- The active session or account is no longer valid.
+- The document projection cannot be safely constructed.
+
+Preference loading and fallback behaviour must be consistent with Step 5E.
+
+Do not generate a document that appears to use a confirmed saved design when preference retrieval has failed.
+
+Where temporary design preview is permitted, require a clear intentional safe export policy rather than silently treating fallback values as saved preferences.
+
+Preserve native print incomplete-document warnings.
+
+Do not introduce a second independent eligibility system that bypasses the existing safeguards.
+
+## 21. ATS-Friendly safeguards
+
+Direct PDF generation must enforce:
+
+- Single-column layout.
+- Neutral colour styling.
+- Real selectable text.
+- No photographs.
+- No platform attribution.
+- Logical text reading order.
+- No decorative tables or skill progress bars.
+- Readable typography.
+- Visible candidate contact information.
+
+Use the existing effective preference resolver.
+
+Do not rely solely on frontend disabled controls.
+
+Test malformed or incompatible preference input at the PDF rendering boundary.
+
+Do not claim guaranteed compatibility with every ATS platform.
+
+Describe this as an ATS-oriented professional PDF.
+
+## 22. Optional SaHARA branding
+
+Respect show_sahara_branding.
+
+Default remains false.
+
+When enabled on a compatible non-ATS template, include discreet attribution:
+
+Created with SaHARA
+
+or the existing Bahasa Melayu equivalent.
+
+Do not include:
+
+- Large watermarks.
+- Advertising.
+- Promotional slogans.
+- Dashboard navigation.
+- Mandatory platform attribution.
+
+Do not create an extra page solely for the attribution where practical.
+
+ATS-Friendly must always omit branding.
+
+## 23. Independent resume language
+
+Use the effective resume language preference, not the surrounding dashboard language.
+
+Supported:
+
+- en
+- bm
+
+Localise:
+
+- Section headings.
+- Date formatting.
+- Expected graduation.
+- Current experience labels.
+- Reference statements.
+- Optional platform attribution.
+- Relevant document labels.
+
+Preserve user-entered information exactly.
+
+Do not automatically translate names, organisations, descriptions, achievements or technical terminology.
+
+Changing website language must not unexpectedly change the exported document language.
+
+## 24. Download PDF button
+
+Add a clearly visible primary action within the existing Resume Builder.
+
+English:
+
+Download PDF
+
+Bahasa Melayu:
+
+Muat Turun PDF
+
+Retain the existing:
+
+Print Résumé / Cetak Résumé
+
+action as an alternative.
+
+Recommended placement:
+
+- Near the current resume preview controls.
+- Clearly distinguished from Save Preferences.
+- Accessible on desktop and mobile.
+
+Provide:
+
+- Appropriate download icon.
+- Keyboard accessibility.
+- Clear focus state.
+- Accessible disabled explanation.
+- Meaningful loading indicator.
+- Localised error feedback.
+
+Do not make PDF generation automatically trigger when opening the resume builder.
+
+Generate only following explicit user action.
+
+## 25. PDF generation lifecycle
+
+Use a deliberate asynchronous generation workflow.
+
+Required states:
+
+- Ready.
+- Generating PDF.
+- Download initiated.
+- Generation failed.
+- Cancelled or obsolete request.
+
+Prevent duplicate generation requests from rapid clicking.
+
+Use an appropriate snapshot of:
+
+- Current account/session identity.
+- Current demo workspace generation.
+- Current complete resume document data.
+- Current effective preferences.
+- Current reference confirmation state.
+
+A generated result must not be delivered if the originating account or workspace has changed.
+
+If the user changes document settings during generation, choose a safe and predictable policy:
+
+- Cancel or ignore the outdated result and allow a fresh generation; or
+- Clearly preserve the requested snapshot while preventing stale or withdrawn private reference content from being delivered.
+
+Prefer the first approach where it provides simpler and safer behaviour.
+
+Requirements:
+
+- Do not deliver another account's resume.
+- Do not deliver stale demo data after reset.
+- Do not deliver outdated reference-inclusive content after mode change.
+- Do not update an unmounted component.
+- Do not falsely report that a file has been saved to the user's filesystem.
+
+The browser controls the final download destination.
+
+Report successful download initiation accurately.
+
+## 26. Browser download implementation
+
+Use a locally generated PDF Blob with the correct MIME type:
+
+application/pdf
+
+Use a browser-compatible download mechanism.
+
+Where using object URLs:
+
+- Create URLs only when required.
+- Do not store them persistently.
+- Revoke them at an appropriate time.
+- Avoid revoking them prematurely before the browser has accepted the download.
+- Clean up pending resources on component unmount.
+- Clear resources on account or demo workspace changes.
+
+Handle browsers that may open PDF files rather than immediately saving them, especially mobile Safari.
+
+Provide the existing print alternative if direct downloading is unsupported or fails.
+
+Do not claim universal browser-specific behaviour without testing it.
+
+## 27. Professional filenames
+
+Generate a safe, meaningful filename using the candidate's saved name and document language.
+
+Examples:
+
+Nur_Aisyah_Resume.pdf
+
+Nur_Aisyah_Resume_BM.pdf
+
+Use an appropriate bilingual naming convention.
+
+Requirements:
+
+- Preserve meaningful candidate names where safely supported.
+- Normalise Unicode safely.
+- Remove control characters.
+- Remove path separators.
+- Remove unsafe filesystem characters.
+- Limit filename length.
+- Prevent empty filenames.
+- Avoid duplicated .pdf extensions.
+- Do not include private ownership IDs.
+- Do not include access tokens or timestamps containing sensitive metadata.
+
+Use a safe fallback such as:
+
+SaHARA_Resume.pdf
+
+The filename must not be derived from arbitrary untrusted filesystem paths.
+
+## 28. PDF metadata
+
+Use appropriate minimal document metadata.
+
+Suggested:
+
+- Title: Candidate Name — Résumé.
+- Author: Candidate's name, where appropriate.
+- Subject: Professional résumé.
+
+Do not include:
+
+- Internal account identifiers.
+- Private profile IDs.
+- Application secrets.
+- Session tokens.
+- Referee consent evidence.
+- Raw source profile JSON.
+- Private storage paths.
+
+Do not embed unnecessary hidden content or attachments.
+
+Keep the generated document focused on the candidate.
+
+## 29. Performance and bundle size
+
+Direct PDF rendering may increase the JavaScript bundle size.
+
+Prefer lazy loading of the PDF renderer when the user initiates a download, if compatible with the existing architecture.
+
+Requirements:
+
+- Do not significantly slow unrelated landing page or dashboard loading unnecessarily.
+- Avoid regenerating PDFs on every preference change.
+- Avoid generating all eight template PDFs simultaneously.
+- Avoid repeatedly fetching already available profile data.
+- Avoid unnecessary duplicate document objects.
+- Keep memory usage reasonable on mobile devices.
+
+For long resumes, provide a meaningful generation indicator.
+
+If generation fails because of resource limitations, retain user data and provide a retry or native print alternative.
+
+Report actual bundle-size changes.
+
+## 30. Demo workspace support
+
+All eight templates must support direct PDF downloads within isolated demo workspaces.
+
+Use the current workspace's fictional saved profile.
+
+Do not retrieve real Supabase data during demo PDF generation.
+
+Verify:
+
+- Saved demo profile changes appear in the PDF.
+- Saved demo preferences appear in the PDF.
+- Unsaved design drafts can be exported according to the approved behaviour.
+- Confirmed fictional references can appear only through the approved disclosure flow.
+- Demo reset invalidates older in-progress exports.
+- Demo role switching clears sensitive document state.
+- Separate demo visitors cannot access each other's PDF data.
+
+Do not create public demo PDF URLs.
+
+Do not permanently store generated demo PDFs.
+
+## 31. Accessibility
+
+Preserve:
+
+- Keyboard-accessible download control.
+- Visible focus indicators.
+- Clear button labels.
+- Screen-reader status announcements.
+- Localised errors.
+- Appropriate disabled-state explanations.
+- Touch-friendly mobile controls.
+- Readable PDF typography.
+- Logical text order where supported.
+
+Real selectable text is mandatory.
+
+Do not claim PDF/UA accessibility compliance or tagged-PDF conformance unless actually supported and verified.
+
+## 32. Automated tests
+
+Retain the existing 120-test baseline.
+
+Add meaningful new tests covering:
+
+### A. Shared PDF preparation
+
+- All eight template identifiers.
+- Correct effective preference application.
+- Complete-document eligibility.
+- A4 and Letter dimensions.
+- Safe document data projection.
+- Non-destructive preparation.
+- Saved profile and current design draft consistency.
+
+### B. Filename sanitisation
+
+Test:
+
+- Normal candidate names.
+- Unicode names.
+- Empty names.
+- Unsafe path characters.
+- Control characters.
+- Very long names.
+- Existing file extensions.
+
+### C. Privacy
+
+Verify no PDF-specific model or output includes:
+
+- user_id.
+- Internal graduate identifiers.
+- Raw storage paths.
+- Password hashes.
+- Secret keys.
+- Consent timestamps.
+- Unconfirmed referee details.
+- Hidden private profile fields.
+
+Use fictional sentinel values.
+
+### D. ATS restrictions
+
+Verify:
+
+- Single-column layout.
+- Neutral theme.
+- No photographs.
+- No branding.
+- Meaningful text content.
+
+### E. Reference lifecycle
+
+Verify:
+
+- upon_request never triggers a reference request.
+- hidden never includes reference details.
+- Saved show_details without confirmation does not include details.
+- Confirmed eligible references can be included.
+- Invalid consent evidence is excluded.
+- Loading or failed required references block generation.
+- Mode changes invalidate obsolete reference-inclusive exports.
+
+### F. Asynchronous lifecycle
+
+Verify:
+
+- Duplicate-click prevention.
+- Stale account response rejection.
+- Demo reset invalidation.
+- Changed document settings invalidate obsolete results under the chosen policy.
+- Failed generation retains user state.
+- Object URL cleanup.
+- No automatic preference persistence.
+
+### G. Document content
+
+Verify:
+
+- All meaningful visible sections appear.
+- Hidden sections are excluded.
+- Section ordering is respected.
+- Existing normalisation prevents duplicate records.
+- Long text remains available.
+- Valid zero CGPA is preserved.
+- Correct academic timeline.
+- Technical keywords are preserved.
+- Safe links are included appropriately.
+- Unicode handling is correct.
+
+### H. Existing regression tests
+
+Re-run all existing application tests.
+
+Preserve previous privacy, authentication, ownership, navigation, validation, concurrency, reference and printing safeguards.
+
+Do not weaken tests merely to obtain passing results.
+
+## 33. Actual PDF file verification
+
+This is a mandatory quality gate.
+
+Do not verify direct PDF generation solely through source inspection or browser print-media emulation.
+
+Generate actual PDF files through the new Download PDF implementation.
+
+Use a fictional rich profile containing:
+
+- Long candidate name.
+- Professional headline.
+- Contact information.
+- Multiple education records.
+- Multiple work experiences.
+- Multiple projects.
+- Technical skills.
+- Certifications.
+- Activities and awards.
+- Languages.
+- Long descriptions.
+- Safe professional links.
+- Unicode characters.
+- C++, C#, .NET, MATLAB and AutoCAD.
+- Fictional references with valid consent evidence.
+
+Generate representative PDFs covering all eight templates.
+
+Test a practical matrix including:
+
+1. ATS-Friendly — A4, English.
+2. Classic — Letter, customised font.
+3. Modern — A4, two columns.
+4. Professional — A4, Bahasa Melayu.
+5. Executive — Letter, compact spacing.
+6. Creative — A4, two columns, customised theme.
+7. Fresh Graduate — A4, expected graduation.
+8. STEM / Technical — A4, technical keywords and Unicode.
+9. Hidden sections and customised order.
+10. Optional branding enabled.
+11. Explicitly confirmed fictional references.
+12. A long multi-page document.
+13. A sparse legacy-only profile.
+
+Additional combinations may be tested where needed.
+
+Verify each output:
+
+- Begins with a valid PDF signature.
+- Opens successfully in a PDF reader or inspection tool.
+- Has the expected page dimensions.
+- Has the expected document language.
+- Contains selectable text.
+- Has no unexpected blank pages.
+- Has no clipped content.
+- Has no overlapping content.
+- Contains the first and last meaningful entries.
+- Contains no unwanted duplicate entries.
+- Preserves all visible sections.
+- Omits hidden sections.
+- Preserves the selected template identity.
+- Preserves appropriate text reading order.
+- Contains no unexpected private metadata.
+- Preserves safe technical and Unicode text.
+
+Use actual text extraction where suitable tools are available.
+
+Visual inspection alone is insufficient for claiming selectable or correctly encoded text.
+
+Inspect actual generated pages for layout quality.
+
+## 34. Retain representative verification PDFs
+
+Unlike the previous verification stages, retain a small representative set of fictional test PDF outputs for independent review.
+
+Prefer retaining:
+
+- ATS-Friendly A4.
+- Modern two-column A4.
+- Professional Bahasa Melayu.
+- STEM / Technical with Unicode.
+- Letter-size customised resume.
+- Reference-inclusive fictional sample.
+
+If practical, include all eight template samples.
+
+Requirements:
+
+- Fictional data only.
+- No real candidate information.
+- No real referee contact information.
+- No production secrets.
+- No permanent inclusion in the production repository.
+- Do not publish the files publicly.
+
+Export these as separate verification artifacts if the development environment supports it.
+
+Do not delete all representative evidence before review.
+
+If exporting files is unavailable, clearly report the limitation and provide actual inspection results.
+
+Do not fabricate downloadable artifact links.
+
+## 35. Required real-browser verification
+
+Use actual browser testing where available.
+
+Desktop:
+
+- 1440 × 900.
+
+Mobile:
+
+- 390 × 844.
+- 360 × 780.
+
+Verify English and Bahasa Melayu.
+
+Test:
+
+### Workflow A — Basic direct download
+
+1. Open My Résumé.
+2. Select ATS-Friendly.
+3. Click Download PDF.
+4. Verify PDF generation begins.
+5. Verify a real PDF download is initiated.
+6. Inspect the actual downloaded file.
+
+### Workflow B — All templates
+
+1. Select each of the eight templates.
+2. Generate each corresponding PDF.
+3. Confirm meaningful visual differences.
+4. Confirm complete saved data rendering.
+
+### Workflow C — Customised design
+
+1. Change theme.
+2. Change font.
+3. Change paper size.
+4. Change layout.
+5. Change spacing.
+6. Hide sections.
+7. Reorder sections.
+8. Change document language.
+9. Enable compatible optional branding.
+10. Generate PDF.
+11. Verify actual output follows the current effective preview.
+
+### Workflow D — Unsaved preference draft
+
+1. Change preferences without saving.
+2. Download PDF.
+3. Verify the PDF uses the current preview.
+4. Verify no PATCH preference request occurred solely because of downloading.
+5. Return to the saved design using Discard Changes.
+
+### Workflow E — Reference privacy
+
+1. Export upon_request mode.
+2. Export hidden mode.
+3. Reopen a saved show_details design without confirmation.
+4. Verify no private reference details are included.
+5. Confirm fictional referee disclosure.
+6. Generate PDF.
+7. Verify only approved reference details appear.
+8. Change reference mode during delayed generation.
+9. Verify obsolete private-reference PDF delivery is prevented.
+
+### Workflow F — Incomplete data and failure handling
+
+1. Simulate extended-profile loading failure.
+2. Verify Download PDF is disabled.
+3. Open partial preview.
+4. Verify no apparently complete PDF can be generated.
+5. Recover through retry.
+6. Verify successful download.
+7. Simulate PDF generation failure.
+8. Verify a meaningful retry or native print alternative.
+
+### Workflow G — Session and demo isolation
+
+1. Begin PDF generation.
+2. Reset demo data or switch accounts.
+3. Verify obsolete output is not delivered.
+4. Verify old private data is cleared.
+5. Generate a new PDF for the new valid workspace.
+
+### Workflow H — Existing printing
+
+1. Select several templates.
+2. Use the existing Print Résumé action.
+3. Verify browser print output remains functional.
+4. Verify incomplete-document print warnings remain functional.
+5. Verify the new direct PDF feature does not alter unrelated print CSS.
+
+### Workflow I — Existing application functionality
+
+Verify:
+
+- Comprehensive profile editor.
+- Persistent resume preferences.
+- Save and Continue navigation.
+- Preference conflict recovery.
+- Employer dashboard.
+- CEDeC dashboard.
+- Onboarding tour anchors.
+- Demo role switching.
+- Responsive layouts.
+
+Report unexpected console errors, page errors and failed requests.
+
+Distinguish expected negative-test failures from actual defects.
+
+## 36. Database and privacy restrictions
+
+Do not:
+
+- Modify existing database migration files.
+- Execute live SQL.
+- Create new database tables.
+- Create new columns.
+- Change RLS policies.
+- Change database grants.
+- Create Supabase Storage buckets.
+- Change Supabase credentials.
+- Create live test accounts.
+- Mutate live Supabase records during testing.
+- Implement public resume-sharing URLs.
+- Introduce employer resume download endpoints.
+- Introduce unrestricted CEDeC resume access.
+- Store generated PDF files in Supabase.
+- Reintroduce Step 4.
+- Reintroduce Step 5F.
+
+Preserve existing backend API ownership and privacy restrictions.
+
+Prefer no server-side application changes for this client-side PDF feature unless a genuine existing integration issue requires a narrowly scoped correction.
+
+## 37. Cost and deployment restrictions
+
+Do not:
+
+- Introduce paid PDF services.
+- Introduce paid font services.
+- Introduce external document conversion APIs.
+- Introduce unnecessary hosting infrastructure.
+- Automatically publish the application.
+- Automatically deploy.
+- Automatically push changes to GitHub.
+
+Maintain the RM0 additional operating-cost objective.
+
+Client-side generation should not require a new paid backend service.
+
+Actual infrastructure and browser resource limitations must still be documented honestly.
+
+## 38. Verification commands
+
+Inspect package.json.
+
+Run the actual repository commands:
+
+npm test
+
+npm run lint
+
+npm run build
+
+Run actual direct PDF generation tests.
+
+Report:
+
+- Exact commands.
+- Actual test files.
+- Total test count.
+- Passed tests.
+- Failed tests.
+- Skipped tests.
+- Exit codes.
+- TypeScript errors.
+- Production build result.
+- PDF dependency compatibility.
+- Production bundle changes.
+- Browser verification results.
+
+Include relevant real output excerpts.
+
+Do not fabricate test results.
+
+## 39. Required implementation report
+
+After completing Step 5G, provide an implementation report containing:
+
+1. Executive summary.
+2. Initial source audit findings.
+3. Exact files created and modified.
+4. Selected PDF generation library.
+5. Exact library version and licence.
+6. Dependency compatibility verification.
+7. PDF generation architecture.
+8. Shared document projection.
+9. All eight template PDF implementations.
+10. Preview-to-PDF consistency.
+11. A4 and Letter support.
+12. Font embedding and Unicode handling.
+13. Colour theme support.
+14. Section visibility and ordering.
+15. Multi-page pagination.
+16. ATS-Friendly restrictions.
+17. Reference privacy enforcement.
+18. Incomplete-document eligibility.
+19. Unsaved design export behaviour.
+20. Download lifecycle and duplicate prevention.
+21. Session and demo isolation.
+22. Filename sanitisation.
+23. Browser compatibility.
+24. English and Bahasa Melayu.
+25. Existing native print preservation.
+26. Removal of the deferred photograph UI.
+27. Actual generated PDF inspection results.
+28. Exported fictional sample artifact locations, if available.
+29. Exact automated test results.
+30. TypeScript and production build results.
+31. Bundle size impact.
+32. Known limitations.
+33. Confirmation of no live SQL or database modifications.
+34. Confirmation of no paid services.
+35. Confirmation of no deployment or GitHub push.
+36. Recommendation on readiness for Step 5H.
+
+Provide an individual PDF verification matrix for all eight templates.
+
+Use:
+
+- PASS
+- FAIL
+- PARTIAL
+- NOT RUN
+
+For each template, document:
+
+- Direct download.
+- Actual PDF generation.
+- Correct page dimensions.
+- Selectable text.
+- Data completeness.
+- Template visual identity.
+- Customisation fidelity.
+- Multi-page behaviour.
+- Privacy checks.
+
+Do not declare Step 5G complete if:
+
+- Direct PDF downloading is not actually functional.
+- Any of the eight templates is missing.
+- Output consists solely of raster screenshots.
+- Meaningful text is clipped or omitted.
+- Unconfirmed private references appear.
+- Obsolete account or demo data can be downloaded.
+- Existing print safeguards are broken.
+- ATS restrictions are bypassed.
+- Actual generated PDF files have not been meaningfully verified.
+
+Stop after Step 5G.
+
+Step 5F remains skipped.
+
+Do not proceed to Step 5H automatically.

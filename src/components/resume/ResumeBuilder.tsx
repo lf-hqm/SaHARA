@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
+  Download,
   FileText,
   Info,
   Loader2,
@@ -31,7 +33,17 @@ import {
   reconcileResumePreferenceSave,
   type EffectiveReferenceDisplayState,
 } from '../../shared/resumeBuilder';
-import { localizeErrorMessage, TRANSLATIONS, type Locale } from '../../shared/i18n';
+import {
+  buildPdfProfileFingerprint,
+  buildPdfReferenceFingerprint,
+  buildPdfSettingsFingerprint,
+  evaluateResumeExportEligibility,
+  isPdfExportSnapshotCurrent,
+  prepareResumePdfDocumentModel,
+  type ResumePdfExportSnapshot,
+} from '../../shared/resumePdfModel';
+import { interpolate, localizeErrorMessage, TRANSLATIONS, type Locale } from '../../shared/i18n';
+import type { ManagedDownloadHandle } from './pdf/generateResumePdf';
 import { ResumeTemplateSelector } from './ResumeTemplateSelector';
 import { ResumePreview } from './ResumePreview';
 import {
@@ -79,6 +91,7 @@ interface ResumeBuilderProps {
 }
 
 type ExtendedLoadStatus = 'loading' | 'ready' | 'error';
+type PdfExportState = 'idle' | 'generating' | 'initiated' | 'error' | 'cancelled';
 
 export function ResumeBuilder({
   profile,
@@ -124,6 +137,11 @@ export function ResumeBuilder({
   const [refConfirmModalOpen, setRefConfirmModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
 
+  // Direct PDF export state (lazy-loaded client-side @react-pdf/renderer)
+  const [pdfExportState, setPdfExportState] = useState<PdfExportState>('idle');
+  const [pdfErrorMsg, setPdfErrorMsg] = useState('');
+  const [pdfLastFilename, setPdfLastFilename] = useState('');
+
   // Mutable refs for race-safe async checks and synchronous nav-guard evaluation
   const fetchGenRef = useRef(0);
   const prefFetchGenRef = useRef(0);
@@ -131,6 +149,14 @@ export function ResumeBuilder({
   const saveInFlightRef = useRef(false);
   const activeSessionRef = useRef(`${profile.id}::${sessionResetKey}`);
   activeSessionRef.current = `${profile.id}::${sessionResetKey}`;
+
+  // PDF async invalidation & Object URL cleanup refs
+  const pdfRequestIdRef = useRef(0);
+  const pdfInFlightRef = useRef(false);
+  const activeDownloadHandlesRef = useRef<ManagedDownloadHandle[]>([]);
+  const settingsFingerprintRef = useRef('');
+  const refFingerprintRef = useRef('');
+  const profileFingerprintRef = useRef('');
 
   const draftRef = useRef<ResumePreferences>(draft);
   const savedBaselineRef = useRef<ResumePreferences>(savedBaseline);
@@ -142,6 +168,42 @@ export function ResumeBuilder({
   const localeRef = useRef<Locale>(locale);
   localeRef.current = locale;
 
+  const revokeAllActivePdfUrls = useCallback(() => {
+    const handles = activeDownloadHandlesRef.current;
+    activeDownloadHandlesRef.current = [];
+    for (const handle of handles) {
+      try {
+        handle.revokeNow();
+      } catch {
+        // Ignore cleanup errors
+      }
+    }
+  }, []);
+
+  const invalidateActivePdfExports = useCallback(
+    (options?: { markCancelledIfGenerating?: boolean; revokeUrls?: boolean }) => {
+      const wasGenerating = pdfInFlightRef.current;
+      pdfRequestIdRef.current += 1;
+      pdfInFlightRef.current = false;
+      if (options?.revokeUrls) {
+        revokeAllActivePdfUrls();
+      }
+      if (wasGenerating && options?.markCancelledIfGenerating) {
+        setPdfExportState('cancelled');
+        setPdfErrorMsg('');
+      } else if (!wasGenerating) {
+        setPdfExportState((prev) =>
+          prev === 'initiated' || prev === 'cancelled' || prev === 'error' ? 'idle' : prev
+        );
+        setPdfErrorMsg('');
+      } else {
+        setPdfExportState('idle');
+        setPdfErrorMsg('');
+      }
+    },
+    [revokeAllActivePdfUrls]
+  );
+
   const clearPrivateReferencesMemory = useCallback(() => {
     refFetchGenRef.current += 1;
     refSessionConfirmedRef.current = false;
@@ -149,7 +211,8 @@ export function ResumeBuilder({
     setPrivateReferences([]);
     setRefLoadState('idle');
     setRefLoadError('');
-  }, []);
+    invalidateActivePdfExports({ markCancelledIfGenerating: true, revokeUrls: true });
+  }, [invalidateActivePdfExports]);
 
   const loadExtendedProfile = useCallback(async () => {
     const gen = ++fetchGenRef.current;
@@ -256,8 +319,10 @@ export function ResumeBuilder({
     }
   }, [profile.id, sessionResetKey]);
 
-  // Initial & session/reset load for preferences + strict privacy reset for references
+  // Initial & session/reset load for preferences + strict privacy reset for references & PDFs
   useEffect(() => {
+    invalidateActivePdfExports({ markCancelledIfGenerating: false, revokeUrls: true });
+    setPdfLastFilename('');
     clearPrivateReferencesMemory();
     setRefConfirmModalOpen(false);
     setResetModalOpen(false);
@@ -267,6 +332,9 @@ export function ResumeBuilder({
     return () => {
       prefFetchGenRef.current += 1;
       refFetchGenRef.current += 1;
+      pdfRequestIdRef.current += 1;
+      pdfInFlightRef.current = false;
+      revokeAllActivePdfUrls();
       refSessionConfirmedRef.current = false;
       setPrivateReferences([]);
       setRefSessionConfirmed(false);
@@ -277,6 +345,7 @@ export function ResumeBuilder({
 
   // Re-fetch extended profile on profile change, session reset, OR after saved profile edits
   useEffect(() => {
+    invalidateActivePdfExports({ markCancelledIfGenerating: true, revokeUrls: false });
     void loadExtendedProfile();
     return () => {
       fetchGenRef.current += 1;
@@ -315,6 +384,7 @@ export function ResumeBuilder({
       setSaveErrorField(undefined);
       setNewerEditsNotice(false);
       setConflictResolvedNotice(false);
+      invalidateActivePdfExports({ markCancelledIfGenerating: true, revokeUrls: false });
 
       if (
         next.reference_display_mode !== 'show_details' ||
@@ -323,7 +393,7 @@ export function ResumeBuilder({
         clearPrivateReferencesMemory();
       }
     },
-    [clearPrivateReferencesMemory]
+    [clearPrivateReferencesMemory, invalidateActivePdfExports]
   );
 
   const handleSelectTemplate = useCallback(
@@ -391,6 +461,7 @@ export function ResumeBuilder({
 
   const handleDiscardChanges = useCallback(() => {
     if (saveInFlightRef.current || !isPreferenceEditableLoadState(prefLoadStateRef.current)) return;
+    invalidateActivePdfExports({ markCancelledIfGenerating: true, revokeUrls: false });
     const prevDraft = draftRef.current;
     const restored = resolveEffectiveResumePreferences(savedBaselineRef.current).effective;
     draftRef.current = restored;
@@ -409,7 +480,7 @@ export function ResumeBuilder({
     if (leftOrRestoredShowDetails) {
       clearPrivateReferencesMemory();
     }
-  }, [clearPrivateReferencesMemory]);
+  }, [clearPrivateReferencesMemory, invalidateActivePdfExports]);
 
   // Conflict recovery Option 1: Fetch latest server baseline while preserving current unsaved draft
   const handleConflictRefreshKeepDraft = useCallback(async () => {
@@ -459,9 +530,15 @@ export function ResumeBuilder({
   // Conflict recovery Option 2: Explicitly load latest server design and discard conflicting draft
   const handleConflictLoadLatest = useCallback(async () => {
     if (conflictRefreshing || saveInFlightRef.current) return;
+    invalidateActivePdfExports({ markCancelledIfGenerating: true, revokeUrls: true });
     clearPrivateReferencesMemory();
     await loadResumePreferences();
-  }, [conflictRefreshing, clearPrivateReferencesMemory, loadResumePreferences]);
+  }, [
+    conflictRefreshing,
+    clearPrivateReferencesMemory,
+    invalidateActivePdfExports,
+    loadResumePreferences,
+  ]);
 
   const handleSavePreferences = useCallback(async (): Promise<ResumeSaveOutcome> => {
     if (prefLoadStateRef.current === 'loading') {
@@ -657,8 +734,36 @@ export function ResumeBuilder({
     refSessionConfirmed &&
     refLoadState === 'error';
 
-  const isCompleteReady = extStatus === 'ready' && !isRefLoading && !isRefError;
-  const canPrint = isCompleteReady && docData.hasAnyProfileContent;
+  // Shared complete-document eligibility guard for both native Print and direct Download PDF
+  const exportEligibility = useMemo(
+    () =>
+      evaluateResumeExportEligibility({
+        extStatus,
+        prefLoadState,
+        isRefLoading,
+        isRefError,
+        hasAnyProfileContent: docData.hasAnyProfileContent,
+        hasValidSession: Boolean(profile.id),
+      }),
+    [extStatus, prefLoadState, isRefLoading, isRefError, docData.hasAnyProfileContent, profile.id]
+  );
+
+  const isCompleteReady = exportEligibility.isCompleteForPrint;
+  const canPrint = exportEligibility.canPrint;
+  const canDownloadPdf = exportEligibility.canDownloadPdf;
+  const isPdfGenerating = pdfExportState === 'generating';
+  const pdfDisabledReasonText = exportEligibility.pdfBlockReason
+    ? rb.pdfBlockedReasons[exportEligibility.pdfBlockReason]
+    : '';
+
+  // Keep live fingerprints current for race-safe async PDF delivery checks
+  settingsFingerprintRef.current = buildPdfSettingsFingerprint(effectivePrefs);
+  refFingerprintRef.current = buildPdfReferenceFingerprint(
+    referenceDisplayState,
+    refSessionConfirmed,
+    referenceProjection.printable.length
+  );
+  profileFingerprintRef.current = buildPdfProfileFingerprint(docData);
 
   const visibleSections = useMemo(
     () =>
@@ -685,6 +790,104 @@ export function ResumeBuilder({
     window.print();
   };
 
+  const handleDownloadPdf = useCallback(async () => {
+    if (!canDownloadPdf || pdfInFlightRef.current) return;
+
+    const requestId = ++pdfRequestIdRef.current;
+    const snapshot: ResumePdfExportSnapshot = {
+      sessionKey: activeSessionRef.current,
+      requestId,
+      settingsFingerprint: settingsFingerprintRef.current,
+      referenceFingerprint: refFingerprintRef.current,
+      profileFingerprint: profileFingerprintRef.current,
+    };
+
+    pdfInFlightRef.current = true;
+    setPdfExportState('generating');
+    setPdfErrorMsg('');
+
+    try {
+      // Pure client-side projection from current effective preview state — ZERO network saves or /references fetches
+      const model = prepareResumePdfDocumentModel({
+        data: docData,
+        preferences: effectivePrefs,
+        referenceDisplayState,
+        printableReferences:
+          referenceDisplayState === 'details' ? referenceProjection.printable : [],
+      });
+
+      // Lazy-load @react-pdf/renderer bundle chunk only on first PDF download
+      const {
+        generateResumePdfBlob,
+        triggerBrowserPdfDownload,
+        PdfUnsupportedCharactersError,
+      } = await import('./pdf/generateResumePdf');
+
+      // Re-verify snapshot before rendering in case user switched account/settings while chunk loaded
+      if (
+        !isPdfExportSnapshotCurrent(snapshot, {
+          sessionKey: activeSessionRef.current,
+          latestRequestId: pdfRequestIdRef.current,
+          settingsFingerprint: settingsFingerprintRef.current,
+          referenceFingerprint: refFingerprintRef.current,
+          profileFingerprint: profileFingerprintRef.current,
+        })
+      ) {
+        return;
+      }
+
+      let generated;
+      try {
+        generated = await generateResumePdfBlob(model);
+      } catch (genErr) {
+        if (genErr instanceof PdfUnsupportedCharactersError) {
+          throw genErr;
+        }
+        throw genErr;
+      }
+
+      // Re-verify snapshot AFTER async generation before delivering Blob
+      if (
+        !isPdfExportSnapshotCurrent(snapshot, {
+          sessionKey: activeSessionRef.current,
+          latestRequestId: pdfRequestIdRef.current,
+          settingsFingerprint: settingsFingerprintRef.current,
+          referenceFingerprint: refFingerprintRef.current,
+          profileFingerprint: profileFingerprintRef.current,
+        })
+      ) {
+        return;
+      }
+
+      const handle = triggerBrowserPdfDownload(generated.blob, generated.filename);
+      activeDownloadHandlesRef.current.push(handle);
+      pdfInFlightRef.current = false;
+      setPdfLastFilename(generated.filename);
+      setPdfExportState('initiated');
+    } catch (err) {
+      if (
+        activeSessionRef.current !== snapshot.sessionKey ||
+        pdfRequestIdRef.current !== snapshot.requestId
+      ) {
+        return;
+      }
+      pdfInFlightRef.current = false;
+      const currentRb = TRANSLATIONS[localeRef.current].resumeBuilder;
+      if (err instanceof Error && err.name === 'PdfUnsupportedCharactersError') {
+        const chars =
+          'unsupportedCharacters' in err && Array.isArray((err as { unsupportedCharacters: string[] }).unsupportedCharacters)
+            ? (err as { unsupportedCharacters: string[] }).unsupportedCharacters.slice(0, 6).join(' ')
+            : '';
+        setPdfErrorMsg(
+          interpolate(currentRb.downloadPdfUnsupportedCharsBody, { chars })
+        );
+      } else {
+        setPdfErrorMsg(currentRb.downloadPdfErrorBody);
+      }
+      setPdfExportState('error');
+    }
+  }, [canDownloadPdf, docData, effectivePrefs, referenceDisplayState, referenceProjection.printable]);
+
   return (
     <div className="space-y-6">
       {/* Header & Primary Controls (Preserves Product Tour anchor) */}
@@ -698,7 +901,7 @@ export function ResumeBuilder({
           <p className="mt-1.5 max-w-2xl text-sm leading-relaxed text-[#475569]">{rb.subtitle}</p>
         </div>
 
-        <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:gap-3 shrink-0">
+        <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:flex-wrap sm:gap-2.5 shrink-0">
           <button
             type="button"
             onClick={onEditProfile}
@@ -711,13 +914,105 @@ export function ResumeBuilder({
             data-action="print-resume"
             onClick={handlePrint}
             disabled={!canPrint}
-            className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#008278] px-5 py-2 text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+            className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-[#0D2942] bg-white px-4 py-2 text-sm font-semibold text-[#0D2942] hover:bg-[#F1F5F9] disabled:opacity-45 disabled:cursor-not-allowed cursor-pointer"
           >
             <Printer className="h-4 w-4 shrink-0" aria-hidden="true" />
             <span>{rb.printBtn}</span>
           </button>
+          <button
+            type="button"
+            data-action="download-resume-pdf"
+            data-pdf-export-state={pdfExportState}
+            onClick={() => void handleDownloadPdf()}
+            disabled={!canDownloadPdf || isPdfGenerating}
+            aria-busy={isPdfGenerating}
+            aria-describedby={!canDownloadPdf && pdfDisabledReasonText ? 'pdf-download-blocked-reason' : undefined}
+            className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#008278] px-5 py-2 text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
+          >
+            {isPdfGenerating ? (
+              <Loader2 className="h-4 w-4 animate-spin shrink-0" aria-hidden="true" />
+            ) : (
+              <Download className="h-4 w-4 shrink-0" aria-hidden="true" />
+            )}
+            <span>{isPdfGenerating ? rb.downloadingPdfBtn : rb.downloadPdfBtn}</span>
+          </button>
         </div>
       </div>
+
+      {/* Screen-reader accessible reason when Download PDF is disabled */}
+      {!canDownloadPdf && pdfDisabledReasonText && (
+        <p id="pdf-download-blocked-reason" className="sr-only">
+          {pdfDisabledReasonText}
+        </p>
+      )}
+
+      {/* Direct PDF Export Status / Error Feedback Banners */}
+      {pdfExportState === 'initiated' && pdfLastFilename && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-pdf-status-banner="initiated"
+          className="no-print flex items-start gap-2.5 rounded-xl border border-[#A7F3D0] bg-[#ECFDF5] px-4 py-3 text-xs text-[#065F46]"
+        >
+          <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="leading-relaxed">
+            {interpolate(rb.downloadPdfInitiated, { filename: pdfLastFilename })}
+          </span>
+        </div>
+      )}
+
+      {pdfExportState === 'cancelled' && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-pdf-status-banner="cancelled"
+          className="no-print flex items-start gap-2.5 rounded-xl border border-[#FDE68A] bg-[#FFFBEB] px-4 py-3 text-xs text-[#92400E]"
+        >
+          <Info className="mt-0.5 h-4 w-4 shrink-0" aria-hidden="true" />
+          <span className="leading-relaxed">{rb.downloadPdfCancelledNotice}</span>
+        </div>
+      )}
+
+      {pdfExportState === 'error' && (
+        <div
+          role="alert"
+          data-pdf-status-banner="error"
+          className="no-print rounded-2xl border border-[#FECACA] bg-[#FEF2F2] p-4 space-y-2.5 text-xs text-[#991B1B]"
+        >
+          <div className="flex items-start gap-2.5">
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-[#B91C1C]" aria-hidden="true" />
+            <div className="min-w-0 space-y-1">
+              <p className="font-bold text-sm text-[#991B1B]">{rb.downloadPdfErrorTitle}</p>
+              <p className="leading-relaxed text-[#7F1D1D]">
+                {pdfErrorMsg || rb.downloadPdfErrorBody}
+              </p>
+            </div>
+          </div>
+          <div className="flex flex-wrap gap-2 pt-0.5">
+            <button
+              type="button"
+              data-action="retry-download-resume-pdf"
+              disabled={!canDownloadPdf || isPdfGenerating}
+              onClick={() => void handleDownloadPdf()}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-xl bg-[#0D2942] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#163A5C] disabled:opacity-50 cursor-pointer"
+            >
+              <RefreshCw className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+              <span>{rb.retryDownloadPdfBtn}</span>
+            </button>
+            {canPrint && (
+              <button
+                type="button"
+                data-action="fallback-print-resume"
+                onClick={handlePrint}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#102536] hover:bg-[#F8FAFC] cursor-pointer"
+              >
+                <Printer className="h-3.5 w-3.5 shrink-0" aria-hidden="true" />
+                <span>{rb.usePrintFallbackBtn}</span>
+              </button>
+            )}
+          </div>
+        </div>
+      )}
 
       {/* Template Selector (Disabled via real disabled attributes while loading, errored, or future-version) */}
       <ResumeTemplateSelector
