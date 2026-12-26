@@ -107,6 +107,7 @@ export interface Company {
 }
 
 export interface Referral {
+  demand_id?: string;
   id: string;
   graduate_id: string;
   company_id: string;
@@ -135,6 +136,8 @@ export interface Referral {
 }
 
 export interface EmployerDemand {
+  opportunity_type?: string;
+  workplace_location?: string;
   id: string;
   company_id: string;
   company_name: string;
