@@ -49,7 +49,7 @@ async function startServer(): Promise<void> {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, process.env.HOST === '127.0.0.1' ? '127.0.0.1' : '0.0.0.0', () => {
     const mode = getStorageModeInfo();
     console.log(`SaHARA MVP 2.0 listening on http://localhost:${PORT} (${mode.storage_mode})`);
   });

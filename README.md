@@ -16,44 +16,34 @@ SaHARA is an institutional **STEM and TVET Graduate Talent Management & Referral
 
 ---
 
-## 2. Running Locally
+## 2. Running locally
 
-Requirements: **Node.js 20+**
+Use Node 24.12 or newer. Tested on Node 26.14 and npm 11.21. Run these commands in the extracted folder.
 
-```bash
-# 1. Install dependencies
-npm install
-
-# 2. (Optional) Copy .env.example to .env
-cp .env.example .env
-
-# 3. Start the full-stack development server on http://localhost:3000
-npm run dev
-```
-
-Run automated logic tests:
-
-```bash
+```sh
+npm ci
+npm run lint
 npm test
-```
-
-Build for production:
-
-```bash
 npm run build
-NODE_ENV=production npm start
+npm run preview
 ```
 
----
+Open http://127.0.0.1:4173 and select **Try Live Demo**. The preview runs the built client and the Express API with disposable sample data, even when persistent credentials exist. Switch roles within one demo to follow a hiring cycle. Restarting clears this data. Use `npm run dev` for development on port 3000. The original landing page needs internet access for Google Fonts.
 
-## 3. Storage Modes & Environment Variables
+After the build, `npm run test:browser` starts a separate local demo on port 43859 and uses installed Chrome. For Playwright Chromium, run `npx playwright install chromium` and set the environment variable `QA_BROWSER` to `chromium`. The lint script runs TypeScript without emitting files. PDF tests use PDF.js from the lockfile.
 
-| Variable | Required? | Purpose |
-| :--- | :--- | :--- |
-| `JWT_SECRET` | **Required in production** (32+ random characters) | Signs `HttpOnly` / Bearer session tokens. In local development, an ephemeral in-memory secret is generated if unset. |
-| `SUPABASE_URL` | Optional | Your Supabase project URL for persistent PostgreSQL storage. |
-| `SUPABASE_SERVICE_ROLE_KEY` | Optional | Server-side Supabase service role key (never expose to browser). |
-| `PORT` | Optional (defaults to `3000`) | HTTP port for the Express server. |
+## 3. Recruitment
 
-- **Instant Demo Mode** (when `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are left blank): Runs on isolated in-memory fictional sample data. Clearly displays `"Demo Mode — Sample Data Only"`. Do not use Instant Demo Mode for collecting real participant data.
-- **Persistent Supabase PostgreSQL Mode**: Run `database/schema.sql` (or `database/migration_2_0.sql` if upgrading an existing SaHARA 1.0 database) in Supabase SQL Editor, then set `JWT_SECRET`, `SUPABASE_URL`, and `SUPABASE_SERVICE_ROLE_KEY` in your hosting environment. When Supabase is configured, one-click demo access is automatically disabled to protect real records, and database connection errors are surfaced cleanly rather than silently falling back to demo data.
+- Graduates can filter and save opportunities, answer questions, approve a résumé snapshot, track interviews, withdraw and revoke access. Referral sharing has separate consent.
+- Employers can manage advertisements, screening questions, shortlists, interviews and decisions. Private talent requests stay separate from job ads.
+- CEDeC can filter the directory by academic stage and preferences, record company contact stages, refer groups against a request, track results and inspect placement totals.
+
+## 4. Persistent pilot
+
+Keep signing and database secrets on the server. See `.env.example`. Set `NODE_ENV=production`, a random `JWT_SECRET` of at least 32 characters, `SUPABASE_URL` and `SUPABASE_SECRET_KEY` (or legacy `SUPABASE_SERVICE_ROLE_KEY`). Run `npm run build` and `npm start` behind HTTPS. Without Supabase credentials storage is temporary. Isolated demos remain separate from persistent accounts.
+
+1. Back up the database and rehearse on an isolated copy. Follow `database/STEP_5B2_MIGRATION_GUIDE.md` to verify the base schema and profile foundation. Never reinitialise an existing database with schema.sql.
+2. With `SAHARA_RECRUITMENT=0`, inspect `database/recruitment_preflight.sql` results for missing dependencies, conflicting names, unexpected key types and duplicate histories. Resolve discrepancies before proceeding.
+3. Once approved, apply `database/recruitment.sql` once. Run `database/recruitment_verify.sql`. Expect five tables with every check true, three new columns and three enabled triggers. The rollback fixture `database/recruitment_fixture.sql` is for a disposable local database only.
+4. Set `SAHARA_RECRUITMENT=1`, restart and test all three roles in staging before a live rollout. The app runs no automatic migrations.
+5. To disable persistent recruitment, set the flag to 0 and restart. Existing records and database triggers remain. For a full reversal, restore the backup to an isolated instance and reconcile subsequent writes before switching over.
