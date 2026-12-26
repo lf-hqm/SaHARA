@@ -1,4 +1,5 @@
 import { PROFILE_EDITOR_BM, PROFILE_EDITOR_EN } from './profileEditorI18n.ts';
+import { RESUME_BUILDER_BM, RESUME_BUILDER_EN } from './resumeBuilderI18n.ts';
 
 export type Locale = 'en' | 'bm';
 
@@ -1339,6 +1340,7 @@ const EN_DICT = {
     },
   },
   profileEditor: PROFILE_EDITOR_EN,
+  resumeBuilder: RESUME_BUILDER_EN,
 } as const;
 
 type DeepWiden<T> = T extends string
@@ -2660,6 +2662,7 @@ const BM_DICT: TranslationDictionary = {
     },
   },
   profileEditor: PROFILE_EDITOR_BM,
+  resumeBuilder: RESUME_BUILDER_BM,
 };
 
 export const TRANSLATIONS: Record<Locale, TranslationDictionary> = {

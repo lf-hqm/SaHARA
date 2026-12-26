@@ -1,0 +1,1289 @@
+# SaHARA — Step 5D: Eight Professional Resume Templates
+
+Implement Step 5D of the approved SaHARA development roadmap.
+
+Transform the existing My Résumé tab into a functional resume builder containing eight professionally designed, selectable resume templates that automatically populate information from the graduate/student's saved profile.
+
+Implement actual working templates, not static mock-ups, screenshots, placeholder cards or eight colour variations of the same layout.
+
+Stop after Step 5D and await approval before proceeding to Step 5E.
+
+## 1. Current project status
+
+SaHARA (Sabah Hiring & Alignment for Ready Academics) is an existing functional web application developed by KiNaTECH.
+
+Completed stages:
+
+- Step 0: Source code audit.
+- Step 1: Confirm password validation.
+- Step 1.1: Application-wide inline validation.
+- Step 1.2: Login error placement.
+- Step 2: Official social media integration.
+- Step 3: Interactive onboarding.
+- Step 5A: Profile and resume audit.
+- Step 5B.1: Existing profile improvements.
+- Step 5B.2: Database foundation preparation.
+- Step 5B.3: Database migration and verification.
+- Step 5C.1: Backend privacy safeguards.
+- Step 5C.1a: Targeted privacy corrections.
+- Step 5C.2: Comprehensive profile editor.
+- Step 5C.3: Integration and functional testing, including final navigation safeguards.
+
+Step 4 was intentionally skipped.
+
+The latest approved source baseline is SaHARA-main.zip, following the Step 5C.3 Final Navigation Safeguard implementation.
+
+Previous verification results:
+
+- 104/104 live database verification checks passed.
+- 13/13 local database functional safety tests passed.
+- 93/93 application automated tests reported passing.
+- 64/64 shared tests independently reproduced.
+- Zero reported TypeScript errors.
+- Successful reported production build.
+
+Preserve these completed improvements.
+
+## 2. Mandatory preservation requirements
+
+Preserve all existing functionality, including:
+
+- Landing page and website design.
+- Existing SaHARA logos, branding, photographs and illustrations.
+- Existing animations and responsive layouts.
+- English and Bahasa Melayu support.
+- Graduate/Student, CEDeC Officer and Employer dashboards.
+- Existing dashboard navigation.
+- Registration and authentication.
+- Confirm password validation.
+- Inline form validation.
+- Login error placement.
+- Interactive onboarding.
+- Official social media integrations.
+- Existing matching and referral workflows.
+- CSV exports and analytics.
+- Application health endpoint.
+- Comprehensive nine-section graduate/student profile editor.
+- All 15 extended profile fields.
+- Private professional references.
+- Owner-only profile access.
+- Existing unsaved-change protection.
+- Existing save lifecycle and stale-response protection.
+- Existing isolated demo workspaces.
+- Existing browser printing capability.
+
+Preserve the SaHARA application branding:
+
+- Navy: #0D2942.
+- Teal: #008278.
+- Gold: #FFBF24.
+- Tagline: “Local Talent. Connected Opportunities. Stronger Sabah.”
+
+Preserve internal roles:
+
+- graduate
+- cedec_admin
+- employer
+
+Preserve user-facing terminology:
+
+- Graduate/Student.
+- Graduan/Pelajar.
+
+Do not redesign unrelated pages, modify unrelated business logic or reintroduce Step 4.
+
+## 3. Inspect the actual current source
+
+Before implementation, inspect:
+
+- src/components/GraduatePortal.tsx
+- src/components/GraduateProfileEditor.tsx
+- src/shared/types.ts
+- src/shared/profileContracts.ts
+- src/shared/profileFoundation.ts
+- src/shared/profileSaveLifecycle.ts
+- src/shared/logic.ts
+- src/shared/i18n.ts
+- src/shared/profileEditorI18n.ts
+- src/lib/apiClient.ts
+- src/index.css
+- Existing onboarding tour configuration.
+- Existing automated tests.
+
+The current My Résumé tab is implemented inside GraduatePortal.tsx and renders a legacy single-layout resume using the print-only-sheet class and window.print().
+
+The prepared resume contracts already exist in profileContracts.ts.
+
+The normalisation utilities already exist in profileFoundation.ts, including:
+
+- normalizeProfileForResume
+- NormalizedResumeDocumentData
+- getDefaultResumePreferences
+- normalizeResumePreferences
+- RESUME_TEMPLATE_IDS
+- RESUME_SECTION_IDS
+
+Reuse these existing contracts.
+
+Do not create duplicate resume data models, conflicting template identifiers or incompatible preference schemas.
+
+Inspect existing helpers for legacy education, internship, FYP, certification and professional contact information.
+
+Document any required compatibility adjustments.
+
+## 4. Resume builder architecture
+
+Introduce a reusable resume builder architecture.
+
+Recommended separation:
+
+- ResumeBuilder component.
+- ResumeTemplateSelector component.
+- ResumePreview component.
+- Shared resume document components.
+- Template registry.
+- Shared resume-specific formatting utilities.
+- Resume-specific bilingual translations.
+- Scoped resume screen and print styles.
+
+The exact file structure may be adapted to the current project architecture.
+
+Avoid placing all eight complete template implementations inside GraduatePortal.tsx.
+
+All eight templates must consume the same normalised resume document data.
+
+Use reusable components for common content, including:
+
+- Candidate header.
+- Contact information.
+- Professional summary.
+- Education entries.
+- Experience entries.
+- Projects.
+- Skills.
+- Certifications.
+- Activities and awards.
+- Languages.
+- Reference availability statement.
+
+Individual templates must provide distinct presentation, typography, grouping and section arrangement.
+
+Keep the architecture suitable for future Step 5E customisation and Step 5G PDF generation.
+
+Do not implement those later features yet.
+
+## 5. Load the correct saved profile information
+
+The resume builder must use the authenticated graduate/student's saved profile information.
+
+Combine:
+
+1. Existing legacy GraduateProfile data.
+2. The 15 extended profile fields retrieved through the existing owner-only extended-profile API.
+
+Reuse the existing API client method:
+
+getGraduateExtended
+
+Existing route:
+
+GET /api/graduates/:id/extended
+
+Existing response envelope:
+
+{ extended: ... }
+
+Do not introduce a new unrestricted graduate profile endpoint.
+
+Do not modify existing CEDeC or employer response contracts.
+
+Load extended profile data when the resume builder opens and appropriately refresh it after saved profile changes.
+
+Ensure the resume reflects the latest successfully saved profile data.
+
+Do not automatically print unsaved profile drafts.
+
+Preserve the existing navigation guard when a user moves from My Profile to My Résumé.
+
+Implement:
+
+- Loading state.
+- Successful retrieval state.
+- Safe error state.
+- Retry action.
+- Session and identity checks.
+- Stale-response protection.
+
+Late responses from a previous account or demo workspace must never populate the current user's resume.
+
+Do not silently present a failed extended-profile request as though the user has no extended information.
+
+If a fallback legacy-only preview is provided, clearly disclose that the extended information could not be loaded. Prevent the user from unknowingly printing an incomplete document as a complete resume.
+
+Demo mode must continue using isolated workspace data.
+
+Do not access live Supabase data from demo sessions.
+
+## 6. Normalised resume document data
+
+Reuse normalizeProfileForResume as the basis for all templates.
+
+Support the following candidate information where available.
+
+### Personal information
+
+- Full name.
+- Professional headline.
+- Email address.
+- Phone number.
+- General current location.
+- Portfolio URL.
+- LinkedIn URL.
+- GitHub URL.
+- Additional professional links.
+
+Do not display preferred work location as the candidate's current address.
+
+Do not request or display unnecessary residential addresses.
+
+### Professional summary
+
+Use the existing career_summary.
+
+Do not invent a career objective or professional achievements when the field is empty.
+
+A missing headline may use an appropriate factual qualification/programme fallback based on existing information.
+
+### Academic background
+
+Include:
+
+- Primary education.
+- Additional education.
+- Institution.
+- Qualification.
+- Programme.
+- Relevant study dates.
+- Graduation year or expected graduation.
+- Valid supplied CGPA and grading scale.
+- Relevant coursework.
+- Academic honours.
+
+Clearly distinguish expected graduation from completed graduation.
+
+Do not display a current student as having already graduated.
+
+### Work experience
+
+Include:
+
+- Employment.
+- Internships.
+- Industrial training.
+- Part-time work.
+- Freelance work.
+- Apprenticeships.
+- Contract work.
+- Volunteer experience.
+
+Display organisation, position, relevant dates, description and achievement highlights.
+
+### Projects
+
+Include saved:
+
+- Final-year projects.
+- Academic projects.
+- Technical projects.
+- Research.
+- Personal projects.
+- Industry projects.
+- Other supported project categories.
+
+Include relevant technologies, roles, descriptions, highlights and safe project links.
+
+### Skills
+
+Preserve:
+
+- Technical skills.
+- Practical skills.
+- Soft skills.
+
+### Certifications
+
+Support both legacy certification strings and structured certifications.
+
+Include relevant names, issuers, issue dates and expiry dates.
+
+Do not automatically print sensitive credential identifiers. Credential identifiers and URLs should only be included where appropriate and safe; default to omitting credential identifiers in Step 5D.
+
+### Activities and awards
+
+Include saved leadership experience, volunteering, awards, competitions, scholarships and extracurricular activities.
+
+### Languages
+
+Display the user's saved language information.
+
+Do not invent language proficiency ratings.
+
+### References
+
+Use only a general “References available upon request” statement where appropriate.
+
+Do not retrieve professional reference records for Step 5D.
+
+Do not display referee names, organisations, email addresses, telephone numbers, consent evidence or other private reference information.
+
+## 7. Legacy information and deduplication
+
+Preserve compatibility with older graduate records that do not contain any extended fields.
+
+Reuse and review existing normalisation logic for:
+
+- Primary education and additional education.
+- Legacy internship information and structured work experiences.
+- Legacy FYP information and structured projects.
+- Legacy certification strings and detailed certifications.
+
+Requirements:
+
+- Equivalent legacy and structured entries should not appear twice.
+- Distinct experiences or projects must not be incorrectly discarded just because they share an organisation or similar title.
+- Prefer richer structured information when an equivalent legacy entry exists.
+- Do not overwrite original profile records.
+- Do not perform automatic data migration.
+- Do not create new structured profile records during resume rendering.
+- Do not invent missing dates or achievements.
+
+Use deterministic sorting where appropriate, with current and recent experiences presented first while handling incomplete dates safely.
+
+Preserve stable record identities.
+
+## 8. Implement all eight resume templates
+
+Use the exact existing identifiers:
+
+| Template ID | Display name |
+|---|---|
+| ats_friendly | ATS-Friendly |
+| classic | Classic |
+| modern | Modern |
+| professional | Professional |
+| executive | Executive |
+| creative | Creative |
+| fresh_graduate | Fresh Graduate |
+| stem_technical | STEM / Technical |
+
+Do not rename the existing identifiers.
+
+### Template 1: ATS-Friendly
+
+Purpose:
+
+Applications submitted through recruitment portals and applicant tracking systems.
+
+Design requirements:
+
+- Strict single-column layout.
+- White background.
+- Black or dark charcoal text.
+- Clear conventional section headings.
+- Simple chronological experience entries.
+- Standard bullet points.
+- Readable typography.
+- Visible text contact details and professional links.
+- No profile photograph.
+- No decorative illustrations.
+- No icons required to understand contact information.
+- No skill progress bars.
+- No tables used for page layout.
+- No decorative sidebars.
+- No SaHARA logo or promotional branding inside the resume document.
+- Logical document reading order.
+
+Suggested section order:
+
+1. Professional Summary.
+2. Work Experience.
+3. Education.
+4. Projects.
+5. Skills.
+6. Certifications.
+7. Activities and Awards.
+8. Languages.
+9. References.
+
+Describe this as an ATS-oriented layout.
+
+Do not claim guaranteed compatibility with every applicant tracking system or guaranteed recruitment success.
+
+### Template 2: Classic
+
+Purpose:
+
+Traditional professional, education, public-sector and administrative applications.
+
+Design requirements:
+
+- Traditional single-column structure.
+- Centred or elegantly aligned candidate name.
+- Restrained serif or professional typography.
+- Thin horizontal section dividers.
+- Neutral slate or navy accents.
+- Generous but efficient spacing.
+- Conventional education and employment presentation.
+
+Suggested section order:
+
+1. Professional Summary.
+2. Education.
+3. Experience.
+4. Skills.
+5. Projects.
+6. Certifications.
+7. Activities and Awards.
+8. Languages.
+9. References.
+
+Ensure the design remains readable when printed in grayscale.
+
+### Template 3: Modern
+
+Purpose:
+
+Contemporary businesses, technology companies and modern professional roles.
+
+Design requirements:
+
+- Modern sans-serif typography.
+- Strong candidate-name hierarchy.
+- Distinct two-column layout where appropriate.
+- Narrow secondary information column.
+- Wider primary experience and project column.
+- Restrained teal or navy accents.
+- Clean geometric section styling.
+
+Secondary information may include:
+
+- Contact information.
+- Skills.
+- Languages.
+- Professional links.
+- Certifications.
+
+Primary information may include:
+
+- Professional summary.
+- Experience.
+- Education.
+- Projects.
+- Activities and awards.
+
+Avoid excessive decorative elements.
+
+Ensure long content remains printable across multiple pages.
+
+### Template 4: Professional
+
+Purpose:
+
+Corporate, business, operations, management and office-based roles.
+
+Design requirements:
+
+- Strong professional header.
+- Navy or charcoal header treatment.
+- Balanced corporate typography.
+- Clear section boundaries.
+- Well-structured experience entries.
+- Refined presentation without unnecessary graphics.
+- Consistent alignment.
+
+Suggested section order:
+
+1. Professional Profile.
+2. Experience.
+3. Education.
+4. Skills.
+5. Certifications.
+6. Projects.
+7. Activities and Awards.
+8. Languages.
+9. References.
+
+Use a polished corporate visual identity.
+
+### Template 5: Executive
+
+Purpose:
+
+Experienced alumni, supervisory positions and leadership-oriented applications.
+
+Design requirements:
+
+- Refined, restrained executive styling.
+- Prominent candidate name and headline.
+- Strong summary presentation.
+- Experience and achievement highlights prioritised.
+- Distinct senior-professional typography.
+- Dark navy, slate or charcoal accents.
+- Minimal decorative elements.
+
+Suggested section order:
+
+1. Executive Summary.
+2. Professional Experience.
+3. Relevant Achievements.
+4. Skills.
+5. Education.
+6. Certifications.
+7. Projects.
+8. Languages.
+9. References.
+
+Only display leadership experience and achievements supported by the user's actual profile.
+
+Do not fabricate management positions, years of experience or executive accomplishments.
+
+This template must also handle users with limited experience without misleading headings or empty placeholders.
+
+### Template 6: Creative
+
+Purpose:
+
+Design, media, communications, digital content and portfolio-oriented applications.
+
+Design requirements:
+
+- Distinctive but professional layout.
+- Creative typography and visual hierarchy.
+- Refined accent colour.
+- Optional sidebar-style arrangement without a photograph.
+- Prominent portfolio and project links.
+- Strong presentation of selected projects.
+- Readable content rather than decorative graphics dominating the page.
+
+Suggested section order:
+
+1. Profile.
+2. Projects.
+3. Professional Experience.
+4. Skills.
+5. Education.
+6. Activities and Awards.
+7. Certifications.
+8. Languages.
+9. References.
+
+Do not require external images, remote illustrations or portfolio screenshot fetching.
+
+### Template 7: Fresh Graduate
+
+Purpose:
+
+Active students, final-year students, internship applicants and recent graduates.
+
+Design requirements:
+
+- Education-focused layout.
+- Clear expected graduation presentation.
+- Professional, approachable styling.
+- Strong academic project and internship sections.
+- Relevant coursework and academic achievements.
+- Transferable skills.
+- Student leadership and extracurricular activities.
+
+Suggested section order:
+
+1. Career Profile.
+2. Education.
+3. Internships and Work Experience.
+4. Academic Projects.
+5. Skills.
+6. Activities and Awards.
+7. Certifications.
+8. Languages.
+9. References.
+
+Do not penalise users without formal work experience.
+
+Do not display “No experience” as a prominent negative statement.
+
+Omit empty sections naturally.
+
+### Template 8: STEM / Technical
+
+Purpose:
+
+Engineering, computing, information technology, science, technical and vocational roles.
+
+Design requirements:
+
+- Technical professional aesthetic.
+- Clear technical skill categories.
+- Strong project presentation.
+- Relevant tools and technologies.
+- Practical experience emphasis.
+- Restrained blue, navy or teal styling.
+- Readable technical keywords.
+- Well-organised education and certifications.
+
+Suggested section order:
+
+1. Professional Summary.
+2. Technical Skills.
+3. Technical Projects.
+4. Experience.
+5. Education.
+6. Certifications.
+7. Activities and Awards.
+8. Languages.
+9. References.
+
+Preserve important technical terms such as C++, C#, .NET, Node.js, MATLAB, AutoCAD and similar saved user-entered skills.
+
+Do not invent technical competencies or numerical proficiency scores.
+
+## 9. Template registry
+
+Create a central registry for all eight templates.
+
+Each registry entry should define appropriate metadata such as:
+
+- Existing template ID.
+- English display name.
+- Bahasa Melayu display name.
+- Short description.
+- Intended application context.
+- Default visual styling.
+- Default section order.
+- Default layout.
+- Renderer/component reference.
+
+Use this registry as the single source of truth for the selector and preview.
+
+Ensure every existing RESUME_TEMPLATE_IDS value maps to exactly one working renderer.
+
+Avoid scattered conditional logic with conflicting template names.
+
+The registry should support future Step 5E customisation without implementing its controls now.
+
+## 10. Resume template selector
+
+Add a professional template selector within the existing My Résumé tab.
+
+Include all eight templates.
+
+Each template card should display:
+
+- Template name.
+- Representative layout thumbnail.
+- Short description.
+- Relevant application context.
+- Selected state.
+- Accessible selection action.
+
+Generate thumbnails using local CSS, SVG or the actual template components with fictional sample data.
+
+Do not use remote resume template images or copyrighted template screenshots.
+
+Ensure thumbnails reflect the corresponding layout.
+
+Desktop:
+
+- Responsive template card grid.
+- Clear selected template indicator.
+- Preview area with sufficient reading width.
+
+Mobile:
+
+- Compact responsive grid or accessible template selector.
+- Touch-friendly controls.
+- No horizontal page overflow.
+- No clipped template names or buttons.
+
+Use appropriate keyboard navigation and visible focus indicators.
+
+The selected template should be visually distinguishable without relying only on colour.
+
+## 11. Default template and temporary selection
+
+Use ATS-Friendly as the initial default template.
+
+Allow users to select any of the eight templates without modifying their saved profile data.
+
+Keep the selected template in temporary, account-scoped application state for Step 5D.
+
+Preserve the selection when navigating between relevant dashboard tabs during the current session where practical.
+
+Reset selection appropriately when the account or demo workspace changes.
+
+Do not write template selections into graduate_private_profiles.resume_preferences yet.
+
+Do not activate resume preference API endpoints.
+
+Persistent preferences and expanded customisation belong to Step 5E.
+
+Use the existing preference contracts for future compatibility.
+
+Do not change persisted preference defaults or schema versions unnecessarily.
+
+## 12. Live resume preview
+
+The selected template must render the user's actual saved resume data immediately.
+
+Template switching must:
+
+- Preserve all saved profile information.
+- Avoid unnecessary database mutations.
+- Avoid reloading the entire dashboard.
+- Avoid creating duplicate profile records.
+- Update the visible resume layout correctly.
+- Maintain appropriate scroll and focus behaviour.
+
+Provide a clear Edit Profile action linking to the existing comprehensive profile editor.
+
+Keep existing onboarding anchor:
+
+data-tour="grad-resume-section"
+
+Use a white resume document area visually separated from the surrounding SaHARA application.
+
+Display a clear distinction between:
+
+- Application controls.
+- Template selection.
+- The actual resume document.
+
+Do not print application controls as part of the resume.
+
+## 13. Screen layout and responsive preview
+
+Use an A4-oriented default document presentation.
+
+A4 dimensions:
+
+210 mm × 297 mm.
+
+The screen preview should communicate the intended printed document proportions without forcing all content into a single fixed-height page.
+
+Support long resumes.
+
+Do not:
+
+- Clip overflow content.
+- Hide information beyond the first page.
+- Automatically reduce all text to unreadable sizes.
+- Insert ellipses that remove important resume information.
+- Use fixed-height containers that truncate work experience or projects.
+
+On smaller screens, provide a readable responsive preview.
+
+Where appropriate, allow the preview to scale within its container without introducing horizontal page overflow.
+
+Keep the actual printed layout independent of the mobile viewport.
+
+Do not implement advanced zoom controls or page-size switching unless necessary for basic preview usability. Full customisation belongs to Step 5E.
+
+## 14. Print-ready resume documents
+
+Preserve and improve the existing browser printing functionality.
+
+Reuse window.print() or an equivalent native browser print approach.
+
+Create scoped print styles suitable for all eight templates.
+
+Requirements:
+
+- Default A4 page configuration.
+- Appropriate print margins.
+- White page background.
+- Readable typography.
+- No dashboard sidebar.
+- No mobile navigation.
+- No template-selection cards.
+- No application toolbar.
+- No save indicators or validation messages.
+- No loading placeholders.
+- No hidden duplicate resume documents.
+- No unintended blank pages.
+
+Support multi-page resumes.
+
+Use appropriate CSS page-break handling, including:
+
+- break-inside avoidance for short entries where practical.
+- Avoiding orphaned section headings.
+- Allowing long entries to continue across pages.
+- Avoiding fixed page heights and overflow clipping.
+- Resetting screen-only scaling and sticky positioning.
+- Preventing mobile viewport styles from corrupting print layouts.
+
+For Modern and Creative templates, ensure multi-column print arrangements remain readable and do not lose content. If necessary, use a documented print-safe adaptation while retaining the template's distinctive presentation.
+
+Retain selectable, real text rather than converting the resume into a screenshot.
+
+Ensure resumes remain readable when background graphics are disabled by the browser or when printing in grayscale.
+
+Do not claim identical pagination across every browser and printer.
+
+Do not introduce direct PDF generation libraries in Step 5D.
+
+Users may still use the existing native browser Print / Save as PDF workflow.
+
+Dedicated direct PDF downloads remain reserved for Step 5G.
+
+## 15. Professional document branding
+
+Preserve SaHARA branding throughout the application and resume-builder controls.
+
+However, the default resume document should focus on the candidate rather than advertising the platform.
+
+For Step 5D:
+
+- Do not include promotional slogans.
+- Do not include website navigation.
+- Do not include large SaHARA watermarks.
+- Do not include mandatory platform branding inside the resume document.
+- Keep ATS-Friendly entirely free from decorative platform branding.
+
+The optional resume branding preference belongs to Step 5E.
+
+Do not modify stored resume preference values.
+
+## 16. Content formatting
+
+Use consistent professional formatting across all templates.
+
+Requirements:
+
+- Human-readable month and year formatting.
+- Localised date labels.
+- Clear ongoing/current experience indicators.
+- Clear expected graduation indicators.
+- Correct CGPA and grading scale presentation.
+- Appropriate bullet lists.
+- Safe handling of long words and URLs.
+- Consistent whitespace.
+- Clear hierarchy between headings, positions and organisations.
+- No raw JSON output.
+- No undefined, null or NaN text.
+- No unnecessary empty labels.
+- No placeholder achievements.
+
+Where a section has no meaningful content, omit it from the resume document.
+
+Do not omit meaningful saved information merely to make a template look shorter.
+
+Do not automatically translate user-entered descriptions, names or technical terminology.
+
+Use safe HTML text rendering.
+
+Validate user-controlled external links through existing safe URL utilities.
+
+Do not use dangerouslySetInnerHTML to render resume content.
+
+## 17. Privacy and security requirements
+
+Preserve every Step 5C.1 and Step 5C.1a privacy safeguard.
+
+The resume builder is an owner-only feature.
+
+Do not create:
+
+- Public resume URLs.
+- Shareable resume links.
+- Public profile pages.
+- Employer resume download endpoints.
+- Unrestricted CEDeC resume access.
+- New referral disclosure permissions.
+
+Do not retrieve or expose:
+
+- Raw profile_photo_path.
+- Private storage URLs.
+- Private professional references.
+- Referee consent evidence.
+- Stored resume preferences through inactive endpoints.
+- Password hashes.
+- Session tokens.
+- Secret keys.
+- Internal ownership metadata.
+
+Do not print internal application fields such as:
+
+- user_id.
+- Database record IDs.
+- Consent flags.
+- Completion score.
+- Verification status.
+- Internal timestamps.
+
+Use an explicit resume document data projection.
+
+The existing normalisation helper can accept private profile data. For Step 5D, do not pass private profile records into the renderer.
+
+Force reference details and profile photos to remain absent from the actual preview and print document.
+
+Do not automatically expose newly activated extended profile fields to employers or CEDeC officers.
+
+Do not store complete resume data in localStorage, sessionStorage, URLs, analytics events or application logs.
+
+Clear resume-related state when the account or demo workspace changes.
+
+## 18. English and Bahasa Melayu support
+
+Provide complete bilingual translations for:
+
+- Resume builder headings.
+- Template names and descriptions.
+- Template selection controls.
+- Loading and error messages.
+- Retry actions.
+- Print actions.
+- Empty profile guidance.
+- Resume section headings.
+- Month labels.
+- Expected graduation.
+- Ongoing experience.
+- Relevant qualification labels.
+- Reference availability statement.
+
+Suggested display names:
+
+| English | Bahasa Melayu |
+|---|---|
+| ATS-Friendly | Mesra ATS |
+| Classic | Klasik |
+| Modern | Moden |
+| Professional | Profesional |
+| Executive | Eksekutif |
+| Creative | Kreatif |
+| Fresh Graduate | Graduan Baharu |
+| STEM / Technical | STEM / Teknikal |
+
+Use the existing translation architecture.
+
+For Step 5D, use the current application language as the resume document language.
+
+Do not implement an independent resume language setting yet. That belongs to Step 5E.
+
+Switching between English and Bahasa Melayu must preserve the selected template and saved data.
+
+User-entered content must remain unchanged.
+
+## 19. Accessibility requirements
+
+Maintain:
+
+- Accessible template selection controls.
+- Visible keyboard focus.
+- Appropriate selected-state announcements.
+- Meaningful heading hierarchy.
+- Accessible button names.
+- Sufficient text contrast.
+- Touch-friendly mobile controls.
+- Reduced-motion compatibility.
+
+Resume content should follow a logical reading order.
+
+Do not place essential information solely in icons, colours, images or decorative graphics.
+
+ATS-Friendly must have a particularly straightforward reading order.
+
+## 20. Demo mode support
+
+All eight templates must work using the existing isolated demo workspace.
+
+Use only the current workspace's saved profile data.
+
+Support profiles with:
+
+- Legacy-only information.
+- Complete structured information.
+- Missing optional fields.
+- No work experience.
+- Multiple education records.
+- Long work experience and project histories.
+
+Do not introduce real personal information into demo fixtures.
+
+Any new fictional examples must use clearly fictional names and reserved example domains.
+
+Verify that demo profile edits appear in the resume builder after saving.
+
+Verify that resetting the demo workspace restores the appropriate fictional profile information and clears old resume state.
+
+Verify that switching demo roles cannot expose an old graduate's resume.
+
+## 21. Performance and maintainability
+
+Use the existing React, TypeScript and Tailwind architecture.
+
+Requirements:
+
+- Avoid repeated fetching when switching between templates.
+- Avoid unnecessary full-dashboard re-renders.
+- Use reusable shared components.
+- Use deterministic formatting.
+- Avoid new external services.
+- Avoid remote font dependencies where possible.
+- Use existing fonts or suitable system font stacks.
+- Keep the template architecture suitable for Step 5E and Step 5G.
+
+Do not add a new PDF library, canvas screenshot library, document conversion service or paid resume-building API.
+
+## 22. Required automated tests
+
+Preserve the existing 93-test baseline.
+
+Add meaningful tests covering the following.
+
+### A. Template registry
+
+- Exactly eight approved template IDs.
+- No duplicate template IDs.
+- Each template maps to a working renderer.
+- Each template has bilingual metadata.
+- Valid default section orders.
+- ATS-Friendly uses a single-column structure.
+
+### B. Normalised resume data
+
+- Legacy-only profile compatibility.
+- Complete extended profile compatibility.
+- Missing optional fields.
+- Current location remains separate from preferred work location.
+- Correct expected graduation presentation.
+- Valid zero CGPA.
+- Missing CGPA handling.
+- Education history.
+- Legacy and structured internship deduplication.
+- Legacy and structured FYP deduplication.
+- Legacy and structured certification deduplication.
+- Preservation of distinct entries.
+- Safe professional links.
+- Non-destructive normalisation.
+
+### C. Privacy
+
+Verify that resume output never contains:
+
+- Professional reference names or contact details.
+- Raw photo storage paths.
+- Resume preference secrets or internal data.
+- User ownership identifiers.
+- Password hashes.
+- Consent flags.
+- Database record identifiers.
+
+Use fictional sentinel values in private fields.
+
+Verify that employer and CEDeC API responses remain unchanged.
+
+### D. Formatting and edge cases
+
+Test:
+
+- Empty optional sections.
+- Very long candidate names.
+- Long descriptions.
+- Long URLs.
+- Technical keywords.
+- Special characters.
+- English and Bahasa Melayu headings.
+- Missing or incomplete dates.
+- Current experiences.
+- Expected graduation dates.
+- Multiple-page content.
+- Invalid URLs.
+- Unicode text.
+
+### E. Regression
+
+Re-run all existing tests covering:
+
+- Registration.
+- Authentication.
+- Consent.
+- Profile validation.
+- Profile ownership.
+- Extended profile updates.
+- Private professional references.
+- Navigation safeguards.
+- Save lifecycle.
+- Employer privacy.
+- CEDeC workflows.
+- CSV exports.
+- Demo isolation.
+- Onboarding.
+
+Do not weaken existing tests merely to obtain a passing result.
+
+Document any necessary changes to existing expectations.
+
+## 23. Required browser verification
+
+Perform actual browser testing using isolated demo workspaces.
+
+Test desktop:
+
+1440 × 900.
+
+Test mobile:
+
+390 × 844 and 360 × 780.
+
+Verify all eight templates individually.
+
+For each template, confirm:
+
+1. Template card appears.
+2. Template is selectable.
+3. Selected state updates.
+4. Resume data populates correctly.
+5. Layout is genuinely distinct.
+6. Long text remains readable.
+7. Empty sections are omitted.
+8. English and Bahasa Melayu render correctly.
+9. Mobile preview remains usable.
+10. Browser print styling retains document content.
+
+Also verify these integration scenarios:
+
+- Edit and save a professional headline, then open My Résumé.
+- Add a structured project, then confirm it appears in the resume.
+- Add work experience and education, then confirm correct rendering.
+- Switch repeatedly between all eight templates.
+- Switch languages without losing template selection.
+- Attempt to leave My Profile with unsaved changes.
+- Confirm existing navigation safeguards remain functional.
+- Trigger an extended-profile loading failure and verify honest error handling.
+- Reset demo data and confirm the resume updates.
+- Switch demo roles and verify sensitive resume state is cleared.
+- Confirm professional references remain absent.
+- Confirm employer and CEDeC dashboards remain functional.
+
+For print verification:
+
+- Inspect actual print rendering where supported by the environment.
+- Test at least one multi-page resume.
+- Verify the first and last meaningful content entries remain present.
+- Check that no dashboard controls or duplicate templates are printed.
+- Verify ATS-Friendly remains selectable text in browser print output.
+- Check Modern and Creative layouts for page-break and column issues.
+
+If native print dialogs cannot be automated, use browser print-media emulation and available print-output testing tools.
+
+Clearly distinguish these checks from actual physical printing.
+
+Capture representative screenshots of all eight templates where possible, using fictional demo data.
+
+Do not claim browser or print testing that was not executed.
+
+## 24. Implementation restrictions
+
+Do not:
+
+- Implement colour theme controls.
+- Implement font-selection controls.
+- Implement custom section visibility.
+- Implement drag-and-drop resume section ordering.
+- Implement persistent resume design preferences.
+- Activate resume preference API endpoints.
+- Implement profile photo uploading.
+- Create storage buckets.
+- Generate signed profile photo URLs.
+- Implement direct PDF downloads.
+- Implement employer resume downloads.
+- Create public resume-sharing links.
+- Modify existing database migration files.
+- Execute live SQL.
+- Create additional database tables or columns.
+- Modify database grants or RLS policies.
+- Create live test accounts.
+- Mutate live Supabase records for testing.
+- Introduce new paid services.
+- Install unnecessary dependencies.
+- Automatically publish or deploy.
+- Automatically push changes to GitHub.
+
+Maintain the RM0 additional operating-cost objective.
+
+## 25. Verification commands
+
+Inspect the current package.json.
+
+Run the actual repository commands:
+
+npm test
+
+npm run lint
+
+npm run build
+
+Include any new automated test files in the actual test command where necessary.
+
+Report:
+
+- Exact commands executed.
+- Exact test files.
+- Total tests.
+- Passed tests.
+- Failed tests.
+- Skipped tests.
+- Exit codes.
+- TypeScript errors.
+- Production build result.
+
+Do not fabricate test counts or execution results.
+
+## 26. Required implementation report
+
+After completing Step 5D, provide a comprehensive implementation report containing:
+
+1. Executive summary.
+2. Initial source code findings.
+3. Exact files created and modified.
+4. Resume builder architecture.
+5. Template registry structure.
+6. Description of all eight templates.
+7. Actual layout differences between templates.
+8. Template section-order matrix.
+9. Profile data loading implementation.
+10. Extended profile integration.
+11. Legacy profile compatibility.
+12. Deduplication behaviour.
+13. Resume privacy safeguards.
+14. Template selector functionality.
+15. English and Bahasa Melayu support.
+16. Desktop and mobile preview results.
+17. Browser printing and multi-page verification.
+18. Accessibility checks.
+19. Demo workspace compatibility.
+20. Exact automated test results.
+21. TypeScript and production build results.
+22. Known limitations.
+23. Confirmation that no live SQL or database changes were made.
+24. Confirmation that no paid services were introduced.
+25. Confirmation that no deployment or GitHub push was performed.
+26. Recommendation on readiness for Step 5E.
+
+Include an individual verification matrix for all eight templates using:
+
+- PASS
+- FAIL
+- PARTIAL
+- NOT RUN
+
+For every template, report whether its selection, data rendering, responsive layout, bilingual content and print output were verified.
+
+Clearly distinguish actual executed tests from source-code inspection.
+
+Do not declare Step 5D complete if any template is only a placeholder, fails to render saved data, exposes private information or loses meaningful content during printing.
+
+Stop after completing Step 5D.
+
+Do not proceed to Step 5E automatically.

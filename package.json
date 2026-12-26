@@ -10,7 +10,7 @@
     "preview": "vite preview",
     "clean": "rm -rf dist",
     "lint": "tsc --noEmit",
-    "test": "tsx --test src/shared/logic.test.ts src/shared/i18n.test.ts src/shared/motion.test.ts src/shared/tour.test.ts src/shared/profileFoundation.test.ts src/server/apiSecurity.test.ts",
+    "test": "tsx --test src/shared/logic.test.ts src/shared/i18n.test.ts src/shared/motion.test.ts src/shared/tour.test.ts src/shared/profileFoundation.test.ts src/shared/resumeBuilder.test.ts src/server/apiSecurity.test.ts",
     "provision:admin": "node scripts/provision-account.ts --role=cedec_admin",
     "provision:employer": "node scripts/provision-account.ts --role=employer"
   },

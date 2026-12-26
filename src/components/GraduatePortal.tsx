@@ -11,7 +11,6 @@ import {
   Inbox,
   Loader2,
   LogOut,
-  Printer,
   ShieldCheck,
   User,
   X,
@@ -21,8 +20,6 @@ import {
   TRANSLATIONS,
   formatLocalizedDate,
   getEmploymentStatusOptionCopy,
-  getQualificationLabel,
-  getTranscriptStatusLabel,
   interpolate,
   localizeErrorMessage,
   type Locale,
@@ -31,9 +28,9 @@ import {
   EMPLOYMENT_STATUS_OPTIONS,
   getFirstName,
   getProfileChecklist,
-  getResumeContactItems,
-  getResumeSkillsAndLanguages,
 } from '../shared/logic';
+import type { ResumeTemplateId } from '../shared/profileContracts';
+import { DEFAULT_RESUME_TEMPLATE_ID } from '../shared/resumeBuilder';
 import type {
   EmploymentStatus,
   GraduateProfile,
@@ -65,6 +62,7 @@ import {
   type GraduateProfileEditorHandle,
   type ProfileEditorSectionId,
 } from './GraduateProfileEditor';
+import { ResumeBuilder } from './resume/ResumeBuilder';
 import { useModalFocusTrap } from '../lib/useModalFocusTrap';
 
 function mapLegacySubTabToSection(subTab: string | undefined): ProfileEditorSectionId | null {
@@ -125,10 +123,13 @@ export function GraduatePortal({
   const isDemoSession = Boolean(user.is_demo);
   const t = TRANSLATIONS[locale];
   const g = t.gradPortal;
-  const w = t.wizard;
   const pe = t.profileEditor;
 
   const [activeTab, setActiveTab] = useState<GradTab>('home');
+  const [selectedResumeTemplate, setSelectedResumeTemplate] = useState<ResumeTemplateId>(
+    DEFAULT_RESUME_TEMPLATE_ID
+  );
+  const [profileSaveVersion, setProfileSaveVersion] = useState(0);
   const [profile, setProfile] = useState<GraduateProfile | null>(initialProfile);
   const [referrals, setReferrals] = useState<Referral[]>([]);
   const [loading, setLoading] = useState(true);
@@ -177,6 +178,8 @@ export function GraduatePortal({
     navGuardSavingRef.current = false;
     setNavGuardSaving(false);
     setPendingNavAction(null);
+    setSelectedResumeTemplate(DEFAULT_RESUME_TEMPLATE_ID);
+    setProfileSaveVersion((v) => v + 1);
     return () => {
       portalSessionGenRef.current += 1;
     };
@@ -399,6 +402,7 @@ export function GraduatePortal({
 
   const handleProfileUpdatedFromEditor = useCallback((saved: GraduateProfile) => {
     setProfile(saved);
+    setProfileSaveVersion((v) => v + 1);
     const savedStatus = saved.employment_status || '';
     const prevSavedStatus = savedEmploymentStatusRef.current;
     savedEmploymentStatusRef.current = savedStatus;
@@ -1163,209 +1167,17 @@ export function GraduatePortal({
                   </div>
                 )}
 
-                {/* TAB 5: MY RÉSUMÉ */}
+                {/* TAB 5: MY RÉSUMÉ (Step 5D Eight Professional Resume Templates) */}
                 {activeTab === 'resume' && profile && (
-                  <div className="space-y-6">
-                    <div
-                      data-tour="grad-resume-section"
-                      className="no-print flex flex-col gap-4 sm:flex-row sm:flex-wrap sm:items-end sm:justify-between"
-                    >
-                      <div>
-                        <p className="text-sm font-semibold text-[#008278]">{g.resumeKicker}</p>
-                        <h1 className="mt-1 text-2xl font-bold text-[#102536]">{g.resumeTitle}</h1>
-                        <p className="mt-1 text-sm text-[#607080]">
-                          {g.resumeTipPrefix} <strong>{g.printResumeBtn}</strong>
-                          {g.resumeTipMid}
-                        </p>
-                      </div>
-                      <div className="flex w-full flex-col gap-2.5 sm:w-auto sm:flex-row sm:gap-3">
-                        <button
-                          type="button"
-                          onClick={() => navigateToTab('profile')}
-                          className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#102536] hover:bg-[#F5F7FA] cursor-pointer"
-                        >
-                          {g.editProfileBtn}
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => window.print()}
-                          className="inline-flex min-h-11 w-full sm:w-auto items-center justify-center gap-2 rounded-xl bg-[#008278] px-5 py-2 text-sm font-semibold text-white hover:bg-[#006B63] cursor-pointer"
-                        >
-                          <Printer className="h-4 w-4 shrink-0" aria-hidden="true" />
-                          <span>{g.printResumeBtn}</span>
-                        </button>
-                      </div>
-                    </div>
-
-                    <article className="print-only-sheet rounded-2xl border border-[#DFE5EB] bg-white p-5 sm:p-10 space-y-6 shadow-xs">
-                      {(() => {
-                        const resumeContactItems = getResumeContactItems(profile);
-                        const resumeSkillsAndLangs = getResumeSkillsAndLanguages(profile);
-                        const safeCerts = Array.isArray(profile.certifications)
-                          ? profile.certifications.filter(
-                              (c) => typeof c === 'string' && c.trim().length > 0
-                            )
-                          : [];
-                        return (
-                          <>
-                            <header className="flex items-start justify-between gap-4 border-b border-[#DFE5EB] pb-5">
-                              <div className="min-w-0">
-                                <h2 className="text-xl sm:text-2xl font-bold text-[#102536]">
-                                  {profile.full_name}
-                                </h2>
-                                <p className="mt-1 text-base font-medium text-[#008278]">
-                                  {[
-                                    profile.qualification_level
-                                      ? getQualificationLabel(profile.qualification_level, locale)
-                                      : '',
-                                    profile.programme,
-                                  ]
-                                    .filter(Boolean)
-                                    .join(` ${w.summaryInConnector} `)}
-                                </p>
-                                {resumeContactItems.length > 0 && (
-                                  <p className="mt-2 break-words text-sm text-[#607080]">
-                                    {resumeContactItems.map((item) => item.value).join(' · ')}
-                                  </p>
-                                )}
-                              </div>
-                              <SaharaLogoEmblem size="md" alt="SaHARA" className="shrink-0" />
-                            </header>
-
-                            {profile.career_summary && (
-                              <section>
-                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                                  {g.resumeSummaryHeading}
-                                </h3>
-                                <p className="mt-2 text-sm leading-relaxed text-[#102536]">
-                                  {profile.career_summary}
-                                </p>
-                              </section>
-                            )}
-
-                            <section>
-                              <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                                {g.resumeEducationHeading}
-                              </h3>
-                              <div className="mt-2 text-sm text-[#102536]">
-                                <p className="font-semibold">
-                                  {profile.institution || g.resumeInstitutionFallback}
-                                </p>
-                                <p className="text-[#607080]">
-                                  {[
-                                    profile.qualification_level
-                                      ? getQualificationLabel(profile.qualification_level, locale)
-                                      : '',
-                                    profile.programme,
-                                    profile.faculty,
-                                    profile.graduation_year
-                                      ? interpolate(g.resumeCohort, {
-                                          year: profile.graduation_year,
-                                        })
-                                      : '',
-                                  ]
-                                    .filter(Boolean)
-                                    .join(' · ')}
-                                </p>
-                                {profile.transcript_status && (
-                                  <p className="mt-1 text-xs text-[#607080]">
-                                    {g.resumeTranscriptPrefix}{' '}
-                                    {getTranscriptStatusLabel(profile.transcript_status, locale)}
-                                  </p>
-                                )}
-                              </div>
-                            </section>
-
-                            {resumeSkillsAndLangs.hasAnySkills && (
-                              <section>
-                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                                  {g.resumeSkillsHeading}
-                                </h3>
-                                <div className="mt-2 space-y-1.5 text-sm text-[#102536]">
-                                  {resumeSkillsAndLangs.technical_skills.length > 0 && (
-                                    <p>
-                                      <strong>{g.resumeTechnicalLabel}</strong>{' '}
-                                      {resumeSkillsAndLangs.technical_skills.join(', ')}
-                                    </p>
-                                  )}
-                                  {resumeSkillsAndLangs.practical_skills.length > 0 && (
-                                    <p>
-                                      <strong>{g.resumePracticalLabel}</strong>{' '}
-                                      {resumeSkillsAndLangs.practical_skills.join(', ')}
-                                    </p>
-                                  )}
-                                  {resumeSkillsAndLangs.soft_skills.length > 0 && (
-                                    <p>
-                                      <strong>{g.resumeSoftLabel}</strong>{' '}
-                                      {resumeSkillsAndLangs.soft_skills.join(', ')}
-                                    </p>
-                                  )}
-                                </div>
-                              </section>
-                            )}
-
-                            {resumeSkillsAndLangs.hasLanguages && (
-                              <section>
-                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                                  {g.resumeLanguagesHeading}
-                                </h3>
-                                <p className="mt-2 text-sm text-[#102536]">
-                                  {resumeSkillsAndLangs.languages.join(', ')}
-                                </p>
-                              </section>
-                            )}
-
-                            {!profile.fyp_not_applicable && profile.fyp_title && (
-                              <section>
-                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                                  {g.resumeFypHeading}
-                                </h3>
-                                <p className="mt-2 text-sm font-semibold text-[#102536]">
-                                  {profile.fyp_title}
-                                </p>
-                                {profile.fyp_summary && (
-                                  <p className="mt-1 text-sm leading-relaxed text-[#607080]">
-                                    {profile.fyp_summary}
-                                  </p>
-                                )}
-                              </section>
-                            )}
-
-                            {!profile.internship_not_applicable && profile.internship_org && (
-                              <section>
-                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                                  {g.resumeInternshipHeading}
-                                </h3>
-                                <p className="mt-2 text-sm font-semibold text-[#102536]">
-                                  {profile.internship_role
-                                    ? `${profile.internship_role} — ${profile.internship_org}`
-                                    : profile.internship_org}
-                                </p>
-                                {profile.internship_summary && (
-                                  <p className="mt-1 text-sm leading-relaxed text-[#607080]">
-                                    {profile.internship_summary}
-                                  </p>
-                                )}
-                              </section>
-                            )}
-
-                            {safeCerts.length > 0 && (
-                              <section>
-                                <h3 className="text-xs font-bold uppercase tracking-wider text-[#008278]">
-                                  {g.resumeCertsHeading}
-                                </h3>
-                                <ul className="mt-2 list-disc pl-5 text-sm text-[#102536] space-y-1">
-                                  {safeCerts.map((c) => (
-                                    <li key={c}>{c}</li>
-                                  ))}
-                                </ul>
-                              </section>
-                            )}
-                          </>
-                        );
-                      })()}
-                    </article>
-                  </div>
+                  <ResumeBuilder
+                    profile={profile}
+                    locale={locale}
+                    selectedTemplate={selectedResumeTemplate}
+                    onSelectTemplate={setSelectedResumeTemplate}
+                    onEditProfile={() => navigateToTab('profile')}
+                    profileSaveVersion={profileSaveVersion}
+                    sessionResetKey={`${user.id}:${isDemoSession ? 'demo' : 'live'}:${demoVersion}`}
+                  />
                 )}
 
                 {/* TAB 6: HELP & SETTINGS */}

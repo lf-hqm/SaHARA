@@ -410,19 +410,99 @@
   }
 }
 
+@page {
+  size: A4;
+  margin: 12mm 14mm;
+}
+
 @media print {
+  html,
   body {
     background: #FFFFFF !important;
-    color: #102536 !important;
+    color: #111827 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
   }
+
   .no-print {
     display: none !important;
   }
-  .print-only-sheet {
+
+  main {
+    max-width: none !important;
+    width: 100% !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+
+  .sahara-page-enter {
+    animation: none !important;
+    opacity: 1 !important;
+    transform: none !important;
+  }
+
+  .resume-preview-canvas {
+    background: #FFFFFF !important;
+    border: none !important;
+    padding: 0 !important;
+    margin: 0 !important;
+  }
+
+  .print-only-sheet,
+  .resume-print-sheet {
     box-shadow: none !important;
     border: none !important;
+    border-radius: 0 !important;
     margin: 0 !important;
     padding: 0 !important;
     max-width: 100% !important;
+    width: 100% !important;
+    overflow: visible !important;
+    background: #FFFFFF !important;
+  }
+
+  .resume-section-heading {
+    break-after: avoid;
+    page-break-after: avoid;
+  }
+
+  .resume-entry {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* Print-safe two-column handling for Modern & Creative templates:
+     Use clean block flow with clear dividers across multi-page breaks so neither column
+     clips or gets stranded on an overflowing grid row in Chromium/Safari/Firefox print engines. */
+  .resume-two-col-modern,
+  .resume-two-col-creative {
+    display: block !important;
+  }
+
+  .resume-two-col-modern .resume-sidebar-col,
+  .resume-two-col-creative .resume-sidebar-col {
+    border-left: none !important;
+    border-right: none !important;
+    border-top: 1px solid #CBD5E1 !important;
+    border-bottom: 1px solid #CBD5E1 !important;
+    background: #F8FAFC !important;
+    padding: 14px 16px !important;
+  }
+
+  .resume-two-col-modern .resume-primary-col,
+  .resume-two-col-creative .resume-primary-col {
+    padding: 16px 4px !important;
+  }
+
+  /* Ensure dark corporate header stays legible even if browser background graphics are disabled */
+  .resume-dark-banner {
+    border-bottom: 2px solid #0D2942 !important;
+  }
+
+  a {
+    text-decoration: underline !important;
   }
 }
+
