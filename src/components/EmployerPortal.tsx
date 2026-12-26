@@ -1,3 +1,9 @@
+import { BriefcaseBusiness } from 'lucide-react';
+import { Notice, Select, Summary, useRecruitment } from './recruitment/common';
+import { Recruitment } from './recruitment/Recruitment';
+import { ReferralPanel } from './recruitment/Review';
+import { RequestDetail } from './recruitment/Officer';
+import { opportunities } from '../shared/recruitment';
 import React, { useCallback, useEffect, useState } from 'react';
 import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
@@ -85,7 +91,7 @@ const DEMAND_FIELD_ORDER: EmployerDemandFieldKey[] = [
   'additional_notes',
 ];
 
-type EmpTab = 'overview' | 'referrals' | 'requests' | 'phase2' | 'company' | 'help';
+type EmpTab = 'overview' | 'referrals' | 'requests' | 'phase2' | 'company' | 'help' | 'recruitment';
 
 interface EmployerPortalProps {
   user: PublicUser;
@@ -111,7 +117,7 @@ export function EmployerPortal({
   onLocaleChange,
   onOpenTour,
   onTourStateChange,
-  onLogout,
+  onLogout: signOut,
   onSwitchDemoRole,
   onResetDemo,
   demoBusy = false,
@@ -142,6 +148,10 @@ export function EmployerPortal({
   const [showEmployerGuide, setShowEmployerGuide] = useState(true);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
 
+  const desk = useRecruitment(locale, loading ? null : referrals, signOut);
+  const { onLogout } = desk;
+  const [opportunity,setOpportunity]=useState<string>(opportunities[2]);
+  const [location,setLocation]=useState('');
   // Request Graduate Talent form
   const [reqForm, setReqForm] = useState({
     job_title: '',
@@ -361,6 +371,7 @@ export function EmployerPortal({
     setSubmittingReq(true);
     try {
       await api.createDemand({
+        ...(desk.data?.enabled?{opportunity_type:opportunity,workplace_location:location.trim()}:{}),
         job_title: reqForm.job_title.trim(),
         headcount: Number(reqForm.headcount.trim()),
         required_qualification: reqForm.required_qualification,
@@ -370,6 +381,7 @@ export function EmployerPortal({
         language_requirements: reqForm.language_requirements.trim(),
         additional_notes: reqForm.additional_notes.trim(),
       });
+      setLocation('');setOpportunity(opportunities[2]);
       setReqForm({
         job_title: '',
         headcount: '1',
@@ -467,19 +479,22 @@ export function EmployerPortal({
     },
   ];
 
+  if(desk.data?.enabled) navItems.splice(1,0,{
+    id:'recruitment',label:desk.l('Recruitment','Pengambilan'),mobileLabel:desk.l('Jobs','Kerja'),icon:BriefcaseBusiness
+  });
   const mobilePrimaryNav = navItems.filter((item) =>
-    ['overview', 'referrals', 'requests', 'phase2'].includes(item.id)
+    (desk.data?.enabled?['overview','recruitment','referrals','requests']:['overview','referrals','requests','phase2']).includes(item.id)
   );
-  const isMoreTabActive = activeTab === 'company' || activeTab === 'help';
+  const isMoreTabActive = (desk.data?.enabled && activeTab==='phase2') || activeTab === 'company' || activeTab === 'help';
 
   return (
-    <div className="min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0">
+    <div className="role-portal employer-portal min-h-screen bg-[#F5F7FA] text-[#102536] pb-24 lg:pb-0">
       {isDemoSession && (
         <DemoModeBanner
           locale={locale}
           currentRole={user.role}
           onSwitchDemoRole={onSwitchDemoRole}
-          onResetDemo={onResetDemo}
+          onResetDemo={desk.data?.isolatedDemo ? onResetDemo : undefined}
           onExitDemo={onLogout}
           demoBusy={demoBusy}
           demoNotice={demoNotice}
@@ -491,7 +506,7 @@ export function EmployerPortal({
         {/* Desktop Sidebar */}
         <aside className="hidden w-64 shrink-0 flex-col justify-between border-r border-[#DFE5EB] bg-white p-5 lg:sticky lg:top-0 lg:flex lg:h-screen lg:overflow-y-auto">
           <div className="space-y-6">
-            <SaharaBrandMark
+            <SaharaBrandMark variant="dark"
               locale={locale}
               showSubtitle
               onClick={() => setActiveTab('overview')}
@@ -610,6 +625,8 @@ export function EmployerPortal({
               <LoadingPanel label={ep.loadingLabel} locale={locale} />
             ) : (
               <div key={activeTab} className="sahara-page-enter">
+                <Notice desk={desk}/>
+                {activeTab==='recruitment'&&<Recruitment desk={desk} company={company?.name||''}/>}
                 {/* TAB 1: OVERVIEW */}
                 {activeTab === 'overview' && (
                   <div className="space-y-8">
@@ -651,6 +668,7 @@ export function EmployerPortal({
                       </div>
                     </div>
 
+                    <Summary desk={desk} open={()=>setActiveTab('recruitment')}/>
                     {showEmployerGuide && (
                       <section className="rounded-2xl border border-[#BEECE8] bg-[#E6F7F5]/80 p-4 sm:p-5">
                         <div className="flex items-center justify-between gap-2">
@@ -829,6 +847,7 @@ export function EmployerPortal({
                             </div>
 
                             <ReferralTimeline status={ref.status} locale={locale} />
+                            <ReferralPanel desk={desk} r={ref}/>
 
                             <div
                               data-tour={refIdx === 0 ? 'emp-recruitment-status' : undefined}
@@ -839,7 +858,7 @@ export function EmployerPortal({
                                   htmlFor={`emp-note-${ref.id}`}
                                   className="block text-xs font-semibold text-[#102536]"
                                 >
-                                  {ep.recruitmentNoteLabel}
+                                  {ep.recruitmentNoteLabel} · {desk.l('Visible to candidate','Dilihat calon')}
                                 </label>
                                 <input
                                   id={`emp-note-${ref.id}`}
@@ -933,12 +952,48 @@ export function EmployerPortal({
                       <p className="mt-1 text-sm text-[#607080]">{ep.requestsSubtitle}</p>
                     </div>
 
+                    {/* Submitted Requests List */}
+                    <section className="space-y-3">
+                      <h2 className="text-lg font-bold text-[#102536]">
+                        {interpolate(ep.submittedRequestsTitle, { count: demands.length })}
+                      </h2>
+                      {demands.map((d) => (
+                        <div
+                          key={d.id}
+                          className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-5 space-y-2"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <h3 className="text-base font-bold text-[#102536]">
+                              {d.job_title} ({interpolate(ep.neededCount, { count: d.headcount })})
+                            </h3>
+                            <span className="text-sm font-semibold text-[#008278]">
+                              {interpolate(ep.statusPrefix, {
+                                status: getDemandStatusLabel(d.status, locale),
+                              })}
+                            </span>
+                          </div>
+                          <p className="text-xs text-[#607080]">
+                            {interpolate(ep.requestMeta, {
+                              intake: d.expected_intake_date,
+                              qual: getQualificationLabel(d.required_qualification, locale),
+                              date: formatLocalizedDate(d.created_at, locale),
+                            })}
+                          </p>
+                          <RequestDetail desk={desk} d={d}/>
+                          <p className="text-xs text-[#607080]">{ep.requestReviewNote}</p>
+                        </div>
+                      ))}
+                    </section>
                     <form
                       data-tour="emp-hiring-requests"
                       onSubmit={handleSubmitDemand}
                       noValidate
                       className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-5"
                     >
+                      {desk.data?.enabled&&<div className="hire hire-grid">
+                        <Select label={desk.l('Opportunity type','Jenis peluang')} locale={locale} options={opportunities} value={opportunity} change={setOpportunity}/>
+                        <label>{desk.l('Workplace location','Lokasi kerja')}<input maxLength={140} value={location} onChange={e=>setLocation(e.target.value)}/></label>
+                      </div>}
                       <div className="grid gap-4 sm:grid-cols-2">
                         <div>
                           <label htmlFor="req-title" className="block text-sm font-semibold">
@@ -1185,37 +1240,7 @@ export function EmployerPortal({
                       </button>
                     </form>
 
-                    {/* Submitted Requests List */}
-                    <section className="space-y-3">
-                      <h2 className="text-lg font-bold text-[#102536]">
-                        {interpolate(ep.submittedRequestsTitle, { count: demands.length })}
-                      </h2>
-                      {demands.map((d) => (
-                        <div
-                          key={d.id}
-                          className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-5 space-y-2"
-                        >
-                          <div className="flex flex-wrap items-center justify-between gap-2">
-                            <h3 className="text-base font-bold text-[#102536]">
-                              {d.job_title} ({interpolate(ep.neededCount, { count: d.headcount })})
-                            </h3>
-                            <span className="text-sm font-semibold text-[#008278]">
-                              {interpolate(ep.statusPrefix, {
-                                status: getDemandStatusLabel(d.status, locale),
-                              })}
-                            </span>
-                          </div>
-                          <p className="text-xs text-[#607080]">
-                            {interpolate(ep.requestMeta, {
-                              intake: d.expected_intake_date,
-                              qual: getQualificationLabel(d.required_qualification, locale),
-                              date: formatLocalizedDate(d.created_at, locale),
-                            })}
-                          </p>
-                          <p className="text-xs text-[#607080]">{ep.requestReviewNote}</p>
-                        </div>
-                      ))}
-                    </section>
+
                   </div>
                 )}
 
@@ -1416,6 +1441,7 @@ export function EmployerPortal({
             </div>
 
             <div className="space-y-1.5">
+              {desk.data?.enabled&&<button className="flex w-full min-h-12 items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold" onClick={()=>{setActiveTab('phase2');setMobileMoreOpen(false)}}><FlaskConical size={18}/>{t.employerNav.phase2}</button>}
               <button
                 type="button"
                 onClick={() => {

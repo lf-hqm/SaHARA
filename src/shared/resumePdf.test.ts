@@ -1,9 +1,5 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs';
-import os from 'node:os';
-import path from 'node:path';
-import { execFileSync } from 'node:child_process';
 import React from 'react';
 import { renderToBuffer } from '@react-pdf/renderer';
 import {
@@ -232,19 +228,21 @@ function extractPdfMediaBoxes(pdfBuffer: Buffer): Array<{ width: number; height:
   }));
 }
 
-function extractTextWithGhostscript(pdfBuffer: Buffer): string {
-  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'sahara-pdf-test-'));
-  const pdfPath = path.join(tmpDir, 'sample.pdf');
+async function extractPdfText(buffer: Buffer): Promise<string> {
+  // Use the same pinned reader on Windows, macOS and Linux. Inspect actual PDF text objects.
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
+  const task = getDocument({ data: new Uint8Array(buffer) });
   try {
-    fs.writeFileSync(pdfPath, pdfBuffer);
-    const out = execFileSync(
-      'gs',
-      ['-q', '-dNOPAUSE', '-dBATCH', '-sDEVICE=txtwrite', '-sOutputFile=-', pdfPath],
-      { encoding: 'utf8', maxBuffer: 10 * 1024 * 1024 }
-    );
-    return out;
+    const pdf = await task.promise;
+    const pages: string[] = [];
+    for (let i = 1; i <= pdf.numPages; i++) {
+      const page = await pdf.getPage(i);
+      const { items } = await page.getTextContent();
+      pages.push(items.map(item => 'str' in item ? item.str + (item.hasEOL ? '\n' : '') : '').join(''));
+    }
+    return pages.join('\n');
   } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
+    await task.destroy();
   }
 }
 
@@ -671,7 +669,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
     assert.ok(Math.abs(boxes[0].width - 595.28) < 0.5);
     assert.ok(Math.abs(boxes[0].height - 841.89) < 0.5);
 
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     assert.ok(text.includes('Nur Aisyah'));
     assert.ok(text.includes('C++') && text.includes('C#') && text.includes('.NET'));
     assert.ok(text.includes('Node.js') && text.includes('MATLAB') && text.includes('AutoCAD'));
@@ -698,7 +696,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
     assert.ok(boxes.length >= 1);
     assert.ok(Math.abs(boxes[0].width - 612) < 0.5);
     assert.ok(Math.abs(boxes[0].height - 792) < 0.5);
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     assert.ok(text.toUpperCase().includes('EDUCATION'));
     assert.ok(text.includes('Borneo Grid Labs Sdn Bhd'));
   });
@@ -715,7 +713,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
     });
     const pdfBuf = await renderModelToBuffer(model);
     assert.ok(pdfBuf.subarray(0, 5).toString('ascii') === '%PDF-');
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     const upper = text.toUpperCase();
     assert.ok(upper.includes('SKILLS') && upper.includes('LANGUAGES') && upper.includes('PROJECTS'));
   });
@@ -731,7 +729,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
       referenceDisplayState: 'upon_request',
     });
     const pdfBuf = await renderModelToBuffer(model);
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     const upper = text.toUpperCase();
     assert.ok(upper.includes('RINGKASAN PROFESIONAL'));
     assert.ok(upper.includes('PENGALAMAN KERJA'));
@@ -754,7 +752,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
     const boxes = extractPdfMediaBoxes(pdfBuf);
     assert.ok(Math.abs(boxes[0].width - 612) < 0.5);
     assert.ok(Math.abs(boxes[0].height - 792) < 0.5);
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     assert.ok(text.toUpperCase().includes('EXECUTIVE SUMMARY'));
   });
 
@@ -771,7 +769,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
     });
     const pdfBuf = await renderModelToBuffer(model);
     assert.ok(pdfBuf.subarray(0, 5).toString('ascii') === '%PDF-');
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     const upper = text.toUpperCase();
     assert.ok(upper.includes('SELECTED PROJECTS'));
     assert.ok(upper.includes('PORTFOLIO & LINKS'));
@@ -785,7 +783,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
       referenceDisplayState: 'upon_request',
     });
     const pdfBuf = await renderModelToBuffer(model);
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     assert.ok(text.includes('Expected Graduation: Jul 2027'));
     assert.ok(text.includes('Embedded C++ Systems'));
     assert.ok(text.toUpperCase().includes('ACADEMIC & PRACTICAL PROJECTS'));
@@ -799,7 +797,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
       referenceDisplayState: 'upon_request',
     });
     const pdfBuf = await renderModelToBuffer(model);
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     assert.ok(text.toUpperCase().includes('TECHNICAL & PRACTICAL SKILLS'));
     assert.ok(text.includes('C++') && text.includes('.NET') && text.includes('AutoCAD'));
     assert.ok(text.includes('沙巴大学'));
@@ -838,7 +836,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
       referenceDisplayState: 'hidden',
     });
     const pdfBuf = await renderModelToBuffer(model);
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     assert.equal(text.includes('Smart Solar Inverter Fault Alert Platform'), false);
     assert.equal(text.includes('AWS Cloud Practitioner Essentials'), false);
     assert.equal(text.includes('Sabah Campus Engineering Hackathon'), false);
@@ -857,7 +855,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
       },
       referenceDisplayState: 'upon_request',
     });
-    const enText = extractTextWithGhostscript(await renderModelToBuffer(enModel));
+    const enText = await extractPdfText(await renderModelToBuffer(enModel));
     assert.ok(enText.includes('Created with SaHARA'));
 
     const bmModel = prepareResumePdfDocumentModel({
@@ -869,7 +867,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
       },
       referenceDisplayState: 'upon_request',
     });
-    const bmText = extractTextWithGhostscript(await renderModelToBuffer(bmModel));
+    const bmText = await extractPdfText(await renderModelToBuffer(bmModel));
     assert.ok(bmText.includes('Dihasilkan dengan SaHARA'));
   });
 
@@ -884,7 +882,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
       printableReferences: verifiedRefs,
     });
     const pdfBuf = await renderModelToBuffer(model);
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     assert.ok(text.includes('Dr. Faridah Binti Kassim'));
     assert.ok(text.includes('faridah.fictional@example.test'));
     assert.ok(text.includes('+60 88-555 0144'));
@@ -927,7 +925,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
     const boxes = extractPdfMediaBoxes(pdfBuf);
     assert.ok(boxes.length >= 2, `Expected multi-page PDF (>= 2 pages), got ${boxes.length}`);
 
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     assert.ok(text.includes('Sabah Engineering Systems Unit 1'));
     assert.ok(text.includes('Sabah Engineering Systems Unit 8'));
     assert.ok(text.includes('FIRST_BULLET_MARKER_1'));
@@ -970,7 +968,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
 
     const pdfBuf = await renderModelToBuffer(model);
     assert.ok(pdfBuf.subarray(0, 5).toString('ascii') === '%PDF-');
-    const text = extractTextWithGhostscript(pdfBuf);
+    const text = await extractPdfText(pdfBuf);
     assert.ok(text.includes('Hafiz Bin Ismail'));
     assert.ok(text.includes('Politeknik Kota Kinabalu'));
     assert.ok(text.includes('0.00 / 4.00'));
@@ -1150,7 +1148,7 @@ describe('Step 5G — G–H. Real PDF Binary Generation across all 8 templates &
         boxes.length >= 2,
         `Oversized ${templateId} PDF should flow across >= 2 pages, got ${boxes.length}`
       );
-      const text = extractTextWithGhostscript(pdfBuf).replace(/\s+/g, ' ');
+      const text = (await extractPdfText(pdfBuf)).replace(/\s+/g, ' ');
       for (const marker of [
         'Muhammad Iskandar Zulkarnain',
         'LONG_SUMMARY_START',

@@ -71,7 +71,7 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
+export async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'X-Requested-With': 'XMLHttpRequest',
     ...(init.body ? { 'Content-Type': 'application/json' } : {}),
@@ -385,6 +385,7 @@ export const api = {
   },
 
   async createReferral(payload: {
+    demand_id?: string;
     graduate_id: string;
     company_id: string;
     recommended_position: string;
@@ -418,6 +419,8 @@ export const api = {
   },
 
   async createDemand(payload: {
+    opportunity_type?: string;
+    workplace_location?: string;
     job_title: string;
     headcount: number;
     required_qualification: string;

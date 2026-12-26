@@ -492,7 +492,7 @@ function getMemoryStore(): InMemoryStore {
   return memoryStore;
 }
 
-function resolveActiveStorageMode():
+export function resolveActiveStorageMode():
   | { mode: 'memory'; store: InMemoryStore }
   | { mode: 'supabase'; config: SupabaseResolvedConfig } {
   const activeWorkspaceId = demoWorkspaceContext.getStore();
@@ -606,7 +606,7 @@ async function parseErrorPayload(response: Response): Promise<PostgrestErrorPayl
   }
 }
 
-async function supabaseFetch<T>(
+export async function supabaseFetch<T>(
   pathOrTable: string,
   options: {
     method?: 'GET' | 'POST' | 'PATCH' | 'DELETE';
@@ -980,6 +980,14 @@ export const REFERRAL_COLUMNS =
 
 export const EMPLOYER_DEMAND_COLUMNS =
   'id,company_id,company_name,job_title,headcount,required_qualification,technical_skills,expected_intake_date,salary_range,language_requirements,additional_notes,status,created_at';
+
+function referralColumns(): string {
+  return REFERRAL_COLUMNS + (process.env.SAHARA_RECRUITMENT === '1' ? ',demand_id' : '');
+}
+
+function demandColumns(): string {
+  return EMPLOYER_DEMAND_COLUMNS + (process.env.SAHARA_RECRUITMENT === '1' ? ',opportunity_type,workplace_location' : '');
+}
 
 export const GRADUATE_PRIVATE_PROFILE_COLUMNS =
   'graduate_id,user_id,professional_references,profile_photo_path,resume_preferences,updated_at';
@@ -1878,7 +1886,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       return await supabaseFetch<Referral[]>('referrals', {
-        query: `select=${REFERRAL_COLUMNS}&order=referred_at.desc`,
+        query: `select=${referralColumns()}&order=referred_at.desc`,
       });
     }
     return [...active.store.referrals].sort((a, b) =>
@@ -1890,7 +1898,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Referral[]>('referrals', {
-        query: `id=eq.${encodeURIComponent(id)}&select=${REFERRAL_COLUMNS}&limit=1`,
+        query: `id=eq.${encodeURIComponent(id)}&select=${referralColumns()}&limit=1`,
       });
       return rows[0] || null;
     }
@@ -1902,6 +1910,7 @@ export const db = {
     if (active.mode === 'supabase') {
       const dbRef = {
         id: referral.id,
+        ...(referral.demand_id ? { demand_id: referral.demand_id } : {}),
         graduate_id: referral.graduate_id,
         company_id: referral.company_id,
         recommended_position: referral.recommended_position,
@@ -1914,11 +1923,15 @@ export const db = {
       };
       const rows = await supabaseFetch<Referral[]>('referrals', {
         method: 'POST',
-        query: `select=${REFERRAL_COLUMNS}`,
+        query: `select=${referralColumns()}`,
         body: dbRef,
         prefer: 'return=representation',
       });
       return rows[0] || referral;
+    }
+    if (active.store.referrals.some(r => r.graduate_id === referral.graduate_id && r.company_id === referral.company_id &&
+      r.recommended_position.trim().toLowerCase() === referral.recommended_position.trim().toLowerCase())) {
+      throw new DuplicateRecordError('Duplicate referral');
     }
     active.store.referrals.unshift(referral);
     return referral;
@@ -1929,7 +1942,7 @@ export const db = {
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<Referral[]>('referrals', {
         method: 'PATCH',
-        query: `id=eq.${encodeURIComponent(id)}&select=${REFERRAL_COLUMNS}`,
+        query: `id=eq.${encodeURIComponent(id)}&select=${referralColumns()}`,
         body: patch,
         prefer: 'return=representation',
       });
@@ -1946,7 +1959,7 @@ export const db = {
     const active = resolveActiveStorageMode();
     if (active.mode === 'supabase') {
       return await supabaseFetch<EmployerDemand[]>('employer_demands', {
-        query: `select=${EMPLOYER_DEMAND_COLUMNS}&order=created_at.desc`,
+        query: `select=${demandColumns()}&order=created_at.desc`,
       });
     }
     return [...active.store.demands].sort((a, b) =>
@@ -1959,7 +1972,7 @@ export const db = {
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<EmployerDemand[]>('employer_demands', {
         method: 'POST',
-        query: `select=${EMPLOYER_DEMAND_COLUMNS}`,
+        query: `select=${demandColumns()}`,
         body: demand,
         prefer: 'return=representation',
       });
@@ -1974,7 +1987,7 @@ export const db = {
     if (active.mode === 'supabase') {
       const rows = await supabaseFetch<EmployerDemand[]>('employer_demands', {
         method: 'PATCH',
-        query: `id=eq.${encodeURIComponent(id)}&select=${EMPLOYER_DEMAND_COLUMNS}`,
+        query: `id=eq.${encodeURIComponent(id)}&select=${demandColumns()}`,
         body: patch,
         prefer: 'return=representation',
       });
