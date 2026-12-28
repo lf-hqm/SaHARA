@@ -66,6 +66,8 @@ export interface ResumeSaveOutcome {
     | 'load_error'
     | 'loading'
     | 'session_invalidated';
+  message?: string;
+  expired?: boolean;
 }
 
 export interface ResumeBuilderHandle {
@@ -623,21 +625,27 @@ export function ResumeBuilder({
           return { canNavigate: false, reason: 'future_version' };
         }
         // Concurrent update conflict: preserve unsaved draft and require safe reload before saving
+        const conflictMsg = localizeErrorMessage(err.message, localeRef.current);
         saveStateRef.current = 'conflict';
         setSaveState('conflict');
-        setSaveError(localizeErrorMessage(err.message, localeRef.current));
+        setSaveError(conflictMsg);
         setSaveErrorField(undefined);
-        return { canNavigate: false, reason: 'conflict' };
+        return { canNavigate: false, reason: 'conflict', message: conflictMsg };
       }
-      saveStateRef.current = 'error';
-      setSaveState('error');
-      setSaveError(
+      const errMsg =
         err instanceof ApiError
           ? localizeErrorMessage(err.message, localeRef.current)
-          : TRANSLATIONS[localeRef.current].resumeBuilder.statusSaveFailed
-      );
+          : TRANSLATIONS[localeRef.current].resumeBuilder.statusSaveFailed;
+      saveStateRef.current = 'error';
+      setSaveState('error');
+      setSaveError(errMsg);
       setSaveErrorField(err instanceof ApiError ? err.field : undefined);
-      return { canNavigate: false, reason: 'save_failed' };
+      return {
+        canNavigate: false,
+        reason: 'save_failed',
+        message: errMsg,
+        expired: err instanceof ApiError && err.status === 401,
+      };
     } finally {
       if (activeSessionRef.current === expectedSession) {
         saveInFlightRef.current = false;

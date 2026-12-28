@@ -4,7 +4,7 @@ import { Recruitment } from './recruitment/Recruitment';
 import { ReferralPanel } from './recruitment/Review';
 import { RequestDetail } from './recruitment/Officer';
 import { opportunities } from '../shared/recruitment';
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
   Briefcase,
@@ -170,6 +170,7 @@ export function EmployerPortal({
     Partial<Record<EmployerDemandFieldKey, boolean>>
   >({});
   const [submittingReq, setSubmittingReq] = useState(false);
+  const submittingReqRef = useRef(false);
 
   // Phase 2 Preview filters
   const [p2Skill, setP2Skill] = useState('');
@@ -346,6 +347,7 @@ export function EmployerPortal({
 
   const handleSubmitDemand = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (submittingReqRef.current) return;
     setError('');
     setBanner('');
 
@@ -368,6 +370,7 @@ export function EmployerPortal({
     }
 
     setReqFieldErrors({});
+    submittingReqRef.current = true;
     setSubmittingReq(true);
     try {
       await api.createDemand({
@@ -400,6 +403,7 @@ export function EmployerPortal({
         err instanceof ApiError ? localizeErrorMessage(err.message, locale) : ep.requestSendErr
       );
     } finally {
+      submittingReqRef.current = false;
       setSubmittingReq(false);
     }
   };
@@ -851,8 +855,10 @@ export function EmployerPortal({
 
                             <div
                               data-tour={refIdx === 0 ? 'emp-recruitment-status' : undefined}
-                              className="grid gap-3 border-t border-slate-100 pt-4 sm:grid-cols-12 sm:items-end"
+                              className="space-y-2 border-t border-slate-100 pt-4"
                             >
+                              <p className="text-xs text-[#607080]">{ep.saveModeHint}</p>
+                              <div className="grid gap-3 sm:grid-cols-12 sm:items-end">
                               <div className="sm:col-span-6">
                                 <label
                                   htmlFor={`emp-note-${ref.id}`}
@@ -896,6 +902,12 @@ export function EmployerPortal({
                                   id={`emp-note-error-${ref.id}`}
                                   message={noteFieldErrors[ref.id] ? w.errMyKad : undefined}
                                 />
+                                {!noteFieldErrors[ref.id] &&
+                                  (noteDrafts[ref.id] || '') !== (ref.employer_notes || '') && (
+                                    <p className="mt-1 text-xs font-medium text-[#9A5B13]">
+                                      {ep.noteUnsavedHint}
+                                    </p>
+                                  )}
                               </div>
 
                               <div className="sm:col-span-4">
@@ -934,6 +946,7 @@ export function EmployerPortal({
                                 >
                                   {updatingRefId === ref.id ? ep.savingNote : ep.saveNoteBtn}
                                 </button>
+                              </div>
                               </div>
                             </div>
                           </article>
@@ -1288,10 +1301,7 @@ export function EmployerPortal({
                               {g.expected_salary_rm ? `RM ${g.expected_salary_rm}` : ep.p2NotStated}
                             </p>
                             <p className="rounded-lg bg-[#F5F7FA] px-3 py-2 text-xs text-[#607080] break-words">
-                              {interpolate(ep.p2ContactHidden, {
-                                email: g.email,
-                                phone: g.phone,
-                              })}
+                              {ep.p2ContactHidden}
                             </p>
                           </article>
                         ))}

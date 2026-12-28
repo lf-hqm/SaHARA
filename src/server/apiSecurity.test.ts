@@ -671,8 +671,10 @@ test('6. Employer isolation and revoked-company access restrictions', async () =
   assert.ok(preview.json.graduates.length >= 1);
   for (const grad of preview.json.graduates) {
     assert.equal(grad.employer_preview_consent, true);
-    assert.ok(grad.email.includes('***@'), 'Email must be masked in employer preview');
-    assert.ok(grad.phone.includes('***'), 'Phone must be masked in employer preview');
+    assert.match(grad.full_name, /^Candidate #[0-9A-F]{6}$/);
+    assert.match(grad.id, /^preview-[0-9a-f]{16}$/);
+    assert.equal(grad.email, '', 'Email must be blank in employer preview');
+    assert.equal(grad.phone, '', 'Phone must be blank in employer preview');
     assert.equal(grad.portfolio_url, '');
   }
   assert.ok(!preview.json.graduates.some((g: any) => g.id === 'grad-ivan'));
@@ -2657,10 +2659,11 @@ test('17. Step 5C.1 (Category B): Employer privacy, direct-ID bypass prevention,
     assert.equal(empAGrads.status, 200);
     assert.equal(empAGrads.json.graduates.length, 1);
     const preview = empAGrads.json.graduates[0];
-    assert.equal(preview.id, 'grad-preview');
+    assert.match(preview.id, /^preview-[0-9a-f]{16}$/);
+    assert.match(preview.full_name, /^Candidate #[0-9A-F]{6}$/);
     assert.equal(preview.is_masked_preview, true);
-    assert.equal(preview.email.includes('***@'), true);
-    assert.equal(preview.phone.includes('***'), true);
+    assert.equal(preview.email, '');
+    assert.equal(preview.phone, '');
     assert.equal(preview.portfolio_url, '');
     const previewJson = JSON.stringify(preview);
     for (const leaked of [
@@ -3647,11 +3650,13 @@ test('21. Step 5C.1a (SEC-5C-004): Consistent 4-combination consent matrix and c
     // 1. Unreferred discovery (GET /api/graduates): ONLY (true, true) is visible
     const listRes = await apiRequest('/api/graduates', { token: empToken });
     assert.equal(listRes.status, 200);
-    assert.deepEqual(
-      listRes.json.graduates.map((g: any) => g.id),
-      ['grad-tt'],
+    assert.equal(
+      listRes.json.graduates.length,
+      1,
       'Only account_consent=true AND employer_preview_consent=true may appear in masked discovery'
     );
+    assert.match(listRes.json.graduates[0].id, /^preview-[0-9a-f]{16}$/);
+    assert.match(listRes.json.graduates[0].full_name, /^Candidate #[0-9A-F]{6}$/);
 
     // 2. Direct detail (GET /api/graduates/:id) without referral: ONLY (true, true) returns 200 masked; all other 3 combos return 403
     const ttDetail = await apiRequest('/api/graduates/grad-tt', { token: empToken });
@@ -6217,6 +6222,408 @@ test('35. Step 5H (QA-5H-005 & QA-5H-007): Mandatory concurrency baseline enforc
     resetAllRateLimits();
   }
 });
+
+test('Task 2 Regression: Employer Talent Search masked preview returns opaque alias/ID with zero name, contact-fragment, or readable-ID leakage across all access states', async () => {
+  clearAllDemoWorkspaces();
+  resetAllRateLimits();
+
+  const mock = await startMockPostgrestServer();
+  const prevUrl = process.env.SUPABASE_URL;
+  const prevSecret = process.env.SUPABASE_SECRET_KEY;
+  const prevLegacy = process.env.SUPABASE_SERVICE_ROLE_KEY;
+  const now = new Date().toISOString();
+
+  try {
+    process.env.SUPABASE_URL = mock.url;
+    process.env.SUPABASE_SECRET_KEY = 'sb_secret_task2_privacy_test';
+    delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    const hash = hashPassword('PrivacyTest2026!');
+
+    // Companies: Verified A, Verified B, Revoked C
+    mock.state.tables.companies.push(
+      {
+        id: 'comp-priv-a',
+        name: 'Partner Alpha Sdn Bhd',
+        industry_sector: 'Engineering',
+        location: 'Kota Kinabalu',
+        contact_person: 'HR Alpha',
+        contact_email: 'hr@alpha.example.invalid',
+        contact_phone: '+60 88-111222',
+        verification_status: 'verified',
+        loi_reference: 'UMS-CEDEC-LOI-2026-901',
+        background_checked: true,
+        safety_scope_notes: 'Verified partner',
+        reviewed_by: 'CEDeC Officer',
+        reviewed_at: now,
+        revocation_reason: '',
+        created_at: now,
+      },
+      {
+        id: 'comp-priv-b',
+        name: 'Partner Beta Sdn Bhd',
+        industry_sector: 'Manufacturing',
+        location: 'Sandakan',
+        contact_person: 'HR Beta',
+        contact_email: 'hr@beta.example.invalid',
+        contact_phone: '+60 89-222333',
+        verification_status: 'verified',
+        loi_reference: 'UMS-CEDEC-LOI-2026-902',
+        background_checked: true,
+        safety_scope_notes: 'Verified partner B',
+        reviewed_by: 'CEDeC Officer',
+        reviewed_at: now,
+        revocation_reason: '',
+        created_at: now,
+      },
+      {
+        id: 'comp-priv-revoked',
+        name: 'Revoked Partner Sdn Bhd',
+        industry_sector: 'Logistics',
+        location: 'Tawau',
+        contact_person: 'HR Revoked',
+        contact_email: 'hr@revoked.example.invalid',
+        contact_phone: '+60 89-333444',
+        verification_status: 'revoked',
+        loi_reference: 'UMS-CEDEC-LOI-2026-903',
+        background_checked: true,
+        safety_scope_notes: '',
+        reviewed_by: 'CEDeC Officer',
+        reviewed_at: now,
+        revocation_reason: 'LOI expired',
+        created_at: now,
+      }
+    );
+
+    mock.state.tables.users.push(
+      { id: 'u-emp-a', email: 'hr@alpha.example.invalid', password_hash: hash, full_name: 'HR Alpha', role: 'employer', company_id: 'comp-priv-a', pdpa_consent: true, pdpa_consent_at: now, created_at: now },
+      { id: 'u-emp-b', email: 'hr@beta.example.invalid', password_hash: hash, full_name: 'HR Beta', role: 'employer', company_id: 'comp-priv-b', pdpa_consent: true, pdpa_consent_at: now, created_at: now },
+      { id: 'u-emp-rev', email: 'hr@revoked.example.invalid', password_hash: hash, full_name: 'HR Revoked', role: 'employer', company_id: 'comp-priv-revoked', pdpa_consent: true, pdpa_consent_at: now, created_at: now },
+      { id: 'u-cedec-priv', email: 'officer@cedec.example.invalid', password_hash: hash, full_name: 'Officer Privacy', role: 'cedec_admin', company_id: null, pdpa_consent: true, pdpa_consent_at: now, created_at: now },
+      { id: 'u-grad-unref', email: 'zafirah.khalid@student.example.invalid', password_hash: hash, full_name: 'Zafirah Binti Khalid', role: 'graduate', company_id: null, pdpa_consent: true, pdpa_consent_at: now, created_at: now },
+      { id: 'u-grad-optout', email: 'hafiz.osman@student.example.invalid', password_hash: hash, full_name: 'Hafiz Bin Osman', role: 'graduate', company_id: null, pdpa_consent: true, pdpa_consent_at: now, created_at: now },
+      { id: 'u-grad-ref', email: 'nadia.wong@student.example.invalid', password_hash: hash, full_name: 'Nadia Wong Mei', role: 'graduate', company_id: null, pdpa_consent: true, pdpa_consent_at: now, created_at: now }
+    );
+
+    // Readable seed-like IDs + self-identifying fragments in free-text fields
+    mock.state.tables.graduate_profiles.push(
+      {
+        id: 'grad-zafirah',
+        user_id: 'u-grad-unref',
+        full_name: 'Zafirah Binti Khalid',
+        email: 'zafirah.khalid@student.example.invalid',
+        phone: '+60 13-774 9912',
+        institution: 'Universiti Malaysia Sabah (UMS)',
+        faculty: 'Faculty of Engineering',
+        qualification_level: 'Degree',
+        programme: 'Software Engineering',
+        graduation_year: 2026,
+        transcript_status: 'Available',
+        technical_skills: ['Python', 'SQL', 'Contact @zafirah_dev'],
+        practical_skills: ['Solar PV'],
+        soft_skills: ['Teamwork'],
+        fyp_title: 'Microgrid Controller by Zafirah Binti Khalid (https://zafirah-portfolio.example.invalid)',
+        fyp_summary: 'Reach zafirah.khalid@student.example.invalid',
+        fyp_not_applicable: false,
+        internship_org: 'Sabah Tech Lab',
+        internship_role: 'Intern',
+        internship_summary: 'Built dashboard',
+        internship_not_applicable: false,
+        certifications: ['AWS Cloud Practitioner'],
+        employment_status: 'Looking for STEM/TVET Job',
+        employment_status_updated_at: now,
+        preferred_field: 'Embedded Systems',
+        preferred_location: 'Kota Kinabalu',
+        availability: 'Immediately',
+        experience_years: 'Fresh Graduate',
+        expected_salary_rm: 3200,
+        languages: ['English', 'Bahasa Melayu'],
+        portfolio_url: 'https://zafirah.example.invalid',
+        career_summary: 'Call +60 13-774 9912',
+        account_consent: true,
+        employer_preview_consent: true,
+        completion_score: 95,
+        updated_at: now,
+      },
+      {
+        id: 'grad-hafiz',
+        user_id: 'u-grad-optout',
+        full_name: 'Hafiz Bin Osman',
+        email: 'hafiz.osman@student.example.invalid',
+        phone: '+60 14-882 3301',
+        institution: 'Politeknik Kota Kinabalu',
+        faculty: 'Electrical Engineering',
+        qualification_level: 'Diploma',
+        programme: 'Electrical Engineering',
+        graduation_year: 2025,
+        transcript_status: 'Available',
+        technical_skills: ['PLC'],
+        practical_skills: ['Wiring'],
+        soft_skills: ['Communication'],
+        fyp_title: 'Smart Meter',
+        fyp_summary: '',
+        fyp_not_applicable: false,
+        internship_org: '',
+        internship_role: '',
+        internship_summary: '',
+        internship_not_applicable: true,
+        certifications: [],
+        employment_status: 'Looking for STEM/TVET Job',
+        employment_status_updated_at: now,
+        preferred_field: 'Automation',
+        preferred_location: 'Sandakan',
+        availability: 'Immediately',
+        experience_years: 'Fresh Graduate',
+        expected_salary_rm: 2600,
+        languages: ['Bahasa Melayu'],
+        portfolio_url: '',
+        career_summary: '',
+        account_consent: true,
+        employer_preview_consent: false,
+        completion_score: 85,
+        updated_at: now,
+      },
+      {
+        id: 'grad-nadia',
+        user_id: 'u-grad-ref',
+        full_name: 'Nadia Wong Mei',
+        email: 'nadia.wong@student.example.invalid',
+        phone: '+60 19-661 4450',
+        institution: 'Universiti Malaysia Sabah (UMS)',
+        faculty: 'Faculty of Computing',
+        qualification_level: 'Degree',
+        programme: 'Data Science',
+        graduation_year: 2026,
+        transcript_status: 'Available',
+        technical_skills: ['Python', 'Machine Learning'],
+        practical_skills: ['Data Visualisation'],
+        soft_skills: ['Analysis'],
+        fyp_title: 'Aquaculture Telemetry by Nadia Wong',
+        fyp_summary: 'Internal summary',
+        fyp_not_applicable: false,
+        internship_org: 'Borneo Data',
+        internship_role: 'Analyst Intern',
+        internship_summary: '',
+        internship_not_applicable: false,
+        certifications: ['TensorFlow'],
+        employment_status: 'Looking for STEM/TVET Job',
+        employment_status_updated_at: now,
+        preferred_field: 'Data Analytics',
+        preferred_location: 'Kota Kinabalu',
+        availability: 'Immediately',
+        experience_years: 'Fresh Graduate',
+        expected_salary_rm: 3500,
+        languages: ['English', 'Mandarin'],
+        portfolio_url: 'https://nadia.example.invalid',
+        career_summary: '',
+        account_consent: true,
+        employer_preview_consent: true,
+        completion_score: 96,
+        updated_at: now,
+      }
+    );
+
+    // Private profile data that must NEVER leak
+    mock.state.tables.graduate_private_profiles.push({
+      graduate_id: 'grad-zafirah',
+      user_id: 'u-grad-unref',
+      professional_references: [
+        {
+          id: 'ref-secret-1',
+          name: 'Prof Secret Referee',
+          position: 'Dean',
+          organisation: 'UMS',
+          relationship: 'Supervisor',
+          email: 'referee@secret.example.invalid',
+          phone: '+60 88-999999',
+          consent_attested: true,
+          consent_attested_at: now,
+        },
+      ],
+      profile_photo_path: 'private-photos/u-grad-unref/portrait.webp',
+      resume_preferences: { schema_version: 1, template_id: 'executive', language: 'en' },
+      updated_at: now,
+    });
+
+    // Valid referral ONLY for Nadia -> Company A
+    mock.state.tables.referrals.push({
+      id: 'ref-priv-nadia-a',
+      graduate_id: 'grad-nadia',
+      company_id: 'comp-priv-a',
+      recommended_position: 'Junior Data Analyst',
+      status: 'Referred',
+      cedec_notes: 'Strong analytical background',
+      employer_notes: '',
+      referred_by: 'Officer Privacy',
+      referred_at: now,
+      updated_at: now,
+    });
+
+    const empAToken = (await apiRequest('/api/auth/login', { method: 'POST', body: { email: 'hr@alpha.example.invalid', password: 'PrivacyTest2026!' } })).json.token as string;
+    const empBToken = (await apiRequest('/api/auth/login', { method: 'POST', body: { email: 'hr@beta.example.invalid', password: 'PrivacyTest2026!' } })).json.token as string;
+    const empRevToken = (await apiRequest('/api/auth/login', { method: 'POST', body: { email: 'hr@revoked.example.invalid', password: 'PrivacyTest2026!' } })).json.token as string;
+    const cedecToken = (await apiRequest('/api/auth/login', { method: 'POST', body: { email: 'officer@cedec.example.invalid', password: 'PrivacyTest2026!' } })).json.token as string;
+    const gradToken = (await apiRequest('/api/auth/login', { method: 'POST', body: { email: 'zafirah.khalid@student.example.invalid', password: 'PrivacyTest2026!' } })).json.token as string;
+
+    // 1. Employer A Talent Search list: consented candidates appear ONLY with opaque alias + opaque ID (even Nadia who has a referral!)
+    const listA = await apiRequest('/api/graduates', { token: empAToken });
+    assert.equal(listA.status, 200);
+    assert.equal(listA.json.graduates.length, 2, 'Opted-out candidate must be excluded');
+    const listAJson = JSON.stringify(listA.json.graduates);
+    for (const forbidden of [
+      'Zafirah',
+      'Khalid',
+      'zafirah',
+      'grad-zafirah',
+      'Nadia',
+      'Wong',
+      'nadia',
+      'grad-nadia',
+      'Hafiz',
+      'Osman',
+      'grad-hafiz',
+      'student.example.invalid',
+      '***@',
+      '9912',
+      '4450',
+      '774',
+      '661',
+      'zafirah-portfolio',
+      'Prof Secret Referee',
+      'portrait.webp',
+      'resume_preferences',
+      'professional_references',
+    ]) {
+      assert.equal(listAJson.toLowerCase().includes(forbidden.toLowerCase()), false, `Masked list leaked forbidden fragment`);
+    }
+    for (const item of listA.json.graduates) {
+      assert.match(item.full_name, /^Candidate #[0-9A-F]{6}$/);
+      assert.match(item.id, /^preview-[0-9a-f]{16}$/);
+      assert.equal(item.email, '');
+      assert.equal(item.phone, '');
+      assert.equal(item.portfolio_url, '');
+      assert.equal(item.is_masked_preview, true);
+    }
+
+    // 2. Employer A direct detail for consented unreferred candidate: ALSO opaque alias + opaque ID
+    const detailUnref = await apiRequest('/api/graduates/grad-zafirah', { token: empAToken });
+    assert.equal(detailUnref.status, 200);
+    assert.match(detailUnref.json.profile.full_name, /^Candidate #[0-9A-F]{6}$/);
+    assert.match(detailUnref.json.profile.id, /^preview-[0-9a-f]{16}$/);
+    assert.equal(detailUnref.json.profile.email, '');
+    assert.equal(detailUnref.json.profile.phone, '');
+    assert.equal(JSON.stringify(detailUnref.json.profile).toLowerCase().includes('zafirah'), false);
+
+    // 3. Opted-out candidate: 403 on direct detail
+    const detailOptOut = await apiRequest('/api/graduates/grad-hafiz', { token: empAToken });
+    assert.equal(detailOptOut.status, 403);
+
+    // 4. Valid referral for Employer A: authorised referral detail & referrals list preserve full authorised access
+    const detailRefA = await apiRequest('/api/graduates/grad-nadia', { token: empAToken });
+    assert.equal(detailRefA.status, 200);
+    assert.equal(detailRefA.json.profile.is_masked_preview, false);
+    assert.equal(detailRefA.json.profile.full_name, 'Nadia Wong Mei');
+    assert.equal(detailRefA.json.profile.email, 'nadia.wong@student.example.invalid');
+
+    // 5. Different company (Employer B): Nadia is NOT referred to B, so B only sees masked opaque preview
+    const detailRefB = await apiRequest('/api/graduates/grad-nadia', { token: empBToken });
+    assert.equal(detailRefB.status, 200);
+    assert.equal(detailRefB.json.profile.is_masked_preview, true);
+    assert.match(detailRefB.json.profile.full_name, /^Candidate #[0-9A-F]{6}$/);
+    assert.equal(JSON.stringify(detailRefB.json.profile).toLowerCase().includes('nadia'), false);
+
+    // 6. Revoked employer: empty list and 403 on detail
+    assert.deepEqual((await apiRequest('/api/graduates', { token: empRevToken })).json.graduates, []);
+    assert.equal((await apiRequest('/api/graduates/grad-zafirah', { token: empRevToken })).status, 403);
+
+    // 7. Filters: searching real name returns 0 results (no name oracle); skill/language/salary filters work
+    assert.equal((await apiRequest('/api/graduates?q=Zafirah', { token: empAToken })).json.graduates.length, 0);
+    assert.equal((await apiRequest('/api/graduates?skill=Python', { token: empAToken })).json.graduates.length, 2);
+    assert.equal((await apiRequest('/api/graduates?language=Mandarin', { token: empAToken })).json.graduates.length, 1);
+    assert.equal((await apiRequest('/api/graduates?max_salary=3300', { token: empAToken })).json.graduates.length, 1);
+
+    // 8. Owner profile & CEDeC directory remain intact with real names and IDs
+    const ownList = await apiRequest('/api/graduates', { token: gradToken });
+    assert.equal(ownList.status, 200);
+    assert.equal(ownList.json.graduates[0].id, 'grad-zafirah');
+    assert.equal(ownList.json.graduates[0].full_name, 'Zafirah Binti Khalid');
+
+    const cedecList = await apiRequest('/api/graduates', { token: cedecToken });
+    assert.equal(cedecList.status, 200);
+    assert.equal(cedecList.json.graduates.length, 3);
+    assert.ok(cedecList.json.graduates.some((g: any) => g.full_name === 'Zafirah Binti Khalid'));
+  } finally {
+    if (prevUrl === undefined) delete process.env.SUPABASE_URL;
+    else process.env.SUPABASE_URL = prevUrl;
+    if (prevSecret === undefined) delete process.env.SUPABASE_SECRET_KEY;
+    else process.env.SUPABASE_SECRET_KEY = prevSecret;
+    if (prevLegacy === undefined) delete process.env.SUPABASE_SERVICE_ROLE_KEY;
+    else process.env.SUPABASE_SERVICE_ROLE_KEY = prevLegacy;
+    clearAllDemoWorkspaces();
+    resetAllRateLimits();
+    await mock.close();
+  }
+});
+
+test('Task 3 Regression: duplicate active employer hiring requests are blocked with 409', async () => {
+  const demoEmp = await apiRequest('/api/auth/demo', {
+    method: 'POST',
+    body: { role: 'employer' },
+  });
+  assert.equal(demoEmp.status, 200);
+  const empToken = demoEmp.json.token as string;
+
+  const payload = {
+    job_title: 'Solar QC Analyst',
+    headcount: 2,
+    required_qualification: 'Bachelor Degree or TVET Diploma',
+    technical_skills: ['SPC', 'Testing'],
+    expected_intake_date: '2099-08-15',
+    salary_range: 'RM 3,000',
+    language_requirements: 'English',
+    additional_notes: 'Lab shift',
+  };
+
+  const first = await apiRequest('/api/demands', {
+    method: 'POST',
+    token: empToken,
+    body: payload,
+  });
+  assert.equal(first.status, 201);
+  const demandId = first.json.demand.id as string;
+
+  const dup = await apiRequest('/api/demands', {
+    method: 'POST',
+    token: empToken,
+    body: { ...payload, job_title: '  solar qc analyst  ' },
+  });
+  assert.equal(dup.status, 409);
+  assert.equal(dup.json.code, 'duplicate');
+
+  // Mark Fulfilled as CEDeC in the same demo workspace, then re-submission succeeds
+  const demoCedec = await apiRequest('/api/auth/demo', {
+    method: 'POST',
+    token: empToken,
+    body: { role: 'cedec_admin' },
+  });
+  assert.equal(demoCedec.status, 200);
+  const cedecToken = demoCedec.json.token as string;
+
+  const fulfill = await apiRequest(`/api/demands/${demandId}`, {
+    method: 'PATCH',
+    token: cedecToken,
+    body: { status: 'Fulfilled' },
+  });
+  assert.equal(fulfill.status, 200);
+
+  const afterFulfill = await apiRequest('/api/demands', {
+    method: 'POST',
+    token: empToken,
+    body: payload,
+  });
+  assert.equal(afterFulfill.status, 201);
+});
+
 
 
 

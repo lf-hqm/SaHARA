@@ -12,6 +12,7 @@
  *   including the authenticated graduate owner.
  */
 
+import { createHmac, randomBytes } from 'node:crypto';
 import {
   maskGraduateForEmployerPreview,
   normalizeDisplayStringList,
@@ -504,17 +505,32 @@ export function serializeCedecGraduateProfile(row: GraduateProfile): GraduatePro
 // 3. Contract #3: Employer Masked Graduate Preview DTO
 // ---------------------------------------------------------------------------
 
+const EMPLOYER_PREVIEW_ALIAS_KEY = randomBytes(32);
+
+function buildOpaqueServerPreviewIdentity(
+  row: Pick<GraduateProfile, 'id' | 'user_id'>
+): { alias: string; opaqueId: string } {
+  const digest = createHmac('sha256', EMPLOYER_PREVIEW_ALIAS_KEY)
+    .update(`sahara:employer-preview:v1:${String(row.id || '')}:${String(row.user_id || '')}`)
+    .digest('hex');
+  return {
+    alias: `Candidate #${digest.slice(0, 6).toUpperCase()}`,
+    opaqueId: `preview-${digest.slice(6, 22)}`,
+  };
+}
+
 /**
  * Contract #3: Employer masked graduate preview DTO.
- * Delegates to explicit allowlist `maskGraduateForEmployerPreview` which returns null
- * unless BOTH `account_consent === true` AND `employer_preview_consent === true`, omits
- * sensitive/private/inactive-extended/unknown columns, masks email/phone, blanks
- * portfolio_url, validates enums, and scrubs free-text contact details.
+ * Delegates to explicit allowlist `maskGraduateForEmployerPreview` with server-keyed
+ * HMAC-SHA256 opaque alias and preview ID (never derived from names, emails, phones,
+ * or readable seed IDs), requires BOTH `account_consent === true` AND
+ * `employer_preview_consent === true`, blanks email/phone/portfolio_url, validates enums,
+ * and scrubs embedded contact details and candidate identity fragments across free text.
  */
 export function serializeEmployerMaskedPreview(
   row: GraduateProfile
 ): EmployerMaskedGraduatePreview | null {
-  return maskGraduateForEmployerPreview(row);
+  return maskGraduateForEmployerPreview(row, buildOpaqueServerPreviewIdentity(row));
 }
 
 // ---------------------------------------------------------------------------

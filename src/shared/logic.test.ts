@@ -179,9 +179,11 @@ test('maskGraduateForEmployerPreview respects opt-in consent and masks personal 
   const consented = makeSampleGraduate({ employer_preview_consent: true });
   const masked = maskGraduateForEmployerPreview(consented);
   assert.ok(masked);
-  assert.equal(masked?.email.includes('***@'), true);
-  assert.equal(masked?.phone.includes('***'), true);
-  assert.equal(masked?.portfolio_url, '');
+  assert.match(masked.full_name, /^Candidate #[0-9A-F]{6}$/);
+  assert.match(masked.id, /^preview-[0-9a-f]{16}$/);
+  assert.equal(masked.email, '');
+  assert.equal(masked.phone, '');
+  assert.equal(masked.portfolio_url, '');
 });
 
 test('CSV sanitizer neutralizes spreadsheet formulas and deduplicates graduate emails', () => {
@@ -963,9 +965,11 @@ test('Step 5C.1: maskGraduateForEmployerPreview enforces explicit allowlist, scr
   const masked = maskGraduateForEmployerPreview(dirtyRecord);
   assert.ok(masked);
   assert.equal(masked.is_masked_preview, true);
+  assert.match(masked.full_name, /^Candidate #[0-9A-F]{6}$/);
+  assert.match(masked.id, /^preview-[0-9a-f]{16}$/);
   assert.equal(masked.portfolio_url, '');
-  assert.equal(masked.email.includes('***@'), true);
-  assert.equal(masked.phone.includes('***'), true);
+  assert.equal(masked.email, '');
+  assert.equal(masked.phone, '');
 
   // Embedded contact info must be scrubbed from permitted free-text fields
   const serialized = JSON.stringify(masked);
@@ -1170,8 +1174,12 @@ test('Step 5C.1a (SEC-5C-001 & SEC-5C-004): maskGraduateForEmployerPreview sanit
   assert.equal('opportunity_preference' in (masked as unknown as Record<string, unknown>), false);
   assert.equal('headline' in (masked as unknown as Record<string, unknown>), false);
 
-  // Legitimate values remain readable
-  assert.equal(masked.full_name.includes('Aisyah Binti Rahman'), true);
+  // Candidate identity is replaced with opaque alias/ID; legitimate non-identifying fields remain readable
+  assert.match(masked.full_name, /^Candidate #[0-9A-F]{6}$/);
+  assert.match(masked.id, /^preview-[0-9a-f]{16}$/);
+  assert.equal(masked.full_name.toLowerCase().includes('aisyah'), false);
+  assert.equal(masked.email, '');
+  assert.equal(masked.phone, '');
   assert.equal(masked.preferred_location.includes('Kota Kinabalu'), true);
   assert.equal(masked.technical_skills.includes('Node.js'), true);
   assert.equal(masked.technical_skills.includes('ASP.NET'), true);

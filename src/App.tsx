@@ -1,8 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { api, type AuthResponse } from './lib/apiClient';
+import { api, ApiError, type AuthResponse } from './lib/apiClient';
 import {
   TRANSLATIONS,
   getInitialLocale,
+  localizeErrorMessage,
   persistLocale,
   type Locale,
 } from './shared/i18n';
@@ -81,6 +82,7 @@ export default function App() {
   const [demoModalInitialRole, setDemoModalInitialRole] = useState<UserRole>('graduate');
   const [demoVersion, setDemoVersion] = useState(0);
   const [demoBusy, setDemoBusy] = useState(false);
+  const demoBusyRef = useRef(false);
   const [demoNoticeKey, setDemoNoticeKey] = useState<'resetDone' | 'resetError' | 'switchError' | null>(null);
   const demoNotice = demoNoticeKey ? TRANSLATIONS[locale].demoBar[demoNoticeKey] : '';
 
@@ -280,8 +282,13 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSwitchDemoRole = async (nextRole: UserRole) => {
-    if (!user?.is_demo || demoBusy) return;
+  const handleSwitchDemoRole = async (
+    nextRole: UserRole
+  ): Promise<{ ok: boolean; error?: string; expired?: boolean }> => {
+    if (!user?.is_demo || demoBusyRef.current) {
+      return { ok: false };
+    }
+    demoBusyRef.current = true;
     setDemoBusy(true);
     setDemoNoticeKey(null);
     try {
@@ -294,15 +301,26 @@ export default function App() {
       setCompany(auth.company || null);
       setDemoVersion((v) => v + 1);
       window.scrollTo({ top: 0, behavior: 'smooth' });
-    } catch {
+      return { ok: true };
+    } catch (err) {
       setDemoNoticeKey('switchError');
+      const expired = err instanceof ApiError && err.status === 401;
+      const error =
+        err instanceof ApiError
+          ? localizeErrorMessage(err.message, locale)
+          : TRANSLATIONS[locale].demoBar.switchError;
+      return { ok: false, error, expired };
     } finally {
+      demoBusyRef.current = false;
       setDemoBusy(false);
     }
   };
 
-  const handleResetDemo = async () => {
-    if (!user?.is_demo || demoBusy) return;
+  const handleResetDemo = async (): Promise<{ ok: boolean; error?: string; expired?: boolean }> => {
+    if (!user?.is_demo || demoBusyRef.current) {
+      return { ok: false };
+    }
+    demoBusyRef.current = true;
     setDemoBusy(true);
     setDemoNoticeKey(null);
     try {
@@ -315,9 +333,17 @@ export default function App() {
       setCompany(res.company || null);
       setDemoVersion((v) => v + 1);
       setDemoNoticeKey('resetDone');
-    } catch {
+      return { ok: true };
+    } catch (err) {
       setDemoNoticeKey('resetError');
+      const expired = err instanceof ApiError && err.status === 401;
+      const error =
+        err instanceof ApiError
+          ? localizeErrorMessage(err.message, locale)
+          : TRANSLATIONS[locale].demoBar.resetError;
+      return { ok: false, error, expired };
     } finally {
+      demoBusyRef.current = false;
       setDemoBusy(false);
     }
   };

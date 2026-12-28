@@ -2226,6 +2226,23 @@ export function createApiRouter(): express.Router {
           return;
         }
 
+        const existingDemands = await db.listDemands();
+        const isDuplicateDemand = existingDemands.some(
+          (d) =>
+            d.company_id === company.id &&
+            d.status !== 'Fulfilled' &&
+            d.job_title.trim().toLowerCase() === jobTitle.toLowerCase() &&
+            d.expected_intake_date.trim() === intakeDate
+        );
+        if (isDuplicateDemand) {
+          res.status(409).json({
+            error:
+              'An active hiring request with the same job title and intake date already exists for your company.',
+            code: 'duplicate',
+          });
+          return;
+        }
+
         const extra = recruitmentEnabled() && (body.opportunity_type || body.workplace_location);
         if (extra && (!opportunities.includes(body.opportunity_type) || typeof body.workplace_location!=='string' ||
           body.workplace_location.length>140)) {

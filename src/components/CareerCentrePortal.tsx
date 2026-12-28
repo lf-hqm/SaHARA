@@ -1,7 +1,7 @@
 import { VacancyAnnouncements } from './recruitment/Recruitment';
 import { useRecruitment, Notice, Summary } from './recruitment/common';
 import { BatchReferrals, RelationshipField, RequestDetail, StageFilters } from './recruitment/Officer';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
   ArrowRight,
@@ -290,6 +290,7 @@ export function CareerCentrePortal({
   ]);
   const [refNotes, setRefNotes] = useState('');
   const [refSending, setRefSending] = useState(false);
+  const refSendingRef = useRef(false);
   const [refError, setRefError] = useState('');
   const [refFieldErrors, setRefFieldErrors] = useState<{
     graduate?: boolean;
@@ -699,7 +700,9 @@ export function CareerCentrePortal({
   };
 
   const handleCreateReferral = async () => {
+    if (refSendingRef.current) return;
     setRefError('');
+    refSendingRef.current = true;
     setRefSending(true);
     try {
       const created = await api.createReferral({
@@ -726,6 +729,7 @@ export function CareerCentrePortal({
         err instanceof ApiError ? localizeErrorMessage(err.message, locale) : cp.refSendErr
       );
     } finally {
+      refSendingRef.current = false;
       setRefSending(false);
     }
   };

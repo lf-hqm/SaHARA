@@ -735,57 +735,160 @@ export interface EmployerMaskedGraduatePreview {
   is_masked_preview: true;
 }
 
+const MASKED_TEXT_HANDLE_RE = /(?<![A-Za-z0-9._%+-])@[A-Za-z0-9_.-]{2,32}\b/g;
+
+const IDENTITY_CONNECTOR_STOPWORDS = new Set([
+  'bin',
+  'binti',
+  'bte',
+  'anak',
+  'dan',
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+]);
+
+function escapeRegexLiteral(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function buildIdentityTokens(
+  profile: Pick<GraduateProfile, 'full_name' | 'email' | 'phone'>
+): string[] {
+  const tokens = new Set<string>();
+  const fullName = String(profile.full_name || '').trim();
+  if (fullName.length >= 3) {
+    tokens.add(fullName);
+    for (const part of fullName.split(/[\s,./()-]+/)) {
+      const cleaned = part.trim();
+      if (cleaned.length >= 3 && !IDENTITY_CONNECTOR_STOPWORDS.has(cleaned.toLowerCase())) {
+        tokens.add(cleaned);
+      }
+    }
+  }
+  const email = String(profile.email || '').trim();
+  const atIndex = email.indexOf('@');
+  if (atIndex > 0) {
+    const localPart = email.slice(0, atIndex);
+    if (localPart.length >= 3) tokens.add(localPart);
+    for (const part of localPart.split(/[._+-]+/)) {
+      const cleaned = part.trim();
+      if (cleaned.length >= 3 && !IDENTITY_CONNECTOR_STOPWORDS.has(cleaned.toLowerCase())) {
+        tokens.add(cleaned);
+      }
+    }
+  }
+  const phoneDigits = String(profile.phone || '').replace(/\D/g, '');
+  if (phoneDigits.length >= 7) {
+    tokens.add(phoneDigits);
+    tokens.add(phoneDigits.slice(-4));
+  }
+  // Sort longest first so full names match before single words
+  return Array.from(tokens).sort((a, b) => b.length - a.length);
+}
+
+export function scrubCandidateIdentityFromText(
+  raw: string | null | undefined,
+  profile: Pick<GraduateProfile, 'full_name' | 'email' | 'phone'>
+): string {
+  let scrubbed = scrubContactInfoFromText(raw).replace(MASKED_TEXT_HANDLE_RE, '[redacted-handle]');
+  if (!scrubbed) return '';
+
+  const tokens = buildIdentityTokens(profile);
+  for (const token of tokens) {
+    const isDigitsOnly = /^\d+$/.test(token);
+    const re = isDigitsOnly
+      ? new RegExp(`(?<!\\d)${escapeRegexLiteral(token)}(?!\\d)`, 'g')
+      : new RegExp(`(?<![A-Za-z0-9])${escapeRegexLiteral(token)}(?![A-Za-z0-9])`, 'gi');
+    scrubbed = scrubbed.replace(re, '[redacted]');
+  }
+  return scrubbed;
+}
+
+function fnv1a32Hex(input: string, seed: number): string {
+  let hash = seed >>> 0;
+  for (let i = 0; i < input.length; i++) {
+    hash ^= input.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193) >>> 0;
+  }
+  return hash.toString(16).padStart(8, '0');
+}
+
+function buildOpaqueFallbackTokens(profile: Pick<GraduateProfile, 'id' | 'user_id'>): {
+  alias: string;
+  opaqueId: string;
+} {
+  const seedInput = `sahara:preview-fallback:v1:${String(profile.id || '')}:${String(profile.user_id || '')}`;
+  const h1 = fnv1a32Hex(seedInput, 0x811c9dc5);
+  const h2 = fnv1a32Hex(`b:${seedInput}`, 0x9e3779b9);
+  const h3 = fnv1a32Hex(`c:${seedInput}`, 0x85ebca6b);
+  return {
+    alias: `Candidate #${h1.slice(0, 6).toUpperCase()}`,
+    opaqueId: `preview-${h2}${h3}`,
+  };
+}
+
+export interface EmployerMaskedPreviewOptions {
+  alias?: string;
+  opaqueId?: string;
+}
+
 /**
  * Constructs an employer masked discovery preview using an explicit allowlist ONLY.
  * - Fail-closed consent gate: requires BOTH `account_consent === true` AND
  *   `employer_preview_consent === true` (strict Booleans).
- * - Never spreads database rows, omits direct/private/inactive extended/unnecessary
- *   fields, masks email/phone, blanks portfolio_url, validates enum fields conservatively,
- *   and scrubs embedded contact details across ALL user-controlled free-text fields.
+ * - Replaces candidate names and readable record IDs with opaque server-projected tokens.
+ * - Blanks email, phone, and portfolio_url (no identifying contact fragments).
+ * - Scrubs embedded contact details, handles, URLs, and self-identifying candidate tokens
+ *   across ALL user-controlled free-text fields.
  * - Never mutates the input profile record.
  */
 export function maskGraduateForEmployerPreview(
-  profile: GraduateProfile
+  profile: GraduateProfile,
+  options?: EmployerMaskedPreviewOptions
 ): EmployerMaskedGraduatePreview | null {
   if (profile.account_consent !== true || profile.employer_preview_consent !== true) {
     return null;
   }
 
+  const fallback = buildOpaqueFallbackTokens(profile);
+  const scrub = (val: string | null | undefined) => scrubCandidateIdentityFromText(val, profile);
+
   return {
-    id: String(profile.id || ''),
-    full_name: scrubContactInfoFromText(String(profile.full_name || '')),
-    email: maskEmail(profile.email),
-    phone: maskPhone(profile.phone),
+    id: options?.opaqueId || fallback.opaqueId,
+    full_name: options?.alias || fallback.alias,
+    email: '',
+    phone: '',
     portfolio_url: '',
-    institution: scrubContactInfoFromText(String(profile.institution || '')),
-    faculty: scrubContactInfoFromText(String(profile.faculty || '')),
+    institution: scrub(String(profile.institution || '')),
+    faculty: scrub(String(profile.faculty || '')),
     qualification_level: sanitizeQualificationLevelEnum(profile.qualification_level),
-    programme: scrubContactInfoFromText(String(profile.programme || '')),
+    programme: scrub(String(profile.programme || '')),
     graduation_year:
       typeof profile.graduation_year === 'number' ? profile.graduation_year : null,
     transcript_status: sanitizeTranscriptStatusEnum(profile.transcript_status),
-    technical_skills: normalizeDisplayStringList(profile.technical_skills).map(
-      scrubContactInfoFromText
-    ),
-    practical_skills: normalizeDisplayStringList(profile.practical_skills).map(
-      scrubContactInfoFromText
-    ),
-    soft_skills: normalizeDisplayStringList(profile.soft_skills).map(scrubContactInfoFromText),
-    fyp_title: scrubContactInfoFromText(profile.fyp_title),
-    certifications: normalizeDisplayStringList(profile.certifications).map(
-      scrubContactInfoFromText
-    ),
+    technical_skills: normalizeDisplayStringList(profile.technical_skills).map(scrub),
+    practical_skills: normalizeDisplayStringList(profile.practical_skills).map(scrub),
+    soft_skills: normalizeDisplayStringList(profile.soft_skills).map(scrub),
+    fyp_title: scrub(profile.fyp_title),
+    certifications: normalizeDisplayStringList(profile.certifications).map(scrub),
     employment_status: sanitizeEmploymentStatusEnum(profile.employment_status),
-    preferred_field: scrubContactInfoFromText(profile.preferred_field),
-    preferred_location: scrubContactInfoFromText(profile.preferred_location),
-    availability: sanitizeLegacyOptionOrText(profile.availability, isStandardAvailability),
+    preferred_field: scrub(profile.preferred_field),
+    preferred_location: scrub(profile.preferred_location),
+    availability: sanitizeLegacyOptionOrText(profile.availability, isStandardAvailability)
+      ? scrub(sanitizeLegacyOptionOrText(profile.availability, isStandardAvailability))
+      : '',
     experience_years: sanitizeLegacyOptionOrText(
       profile.experience_years,
       isStandardExperienceYears
-    ),
+    )
+      ? scrub(sanitizeLegacyOptionOrText(profile.experience_years, isStandardExperienceYears))
+      : '',
     expected_salary_rm:
       typeof profile.expected_salary_rm === 'number' ? profile.expected_salary_rm : null,
-    languages: normalizeDisplayStringList(profile.languages).map(scrubContactInfoFromText),
+    languages: normalizeDisplayStringList(profile.languages).map(scrub),
     employer_preview_consent: true,
     is_masked_preview: true,
   };

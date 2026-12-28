@@ -95,9 +95,20 @@ export const PROFILE_EDITOR_EN = {
   navGuardFinishEntryFirst:
     'An entry form is currently open. Stay to click Done (or Cancel) before saving, or discard all unsaved changes.',
   navGuardStayBtn: 'Stay & Continue Editing',
+  navGuardReturnToEditingBtn: 'Return to Editing',
   navGuardSaveContinueBtn: 'Save Changes & Continue',
   navGuardSavingBtn: 'Saving…',
+  navGuardSwitchingBtn: 'Switching…',
+  navGuardRetrySwitchBtn: 'Retry Role Switch',
   navGuardDiscardContinueBtn: 'Discard Changes & Continue',
+  navGuardBlockedValidation:
+    'Your changes could not be saved because one or more fields need attention before leaving.',
+  navGuardBlockedSaveFailed:
+    'Your changes could not be saved right now. Review the message and try again, or return to editing.',
+  navGuardSwitchFailedAfterSave:
+    'Your changes were saved, but switching roles did not complete. Retry switching without saving again.',
+  navGuardSessionExpired:
+    'Your session expired or could not be verified. Return to editing or start a fresh demo session to continue.',
 
   // Step 5C.3: Delayed save reconciliation notice (UX-5C-003 / UX-5C-004)
   savePreservedNewerEdits:
@@ -479,9 +490,20 @@ export const PROFILE_EDITOR_BM: ProfileEditorTranslations = {
   navGuardFinishEntryFirst:
     'Borang rekod masih dibuka. Kekal untuk klik Selesai (atau Batal) sebelum menyimpan, atau buang semua perubahan belum disimpan.',
   navGuardStayBtn: 'Kekal & Teruskan Menyunting',
+  navGuardReturnToEditingBtn: 'Kembali Menyunting',
   navGuardSaveContinueBtn: 'Simpan Perubahan & Teruskan',
   navGuardSavingBtn: 'Menyimpan…',
+  navGuardSwitchingBtn: 'Menukar…',
+  navGuardRetrySwitchBtn: 'Cuba Tukar Peranan Semula',
   navGuardDiscardContinueBtn: 'Buang Perubahan & Teruskan',
+  navGuardBlockedValidation:
+    'Perubahan anda tidak dapat disimpan kerana satu atau lebih ruangan perlu disemak sebelum keluar.',
+  navGuardBlockedSaveFailed:
+    'Perubahan anda tidak dapat disimpan buat masa ini. Semak mesej dan cuba lagi, atau kembali menyunting.',
+  navGuardSwitchFailedAfterSave:
+    'Perubahan anda telah disimpan, tetapi penukaran peranan tidak selesai. Cuba tukar semula tanpa menyimpan lagi.',
+  navGuardSessionExpired:
+    'Sesi anda telah tamat tempoh atau tidak dapat disahkan. Kembali menyunting atau mulakan sesi demo baharu untuk meneruskan.',
 
   // Step 5C.3: Delayed save reconciliation notice (UX-5C-003 / UX-5C-004)
   savePreservedNewerEdits:

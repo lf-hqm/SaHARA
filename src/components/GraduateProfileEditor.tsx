@@ -239,6 +239,14 @@ function parseOptionalNumberInput(raw: string): number | null | 'invalid' {
   return Number.isFinite(num) ? num : 'invalid';
 }
 
+export interface EditorSaveBlockInfo {
+  kind: 'unfinished_entry' | 'validation' | 'save_failed' | 'newer_edits' | 'busy' | 'session_invalidated';
+  message?: string;
+  section?: ProfileEditorSectionId;
+  elementId?: string;
+  expired?: boolean;
+}
+
 export interface GraduateProfileEditorHandle {
   saveAllDirty: () => Promise<SaveAndContinueOutcome>;
   discardAllDirty: () => void;
@@ -246,6 +254,8 @@ export interface GraduateProfileEditorHandle {
   hasUnsavedChanges: () => boolean;
   requestSectionChange: (nextSection: ProfileEditorSectionId, focusElId?: string) => boolean;
   hasOpenSectionDialog: () => boolean;
+  getLastSaveBlockInfo: () => EditorSaveBlockInfo | null;
+  focusBlockedTarget: () => void;
 }
 
 export interface GraduateProfileEditorProps {
@@ -383,6 +393,7 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
   const sectionDialogRef = useRef<HTMLDivElement | null>(null);
   const sectionStayBtnRef = useRef<HTMLButtonElement | null>(null);
   const sectionRestoreFocusRef = useRef<boolean>(true);
+  const lastSaveBlockInfoRef = useRef<EditorSaveBlockInfo | null>(null);
 
   const getLiveDirtySummary = useCallback(() => {
     return computeDirtyLayerSummary({
@@ -972,8 +983,14 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
 
     // UX-5C-001: Block silent ignore of an open unfinished structured entry
     if (activeSectionRef.current !== 'references' && structuredDraftStateRef.current.open) {
-      setUnfinishedSaveNotice(pe.unfinishedEntrySaveBlocked);
       const formId = SECTION_FORM_ID_MAP[activeSectionRef.current];
+      setUnfinishedSaveNotice(pe.unfinishedEntrySaveBlocked);
+      lastSaveBlockInfoRef.current = {
+        kind: 'unfinished_entry',
+        message: pe.navGuardFinishEntryFirst,
+        section: activeSectionRef.current,
+        elementId: formId,
+      };
       if (formId) focusFieldById(formId);
       return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: true };
     }
@@ -990,11 +1007,18 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     if (firstInvalid) {
       setFieldErrors(nextErrs);
       const target = FIELD_META[firstInvalid];
+      const msg = nextErrs[firstInvalid] || pe.errRequiredField;
+      lastSaveBlockInfoRef.current = {
+        kind: 'validation',
+        message: msg,
+        section: target.section,
+        elementId: target.elementId,
+      };
       if (target.section !== activeSectionRef.current) {
         setCrossSectionErrorTarget({
           section: target.section,
           elementId: target.elementId,
-          message: nextErrs[firstInvalid] || pe.errRequiredField,
+          message: msg,
         });
       } else {
         focusFieldById(target.elementId);
@@ -1011,6 +1035,12 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     });
     if (coreArrayPdpa.blocked) {
       setSaveMainError(pe.errSensitiveIdBlocked);
+      lastSaveBlockInfoRef.current = {
+        kind: 'validation',
+        message: pe.errSensitiveIdBlocked,
+        section: 'skills',
+        elementId: 'prof-tech-skills',
+      };
       if (activeSectionRef.current !== 'skills') {
         setCrossSectionErrorTarget({
           section: 'skills',
@@ -1084,6 +1114,11 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
           if (err instanceof ApiError && err.field) {
             applyServerFieldError(err.field, coreErrMsg);
           }
+          lastSaveBlockInfoRef.current = {
+            kind: 'save_failed',
+            message: coreErrMsg,
+            expired: err instanceof ApiError && err.status === 401,
+          };
         }
       }
 
@@ -1126,6 +1161,11 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
           if (err instanceof ApiError && err.field) {
             applyServerFieldError(err.field, extErrMsg);
           }
+          lastSaveBlockInfoRef.current = {
+            kind: 'save_failed',
+            message: extErrMsg,
+            expired: err instanceof ApiError && err.status === 401,
+          };
         }
       }
 
@@ -1286,6 +1326,12 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       if (err instanceof ApiError && err.field) {
         applyServerFieldError(err.field, msg);
       }
+      lastSaveBlockInfoRef.current = {
+        kind: 'save_failed',
+        message: msg,
+        section: 'references',
+        expired: err instanceof ApiError && err.status === 401,
+      };
       return { requestsSucceeded: false, preservedNewerEdits: false, sessionValid: true };
     } finally {
       savingRefsRef.current = false;
@@ -1337,10 +1383,12 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
     editorHandleRef.current = {
       saveAllDirty: async (): Promise<SaveAndContinueOutcome> => {
         const startGen = sessionGenRef.current;
+        lastSaveBlockInfoRef.current = null;
 
         // Prevent duplicate / overlapping saves across Core, Extended & Private References
         if (savingMainRef.current || savingRefsRef.current) {
           const live = getLiveDirtySummary();
+          lastSaveBlockInfoRef.current = { kind: 'busy' };
           return {
             canNavigate: false,
             reason: 'busy',
@@ -1351,10 +1399,16 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
 
         const initialDirty = getLiveDirtySummary();
         if (initialDirty.unfinishedEntryOpen) {
+          const formId = SECTION_FORM_ID_MAP[activeSectionRef.current];
           setUnfinishedSaveNotice(
             TRANSLATIONS[localeRef.current].profileEditor.unfinishedEntrySaveBlocked
           );
-          const formId = SECTION_FORM_ID_MAP[activeSectionRef.current];
+          lastSaveBlockInfoRef.current = {
+            kind: 'unfinished_entry',
+            message: TRANSLATIONS[localeRef.current].profileEditor.navGuardFinishEntryFirst,
+            section: activeSectionRef.current,
+            elementId: formId,
+          };
           if (formId) focusFieldById(formId);
           return {
             canNavigate: false,
@@ -1415,18 +1469,26 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
             (outcome.reason === 'newer_edits_remain' || outcome.reason === 'dirty_layers_remain')
           ) {
             const msg = TRANSLATIONS[localeRef.current].profileEditor.navGuardNewerEditsRemain;
+            lastSaveBlockInfoRef.current = {
+              kind: 'newer_edits',
+              message: msg,
+              section: activeSectionRef.current,
+            };
             if (activeSectionRef.current === 'references') {
               setRefsSaveSuccess(msg);
             } else {
               setSaveMainSuccess(msg);
             }
           }
+        } else {
+          lastSaveBlockInfoRef.current = { kind: 'session_invalidated' };
         }
 
         return outcome;
       },
       discardAllDirty: () => {
         if (savingMainRef.current || savingRefsRef.current) return;
+        lastSaveBlockInfoRef.current = null;
         const actions = latestActionsRef.current;
         actions.handleDiscardMain();
         actions.handleDiscardReferences();
@@ -1442,6 +1504,23 @@ export const GraduateProfileEditor: React.FC<GraduateProfileEditorProps> = ({
       requestSectionChange: (nextSection, focusElId) =>
         latestActionsRef.current.goToSection(nextSection, focusElId),
       hasOpenSectionDialog: () => Boolean(pendingSectionSwitchRef.current),
+      getLastSaveBlockInfo: () => lastSaveBlockInfoRef.current,
+      focusBlockedTarget: () => {
+        if (structuredDraftStateRef.current.open) {
+          const formId = SECTION_FORM_ID_MAP[activeSectionRef.current];
+          if (formId) focusFieldById(formId);
+          return;
+        }
+        const info = lastSaveBlockInfoRef.current;
+        if (!info) return;
+        if (info.section && info.section !== activeSectionRef.current) {
+          latestActionsRef.current.goToSection(info.section, info.elementId);
+          return;
+        }
+        if (info.elementId) {
+          focusFieldById(info.elementId);
+        }
+      },
     };
     return () => {
       if (editorHandleRef) {

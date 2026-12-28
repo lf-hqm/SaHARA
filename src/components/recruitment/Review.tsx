@@ -468,7 +468,7 @@ export function ReferralPanel({ desk, r }: { desk: Desk; r: Referral }) {
       <summary>
         {l('Résumé and interview', 'Résumé dan temu duga')} · {date(r.updated_at)}
       </summary>
-      <div className="hire-stack" key={extra?.version}>
+      <div className="hire-stack" key={`${extra?.version ?? 0}-${r.status}`}>
         {extra?.interview && <Meeting desk={desk} value={extra.interview} />}
         {employer ? (
           <>

@@ -681,7 +681,16 @@ const EN_DICT = {
     sharingCardTitle: 'Employer Preview Sharing Preference',
     sharingCardBody:
       'Choose whether verified companies exploring Talent Search may see your skills and qualification with your email and phone number hidden. Even when turned off, your career centre can still manage your record and send formal referrals.',
+    sharingResumeDistinction:
+      'Note: This setting controls optional masked Talent Search discovery only. Sharing a specific résumé for a referral or vacancy is always reviewed and approved separately per opportunity, and can be revoked at any time.',
     sharingCheckboxLabel: 'Allow masked preview in Employer Talent Search (optional)',
+    referralsConsentTitle: 'Manage Privacy & Sharing Permissions',
+    referralsConsentPreviewExplain:
+      'Employer preview consent (in Help & Settings): optional masked preview in Employer Talent Search, never enabled without your choice.',
+    referralsConsentResumeExplain:
+      'Permission to share a specific résumé (inside each referral or application below): you review the exact résumé first, authorise sharing per opportunity, and can revoke future access anytime.',
+    referralsConsentBtn: 'Open Privacy Preference in Help & Settings',
+    backToReferralsBtn: 'Back to My Referrals',
     guidedHelpTitle: 'Guided Help',
     guidedHelpBody: 'Need a quick refresher on how to use the Graduate/Student Portal?',
     replayTourBtn: 'Replay Guided Tour',
@@ -1018,6 +1027,9 @@ const EN_DICT = {
     recruitmentNoteLabel: 'Recruitment / Interview Note',
     recruitmentNotePlaceholder: 'e.g., Interview scheduled for Thursday 10 AM',
     updateProgressLabel: 'Update Recruitment Progress',
+    saveModeHint:
+      'Changing status saves immediately. After typing a note, click Save Changes to store it.',
+    noteUnsavedHint: 'Unsaved note edit — click Save Changes to save.',
     saveNoteBtn: 'Save Changes',
     savingNote: 'Saving...',
     referralUpdatedMsg: 'Candidate progress updated to "{status}".',
@@ -1071,7 +1083,7 @@ const EN_DICT = {
     p2ExpectedSalary: 'Expected Salary:',
     p2NotStated: 'Not stated',
     p2ContactHidden:
-      'Contact hidden ({email} · {phone}). Contact details are shared only after an authorised career centre referral.',
+      'Identity and contact details are hidden and shared only after an authorised career centre referral.',
     companyKicker: 'Company Profile',
     industrySectorLabel: 'Industry Sector:',
     locationLabel: 'Location:',
@@ -2002,7 +2014,16 @@ const BM_DICT: TranslationDictionary = {
     sharingCardTitle: 'Tetapan Perkongsian Pratonton Majikan',
     sharingCardBody:
       'Pilih sama ada syarikat yang disahkan dalam Carian Bakat boleh melihat kemahiran dan kelayakan anda dengan e-mel serta nombor telefon disembunyikan. Walaupun dimatikan, pusat kerjaya anda masih boleh mengurus rekod anda dan menghantar rujukan rasmi.',
+    sharingResumeDistinction:
+      'Nota: Tetapan ini mengawal pratonton bertopeng Carian Bakat secara pilihan sahaja. Perkongsian resume khusus untuk rujukan atau iklan jawatan sentiasa disemak dan diluluskan secara berasingan bagi setiap peluang serta boleh ditarik balik pada bila-bila masa.',
     sharingCheckboxLabel: 'Benarkan pratonton bertopeng dalam Carian Bakat Majikan (pilihan)',
+    referralsConsentTitle: 'Urus Privasi & Kebenaran Perkongsian',
+    referralsConsentPreviewExplain:
+      'Persetujuan pratonton majikan (di Bantuan & Tetapan): pratonton bertopeng pilihan dalam Carian Bakat Majikan, tidak pernah diaktifkan secara automatik.',
+    referralsConsentResumeExplain:
+      'Kebenaran berkongsi resume khusus (dalam setiap rujukan atau permohonan di bawah): anda menyemak resume tepat terlebih dahulu, meluluskan perkongsian bagi setiap peluang dan boleh menarik balik akses masa hadapan pada bila-bila masa.',
+    referralsConsentBtn: 'Buka Tetapan Privasi di Bantuan & Tetapan',
+    backToReferralsBtn: 'Kembali ke Rujukan Saya',
     guidedHelpTitle: 'Panduan & Bantuan',
     guidedHelpBody: 'Perlukan ulang kaji ringkas tentang cara menggunakan Portal Graduan/Pelajar?',
     replayTourBtn: 'Ulang Panduan Ringkas',
@@ -2340,6 +2361,9 @@ const BM_DICT: TranslationDictionary = {
     recruitmentNoteLabel: 'Nota Pengambilan / Temu Duga',
     recruitmentNotePlaceholder: 'cth., Temu duga dijadualkan pada Khamis 10 pagi',
     updateProgressLabel: 'Kemas Kini Perkembangan Pengambilan',
+    saveModeHint:
+      'Menukar status akan disimpan serta-merta. Selepas menaip nota, klik Simpan Perubahan untuk menyimpannya.',
+    noteUnsavedHint: 'Suntingan nota belum disimpan — klik Simpan Perubahan untuk menyimpan.',
     saveNoteBtn: 'Simpan Perubahan',
     savingNote: 'Menyimpan...',
     referralUpdatedMsg: 'Perkembangan calon dikemas kini kepada "{status}".',
@@ -2393,7 +2417,7 @@ const BM_DICT: TranslationDictionary = {
     p2ExpectedSalary: 'Jangkaan Gaji:',
     p2NotStated: 'Tidak dinyatakan',
     p2ContactHidden:
-      'Perhubungan disembunyikan ({email} · {phone}). Maklumat perhubungan hanya dikongsi selepas rujukan rasmi pusat kerjaya.',
+      'Identiti dan butiran perhubungan disembunyikan dan hanya dikongsi selepas rujukan rasmi pusat kerjaya.',
     companyKicker: 'Profil Syarikat',
     industrySectorLabel: 'Sektor Industri:',
     locationLabel: 'Lokasi:',
@@ -2916,6 +2940,8 @@ const BM_ERROR_PATTERNS: Array<[RegExp, string]> = [
   [/email or password you entered does not match our records/i, 'E-mel atau kata laluan yang anda masukkan tidak sepadan dengan rekod kami. Sila semak butiran anda dan cuba semula.'],
   [/invalid email or password/i, 'E-mel atau kata laluan tidak sah.'],
   [/company record with this name already exists/i, 'Rekod syarikat dengan nama ini sudah wujud dalam daftar.'],
+  [/active hiring request with the same job title and intake date already exists/i, 'Permintaan pengambilan aktif dengan nama jawatan dan tarikh kemasukan yang sama sudah wujud untuk syarikat anda.'],
+  [/candidate was already referred for this position/i, 'Calon ini telah dirujuk untuk jawatan ini.'],
   [/email is already registered|already exists/i, 'Alamat e-mel ini telah didaftarkan.'],
   [/whole-number expected monthly salary/i, 'Sila masukkan jangkaan gaji bulanan dalam nombor bulat antara RM 0 hingga RM 1,000,000.'],
   [/valid number of candidates needed/i, 'Sila masukkan bilangan calon diperlukan yang sah.'],

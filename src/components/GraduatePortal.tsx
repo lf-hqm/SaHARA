@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { PortalTourState, TourNavigationRequest } from './ProductTour';
 import {
   AlertCircle,
+  ArrowLeft,
   Briefcase,
   Check,
   Compass,
@@ -89,6 +90,27 @@ function mapLegacySubTabToSection(subTab: string | undefined): ProfileEditorSect
 
 type GradTab = 'home' | 'profile' | 'status' | 'referrals' | 'resume' | 'help' | 'recruitment';
 
+type NavGuardActionResult = { ok: boolean; error?: string; expired?: boolean } | void;
+
+interface PendingNavGuard {
+  kind: 'navigate' | 'switch_role' | 'reset_demo' | 'exit_demo';
+  targetRole?: UserRole;
+  action: () => Promise<NavGuardActionResult> | NavGuardActionResult;
+}
+
+interface NavGuardBlockState {
+  kind:
+    | 'unfinished_entry'
+    | 'validation'
+    | 'save_failed'
+    | 'newer_edits'
+    | 'switch_failed'
+    | 'session_expired';
+  message: string;
+  savedAlready?: boolean;
+  focusTarget?: 'editor' | 'status';
+}
+
 interface GraduatePortalProps {
   user: PublicUser;
   initialProfile: GraduateProfile | null;
@@ -98,8 +120,8 @@ interface GraduatePortalProps {
   onOpenTour: () => void;
   onTourStateChange?: (state: PortalTourState) => void;
   onLogout: () => void;
-  onSwitchDemoRole?: (role: UserRole) => void;
-  onResetDemo?: () => void;
+  onSwitchDemoRole?: (role: UserRole) => Promise<NavGuardActionResult> | NavGuardActionResult;
+  onResetDemo?: () => Promise<NavGuardActionResult> | NavGuardActionResult;
   demoVersion?: number;
   demoBusy?: boolean;
   demoNotice?: string;
@@ -142,8 +164,10 @@ export function GraduatePortal({
   const [resumeModalOpen, setResumeModalOpen] = useState(false);
   const [profileSection, setProfileSection] = useState<ProfileEditorSectionId>('personal');
   const [showWelcomeGuide, setShowWelcomeGuide] = useState(true);
-  const [pendingNavAction, setPendingNavAction] = useState<(() => void) | null>(null);
-  const [navGuardSaving, setNavGuardSaving] = useState(false);
+  const [pendingNavGuard, setPendingNavGuard] = useState<PendingNavGuard | null>(null);
+  const [navGuardPhase, setNavGuardPhase] = useState<'idle' | 'saving' | 'switching'>('idle');
+  const [navGuardBlock, setNavGuardBlock] = useState<NavGuardBlockState | null>(null);
+  const navGuardSaving = navGuardPhase !== 'idle';
 
   const editorHandleRef = useRef<GraduateProfileEditorHandle | null>(null);
   const resumeHandleRef = useRef<ResumeBuilderHandle | null>(null);
@@ -174,13 +198,28 @@ export function GraduatePortal({
   const [sharingSaving, setSharingSaving] = useState(false);
   const [sharingMessage, setSharingMessage] = useState('');
   const [sharingError, setSharingError] = useState('');
+  const [returnToReferralsAfterPrivacy, setReturnToReferralsAfterPrivacy] = useState(false);
+  const privacySectionRef = useRef<HTMLElement | null>(null);
+
+  const openPrivacySettingsFromReferrals = () => {
+    setReturnToReferralsAfterPrivacy(true);
+    setActiveTab('help');
+    window.setTimeout(() => {
+      const el = privacySectionRef.current;
+      if (el) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        el.focus({ preventScroll: true });
+      }
+    }, 40);
+  };
 
   // Invalidate any pending save / navigation callbacks on session switch, demo reset, or unmount
   useEffect(() => {
     portalSessionGenRef.current += 1;
     navGuardSavingRef.current = false;
-    setNavGuardSaving(false);
-    setPendingNavAction(null);
+    setNavGuardPhase('idle');
+    setNavGuardBlock(null);
+    setPendingNavGuard(null);
     resumeDirtyRef.current = false;
     setResumeDirty(false);
     setResumeModalOpen(false);
@@ -265,14 +304,32 @@ export function GraduatePortal({
     return liveProfileDirty || liveResumeDirty || liveStatusDirty;
   }, []);
 
-  const dismissNavGuardDialog = useCallback(() => {
+  const closeNavGuardAndFocusTarget = useCallback((focusTarget?: 'editor' | 'status') => {
     if (navGuardSavingRef.current) return;
-    navGuardRestoreFocusRef.current = true;
-    setPendingNavAction(null);
+    const shouldFocusEditor =
+      focusTarget === 'editor' ||
+      (activeTabRef.current === 'profile' && Boolean(editorHandleRef.current?.hasUnfinishedEntry()));
+    const shouldFocusStatus = focusTarget === 'status';
+    navGuardRestoreFocusRef.current = !(shouldFocusEditor || shouldFocusStatus);
+    setNavGuardBlock(null);
+    setPendingNavGuard(null);
+    if (shouldFocusEditor) {
+      window.setTimeout(() => {
+        editorHandleRef.current?.focusBlockedTarget();
+      }, 30);
+    } else if (shouldFocusStatus) {
+      window.setTimeout(() => {
+        focusFieldById('grad-status-radiogroup');
+      }, 30);
+    }
   }, []);
 
+  const dismissNavGuardDialog = useCallback(() => {
+    closeNavGuardAndFocusTarget(navGuardBlock?.focusTarget);
+  }, [closeNavGuardAndFocusTarget, navGuardBlock?.focusTarget]);
+
   useModalFocusTrap({
-    open: Boolean(pendingNavAction),
+    open: Boolean(pendingNavGuard),
     dialogRef: navGuardDialogRef,
     initialFocusRef: navGuardStayBtnRef,
     onDismiss: dismissNavGuardDialog,
@@ -281,22 +338,28 @@ export function GraduatePortal({
   });
 
   const requestGuardedAction = useCallback(
-    (action: () => void) => {
-      if (navGuardSavingRef.current) return;
+    (
+      action: () => Promise<NavGuardActionResult> | NavGuardActionResult,
+      meta: { kind?: PendingNavGuard['kind']; targetRole?: UserRole } = {}
+    ) => {
+      if (navGuardSavingRef.current || demoBusy) return;
+      const kind = meta.kind || 'navigate';
       if (hasUnsavedChangesLive()) {
         navGuardRestoreFocusRef.current = true;
-        setPendingNavAction(() => action);
+        setNavGuardBlock(null);
+        setPendingNavGuard({ kind, targetRole: meta.targetRole, action });
         return;
       }
-      action();
+      void action();
     },
-    [hasUnsavedChangesLive]
+    [hasUnsavedChangesLive, demoBusy]
   );
 
   const navigateToTab = useCallback(
     (nextTab: GradTab, nextSection?: ProfileEditorSectionId) => {
       if (navGuardSavingRef.current) return;
       const perform = () => {
+        setReturnToReferralsAfterPrivacy(false);
         if (nextSection) setProfileSection(nextSection);
         setActiveTab(nextTab);
         window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -377,7 +440,7 @@ export function GraduatePortal({
       role: 'graduate',
       ready: !loading && Boolean(profile),
       activeTab,
-      hasActiveModal: Boolean(pendingNavAction) || editorSectionDialogOpen || resumeModalOpen,
+      hasActiveModal: Boolean(pendingNavGuard) || editorSectionDialogOpen || resumeModalOpen,
       hasUnsavedChanges: hasUnsavedGradChanges,
       navigate: handleTourNavigate,
     });
@@ -386,7 +449,7 @@ export function GraduatePortal({
     loading,
     profile,
     activeTab,
-    pendingNavAction,
+    pendingNavGuard,
     editorSectionDialogOpen,
     resumeModalOpen,
     hasUnsavedGradChanges,
@@ -432,6 +495,8 @@ export function GraduatePortal({
     ok: boolean;
     sessionValid: boolean;
     preservedNewerEdit: boolean;
+    errorMessage?: string;
+    expired?: boolean;
   }> => {
     if (!profile) return { ok: false, sessionValid: true, preservedNewerEdit: false };
     const startGen = portalSessionGenRef.current;
@@ -441,7 +506,12 @@ export function GraduatePortal({
     if (!submittedStatus) {
       setStatusSelectionError(true);
       focusFieldById('grad-status-radiogroup');
-      return { ok: false, sessionValid: true, preservedNewerEdit: false };
+      return {
+        ok: false,
+        sessionValid: true,
+        preservedNewerEdit: false,
+        errorMessage: g.statusPickErr,
+      };
     }
 
     setStatusSelectionError(false);
@@ -468,10 +538,16 @@ export function GraduatePortal({
       if (portalSessionGenRef.current !== startGen) {
         return { ok: false, sessionValid: false, preservedNewerEdit: false };
       }
-      setStatusError(
-        err instanceof ApiError ? localizeErrorMessage(err.message, locale) : g.statusSaveErr
-      );
-      return { ok: false, sessionValid: true, preservedNewerEdit: false };
+      const msg =
+        err instanceof ApiError ? localizeErrorMessage(err.message, locale) : g.statusSaveErr;
+      setStatusError(msg);
+      return {
+        ok: false,
+        sessionValid: true,
+        preservedNewerEdit: false,
+        errorMessage: msg,
+        expired: err instanceof ApiError && err.status === 401,
+      };
     } finally {
       if (portalSessionGenRef.current === startGen) {
         setStatusSaving(false);
@@ -480,106 +556,211 @@ export function GraduatePortal({
   };
 
   const handleNavGuardSaveAndContinue = async () => {
-    if (!pendingNavAction || navGuardSavingRef.current) return;
-    if (activeTabRef.current === 'profile' && editorHandleRef.current?.hasUnfinishedEntry()) {
-      return;
-    }
-    if (
-      activeTabRef.current === 'resume' &&
-      resumeHandleRef.current &&
-      !resumeHandleRef.current.canSavePreferences()
-    ) {
-      return;
+    if (!pendingNavGuard || navGuardSavingRef.current || demoBusy) return;
+
+    const pending = pendingNavGuard;
+    const canRetrySwitchOnly = Boolean(navGuardBlock?.savedAlready) && !hasUnsavedChangesLive();
+
+    if (!canRetrySwitchOnly) {
+      if (activeTabRef.current === 'profile' && editorHandleRef.current?.hasUnfinishedEntry()) {
+        setNavGuardBlock({
+          kind: 'unfinished_entry',
+          message: pe.navGuardFinishEntryFirst,
+          focusTarget: 'editor',
+        });
+        return;
+      }
+      if (
+        activeTabRef.current === 'resume' &&
+        resumeHandleRef.current &&
+        !resumeHandleRef.current.canSavePreferences()
+      ) {
+        setNavGuardBlock({
+          kind: 'save_failed',
+          message: pe.navGuardBlockedSaveFailed,
+        });
+        return;
+      }
     }
 
     const startGen = portalSessionGenRef.current;
-    const actionToRun = pendingNavAction;
     navGuardSavingRef.current = true;
-    setNavGuardSaving(true);
+    setNavGuardBlock(null);
+    setNavGuardPhase(canRetrySwitchOnly ? 'switching' : 'saving');
     try {
-      // 1. Save editor layers (Core, Extended, Private References) and verify post-save live state
-      if (activeTabRef.current === 'profile' && editorHandleRef.current) {
-        const editorOutcome = await editorHandleRef.current.saveAllDirty();
-        if (portalSessionGenRef.current !== startGen || editorOutcome.reason === 'session_invalidated') {
-          navGuardRestoreFocusRef.current = false;
-          setPendingNavAction(null);
-          return;
+      if (!canRetrySwitchOnly) {
+        // 1. Save editor layers (Core, Extended, Private References) and verify post-save live state
+        if (activeTabRef.current === 'profile' && editorHandleRef.current) {
+          const editorOutcome = await editorHandleRef.current.saveAllDirty();
+          if (
+            portalSessionGenRef.current !== startGen ||
+            editorOutcome.reason === 'session_invalidated'
+          ) {
+            navGuardRestoreFocusRef.current = false;
+            setPendingNavGuard(null);
+            return;
+          }
+          if (!editorOutcome.canNavigate) {
+            const blockInfo = editorHandleRef.current.getLastSaveBlockInfo();
+            if (blockInfo?.expired) {
+              setNavGuardBlock({
+                kind: 'session_expired',
+                message: blockInfo.message || pe.navGuardSessionExpired,
+                focusTarget: 'editor',
+              });
+            } else if (
+              editorOutcome.reason === 'unfinished_entry' ||
+              blockInfo?.kind === 'unfinished_entry'
+            ) {
+              setNavGuardBlock({
+                kind: 'unfinished_entry',
+                message: blockInfo?.message || pe.navGuardFinishEntryFirst,
+                focusTarget: 'editor',
+              });
+            } else if (
+              editorOutcome.reason === 'newer_edits_remain' ||
+              editorOutcome.reason === 'dirty_layers_remain'
+            ) {
+              setNavGuardBlock({
+                kind: 'newer_edits',
+                message: blockInfo?.message || pe.navGuardNewerEditsRemain,
+                focusTarget: 'editor',
+              });
+            } else if (blockInfo?.kind === 'validation') {
+              setNavGuardBlock({
+                kind: 'validation',
+                message: blockInfo.message || pe.navGuardBlockedValidation,
+                focusTarget: 'editor',
+              });
+            } else {
+              setNavGuardBlock({
+                kind: 'save_failed',
+                message: blockInfo?.message || pe.navGuardBlockedSaveFailed,
+                focusTarget: 'editor',
+              });
+            }
+            return;
+          }
         }
-        if (!editorOutcome.canNavigate) {
-          // Keep user in editor with preserved newer edits, dirty layers, or validation focus intact
-          navGuardRestoreFocusRef.current = false;
-          setPendingNavAction(null);
-          return;
-        }
-      }
 
-      // 1b. Save resume preferences if currently on Resume Builder with unsaved changes
-      if (activeTabRef.current === 'resume' && resumeHandleRef.current) {
-        const resumeOutcome = await resumeHandleRef.current.savePreferences();
-        if (
-          portalSessionGenRef.current !== startGen ||
-          resumeOutcome.reason === 'session_invalidated'
-        ) {
-          navGuardRestoreFocusRef.current = false;
-          setPendingNavAction(null);
-          return;
+        // 1b. Save resume preferences if currently on Resume Builder with unsaved changes
+        if (activeTabRef.current === 'resume' && resumeHandleRef.current) {
+          const resumeOutcome = await resumeHandleRef.current.savePreferences();
+          if (
+            portalSessionGenRef.current !== startGen ||
+            resumeOutcome.reason === 'session_invalidated'
+          ) {
+            navGuardRestoreFocusRef.current = false;
+            setPendingNavGuard(null);
+            return;
+          }
+          if (!resumeOutcome.canNavigate) {
+            setNavGuardBlock({
+              kind: resumeOutcome.expired
+                ? 'session_expired'
+                : resumeOutcome.reason === 'newer_edits_remain'
+                ? 'newer_edits'
+                : 'save_failed',
+              message:
+                resumeOutcome.message ||
+                (resumeOutcome.expired
+                  ? pe.navGuardSessionExpired
+                  : resumeOutcome.reason === 'newer_edits_remain'
+                  ? pe.navGuardNewerEditsRemain
+                  : pe.navGuardBlockedSaveFailed),
+            });
+            return;
+          }
         }
-        if (!resumeOutcome.canNavigate) {
-          navGuardRestoreFocusRef.current = false;
-          setPendingNavAction(null);
-          return;
-        }
-      }
 
-      // 2. Save employment status if live status draft differs from saved baseline
-      const statusDirtyNow = Boolean(
-        savedEmploymentStatusRef.current !== null &&
-          selectedStatusRef.current !== savedEmploymentStatusRef.current
-      );
-      if (statusDirtyNow) {
-        const statusRes = await handleSaveEmploymentStatus();
-        if (portalSessionGenRef.current !== startGen || !statusRes.sessionValid) {
-          navGuardRestoreFocusRef.current = false;
-          setPendingNavAction(null);
-          return;
-        }
-        const statusStillDirty = Boolean(
+        // 2. Save employment status if live status draft differs from saved baseline
+        const statusDirtyNow = Boolean(
           savedEmploymentStatusRef.current !== null &&
             selectedStatusRef.current !== savedEmploymentStatusRef.current
         );
-        if (!statusRes.ok || statusRes.preservedNewerEdit || statusStillDirty) {
+        if (statusDirtyNow) {
+          const statusRes = await handleSaveEmploymentStatus();
+          if (portalSessionGenRef.current !== startGen || !statusRes.sessionValid) {
+            navGuardRestoreFocusRef.current = false;
+            setPendingNavGuard(null);
+            return;
+          }
+          const statusStillDirty = Boolean(
+            savedEmploymentStatusRef.current !== null &&
+              selectedStatusRef.current !== savedEmploymentStatusRef.current
+          );
+          if (!statusRes.ok || statusRes.preservedNewerEdit || statusStillDirty) {
+            setNavGuardBlock({
+              kind: statusRes.expired
+                ? 'session_expired'
+                : statusRes.preservedNewerEdit || statusStillDirty
+                ? 'newer_edits'
+                : 'save_failed',
+              message:
+                statusRes.errorMessage ||
+                (statusRes.expired
+                  ? pe.navGuardSessionExpired
+                  : statusRes.preservedNewerEdit || statusStillDirty
+                  ? pe.navGuardNewerEditsRemain
+                  : pe.navGuardBlockedSaveFailed),
+              focusTarget: 'status',
+            });
+            return;
+          }
+        }
+
+        // 3. Final synchronous post-await verification before continuing
+        if (portalSessionGenRef.current !== startGen) {
           navGuardRestoreFocusRef.current = false;
-          setPendingNavAction(null);
+          setPendingNavGuard(null);
+          return;
+        }
+        if (hasUnsavedChangesLive()) {
+          setNavGuardBlock({
+            kind: 'newer_edits',
+            message: pe.navGuardNewerEditsRemain,
+            focusTarget: activeTabRef.current === 'profile' ? 'editor' : undefined,
+          });
           return;
         }
       }
 
-      // 3. Final synchronous post-await verification before navigating
+      // 4. All required writes verified — execute the chosen destination once
+      if (pending.kind === 'switch_role' || pending.kind === 'reset_demo') {
+        setNavGuardPhase('switching');
+      }
+      const actionResult = await pending.action();
       if (portalSessionGenRef.current !== startGen) {
-        navGuardRestoreFocusRef.current = false;
-        setPendingNavAction(null);
         return;
       }
-      if (hasUnsavedChangesLive()) {
-        navGuardRestoreFocusRef.current = false;
-        setPendingNavAction(null);
+      if (actionResult && actionResult.ok === false) {
+        setNavGuardBlock({
+          kind: actionResult.expired ? 'session_expired' : 'switch_failed',
+          message: actionResult.expired
+            ? actionResult.error || pe.navGuardSessionExpired
+            : actionResult.error
+            ? `${pe.navGuardSwitchFailedAfterSave} (${actionResult.error})`
+            : pe.navGuardSwitchFailedAfterSave,
+          savedAlready: true,
+        });
         return;
       }
 
       navGuardRestoreFocusRef.current = false;
-      setPendingNavAction(null);
-      actionToRun();
+      setNavGuardBlock(null);
+      setPendingNavGuard(null);
     } finally {
       if (portalSessionGenRef.current === startGen) {
         navGuardSavingRef.current = false;
-        setNavGuardSaving(false);
+        setNavGuardPhase('idle');
       }
     }
   };
 
-  const handleNavGuardDiscardAndContinue = () => {
-    if (!pendingNavAction || navGuardSavingRef.current) return;
-    const actionToRun = pendingNavAction;
+  const handleNavGuardDiscardAndContinue = async () => {
+    if (!pendingNavGuard || navGuardSavingRef.current || demoBusy) return;
+    const startGen = portalSessionGenRef.current;
+    const pending = pendingNavGuard;
     editorHandleRef.current?.discardAllDirty();
     resumeHandleRef.current?.discardChanges();
     profileDirtyRef.current = false;
@@ -592,9 +773,35 @@ export function GraduatePortal({
     selectedStatusRef.current = baselineStatus;
     setSelectedStatus(baselineStatus);
     setStatusSelectionError(false);
-    navGuardRestoreFocusRef.current = false;
-    setPendingNavAction(null);
-    actionToRun();
+
+    navGuardSavingRef.current = true;
+    setNavGuardBlock(null);
+    if (pending.kind === 'switch_role' || pending.kind === 'reset_demo') {
+      setNavGuardPhase('switching');
+    }
+    try {
+      const actionResult = await pending.action();
+      if (portalSessionGenRef.current !== startGen) {
+        return;
+      }
+      if (actionResult && actionResult.ok === false) {
+        setNavGuardBlock({
+          kind: actionResult.expired ? 'session_expired' : 'switch_failed',
+          message: actionResult.expired
+            ? actionResult.error || pe.navGuardSessionExpired
+            : actionResult.error || pe.navGuardSwitchFailedAfterSave,
+          savedAlready: true,
+        });
+        return;
+      }
+      navGuardRestoreFocusRef.current = false;
+      setPendingNavGuard(null);
+    } finally {
+      if (portalSessionGenRef.current === startGen) {
+        navGuardSavingRef.current = false;
+        setNavGuardPhase('idle');
+      }
+    }
   };
 
   const handleToggleEmployerPreview = async (nextVal: boolean) => {
@@ -660,14 +867,20 @@ export function GraduatePortal({
           currentRole={user.role}
           onSwitchDemoRole={
             onSwitchDemoRole
-              ? (role) => requestGuardedAction(() => onSwitchDemoRole(role))
+              ? (role) =>
+                  requestGuardedAction(() => onSwitchDemoRole(role), {
+                    kind: 'switch_role',
+                    targetRole: role,
+                  })
               : undefined
           }
           onResetDemo={
-            desk.data?.isolatedDemo && onResetDemo ? () => requestGuardedAction(() => onResetDemo()) : undefined
+            desk.data?.isolatedDemo && onResetDemo
+              ? () => requestGuardedAction(() => onResetDemo(), { kind: 'reset_demo' })
+              : undefined
           }
-          onExitDemo={() => requestGuardedAction(onLogout)}
-          demoBusy={demoBusy}
+          onExitDemo={() => requestGuardedAction(onLogout, { kind: 'exit_demo' })}
+          demoBusy={demoBusy || navGuardSaving}
           demoNotice={demoNotice}
           onDismissDemoNotice={onDismissDemoNotice}
         />
@@ -1159,6 +1372,40 @@ export function GraduatePortal({
                       </p>
                     </div>
 
+                    <section
+                      aria-labelledby="referrals-privacy-heading"
+                      className="rounded-2xl border border-[#BEECE8] bg-[#E6F7F5]/70 p-4 sm:p-5 space-y-3"
+                    >
+                      <div className="flex items-start gap-3">
+                        <ShieldCheck
+                          className="mt-0.5 h-5 w-5 shrink-0 text-[#008278]"
+                          aria-hidden="true"
+                        />
+                        <div className="min-w-0 flex-1 space-y-2">
+                          <h2
+                            id="referrals-privacy-heading"
+                            className="text-sm font-bold text-[#0D2942]"
+                          >
+                            {g.referralsConsentTitle}
+                          </h2>
+                          <ul className="list-disc pl-4 space-y-1 text-xs leading-relaxed text-[#486174]">
+                            <li>{g.referralsConsentPreviewExplain}</li>
+                            <li>{g.referralsConsentResumeExplain}</li>
+                          </ul>
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              onClick={openPrivacySettingsFromReferrals}
+                              className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#008278]/40 bg-white px-4 py-2 text-xs font-semibold text-[#0D2942] hover:bg-[#E6F7F5] cursor-pointer"
+                            >
+                              <ShieldCheck className="h-4 w-4 shrink-0 text-[#008278]" aria-hidden="true" />
+                              <span>{g.referralsConsentBtn}</span>
+                            </button>
+                          </div>
+                        </div>
+                      </div>
+                    </section>
+
                     {referrals.length === 0 ? (
                       <EmptyState
                         title={g.referralsEmptyTitle}
@@ -1271,7 +1518,29 @@ export function GraduatePortal({
                       />
                     )}
 
-                    <section className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4">
+                    {returnToReferralsAfterPrivacy && (
+                      <div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setReturnToReferralsAfterPrivacy(false);
+                            setActiveTab('referrals');
+                            window.scrollTo({ top: 0, behavior: 'smooth' });
+                          }}
+                          className="inline-flex min-h-11 items-center gap-2 rounded-lg border border-[#DFE5EB] bg-white px-4 py-2 text-sm font-semibold text-[#0D2942] hover:bg-[#F5F7FA] cursor-pointer"
+                        >
+                          <ArrowLeft className="h-4 w-4 shrink-0" aria-hidden="true" />
+                          <span>{g.backToReferralsBtn}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    <section
+                      id="grad-privacy-preferences"
+                      ref={privacySectionRef}
+                      tabIndex={-1}
+                      className="rounded-2xl border border-[#DFE5EB] bg-white p-4 sm:p-6 space-y-4 focus:outline-none focus:ring-2 focus:ring-[#008278]"
+                    >
                       <div className="flex items-start gap-3">
                         <ShieldCheck
                           className="mt-0.5 h-5 w-5 shrink-0 text-[#008278]"
@@ -1283,6 +1552,9 @@ export function GraduatePortal({
                           </h2>
                           <p className="mt-1 text-sm leading-relaxed text-[#607080]">
                             {g.sharingCardBody}
+                          </p>
+                          <p className="mt-2 rounded-lg bg-[#F5F7FA] px-3 py-2 text-xs leading-relaxed text-[#486174]">
+                            {g.sharingResumeDistinction}
                           </p>
                           <label className="mt-4 flex items-start gap-3 cursor-pointer">
                             <input
@@ -1384,7 +1656,7 @@ export function GraduatePortal({
       </nav>
 
       {/* Accessible 3-Choice Unsaved Changes Navigation Guard Dialog (UX-5C-002 / UX-5C-004 / Step 5E) */}
-      {pendingNavAction && (() => {
+      {pendingNavGuard && (() => {
         const isResumeOnlyGuard =
           activeTab === 'resume' &&
           resumeDirty &&
@@ -1392,6 +1664,32 @@ export function GraduatePortal({
           !profileHasUnfinishedEntry &&
           !statusDirty;
         const rb = t.resumeBuilder;
+        const isRetrySwitchMode = Boolean(navGuardBlock?.savedAlready) && !hasUnsavedGradChanges;
+        const isBlocked = Boolean(navGuardBlock) || (activeTab === 'profile' && profileHasUnfinishedEntry);
+        const primaryDisabled =
+          navGuardSaving ||
+          demoBusy ||
+          (!isRetrySwitchMode && activeTab === 'profile' && profileHasUnfinishedEntry) ||
+          (!isRetrySwitchMode &&
+            activeTab === 'resume' &&
+            Boolean(resumeHandleRef.current && !resumeHandleRef.current.canSavePreferences()));
+        const primaryLabel =
+          navGuardPhase === 'switching'
+            ? pe.navGuardSwitchingBtn
+            : navGuardPhase === 'saving'
+            ? pe.navGuardSavingBtn
+            : isRetrySwitchMode
+            ? pe.navGuardRetrySwitchBtn
+            : isResumeOnlyGuard
+            ? rb.navGuardResumeSaveContinueBtn
+            : pe.navGuardSaveContinueBtn;
+        const stayLabel =
+          isBlocked && !isRetrySwitchMode
+            ? pe.navGuardReturnToEditingBtn
+            : isResumeOnlyGuard
+            ? rb.navGuardResumeStayBtn
+            : pe.navGuardStayBtn;
+
         return (
           <div
             className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0D2942]/50 p-4 backdrop-blur-xs"
@@ -1423,9 +1721,25 @@ export function GraduatePortal({
                   >
                     {isResumeOnlyGuard ? rb.navGuardResumeBody : pe.navGuardBody}
                   </p>
-                  {activeTab === 'profile' && profileHasUnfinishedEntry && (
-                    <p className="mt-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#92400E]">
+                  {activeTab === 'profile' && profileHasUnfinishedEntry && !navGuardBlock && (
+                    <p
+                      role="alert"
+                      className="mt-2 rounded-lg border border-[#FDE68A] bg-[#FFFBEB] px-3 py-2 text-xs font-medium text-[#92400E]"
+                    >
                       {pe.navGuardFinishEntryFirst}
+                    </p>
+                  )}
+                  {navGuardBlock && (
+                    <p
+                      role="alert"
+                      className={`mt-2 rounded-lg border px-3 py-2 text-xs font-medium ${
+                        navGuardBlock.kind === 'unfinished_entry' ||
+                        navGuardBlock.kind === 'newer_edits'
+                          ? 'border-[#FDE68A] bg-[#FFFBEB] text-[#92400E]'
+                          : 'border-[#FCA5A5] bg-[#FEF2F2] text-[#991B1B]'
+                      }`}
+                    >
+                      {navGuardBlock.message}
                     </p>
                   )}
                 </div>
@@ -1439,40 +1753,31 @@ export function GraduatePortal({
                   onClick={dismissNavGuardDialog}
                   className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-semibold text-[#0D2942] hover:bg-[#F5F7FA] disabled:opacity-60 cursor-pointer"
                 >
-                  {isResumeOnlyGuard ? rb.navGuardResumeStayBtn : pe.navGuardStayBtn}
+                  {stayLabel}
                 </button>
                 <button
                   type="button"
-                  disabled={
-                    navGuardSaving ||
-                    (activeTab === 'profile' && profileHasUnfinishedEntry) ||
-                    (activeTab === 'resume' &&
-                      Boolean(resumeHandleRef.current && !resumeHandleRef.current.canSavePreferences()))
-                  }
-                  onClick={handleNavGuardSaveAndContinue}
+                  disabled={primaryDisabled}
+                  onClick={() => void handleNavGuardSaveAndContinue()}
                   className="inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-xl bg-[#008278] px-4 py-2 text-sm font-semibold text-white hover:bg-[#006B63] disabled:opacity-50 cursor-pointer"
                 >
                   {navGuardSaving && (
                     <Loader2 className="h-4 w-4 animate-spin" aria-hidden="true" />
                   )}
-                  <span>
-                    {navGuardSaving
-                      ? pe.navGuardSavingBtn
-                      : isResumeOnlyGuard
-                      ? rb.navGuardResumeSaveContinueBtn
-                      : pe.navGuardSaveContinueBtn}
-                  </span>
+                  <span>{primaryLabel}</span>
                 </button>
-                <button
-                  type="button"
-                  disabled={navGuardSaving}
-                  onClick={handleNavGuardDiscardAndContinue}
-                  className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#FCA5A5] bg-white px-4 py-2 text-sm font-semibold text-[#C24141] hover:bg-[#FEF2F2] disabled:opacity-60 cursor-pointer"
-                >
-                  {isResumeOnlyGuard
-                    ? rb.navGuardResumeDiscardContinueBtn
-                    : pe.navGuardDiscardContinueBtn}
-                </button>
+                {!isRetrySwitchMode && (
+                  <button
+                    type="button"
+                    disabled={navGuardSaving || demoBusy}
+                    onClick={() => void handleNavGuardDiscardAndContinue()}
+                    className="inline-flex min-h-11 w-full items-center justify-center rounded-xl border border-[#FCA5A5] bg-white px-4 py-2 text-sm font-semibold text-[#C24141] hover:bg-[#FEF2F2] disabled:opacity-60 cursor-pointer"
+                  >
+                    {isResumeOnlyGuard
+                      ? rb.navGuardResumeDiscardContinueBtn
+                      : pe.navGuardDiscardContinueBtn}
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -1720,14 +1720,23 @@ test('Step 5C.3 Final Safeguard (UX-5C-004): evaluateSaveAndContinueOutcome bloc
   assert.equal(scenarioH.canNavigate, false);
   assert.equal(scenarioH.reason, 'session_invalidated');
 
-  // Bilingual notice parity for preserved newer edits during Save & Continue
-  assert.ok(PROFILE_EDITOR_EN.navGuardNewerEditsRemain.length > 20);
-  assert.ok(PROFILE_EDITOR_BM.navGuardNewerEditsRemain.length > 20);
-  assert.notEqual(
-    PROFILE_EDITOR_EN.navGuardNewerEditsRemain,
-    PROFILE_EDITOR_BM.navGuardNewerEditsRemain
-  );
+  // Bilingual notice parity for preserved newer edits & Save/Switch Role guard states
+  for (const key of [
+    'navGuardNewerEditsRemain',
+    'navGuardReturnToEditingBtn',
+    'navGuardSwitchingBtn',
+    'navGuardRetrySwitchBtn',
+    'navGuardBlockedValidation',
+    'navGuardBlockedSaveFailed',
+    'navGuardSwitchFailedAfterSave',
+    'navGuardSessionExpired',
+  ] as const) {
+    assert.ok(PROFILE_EDITOR_EN[key].length > 5, `EN ${key} must be populated`);
+    assert.ok(PROFILE_EDITOR_BM[key].length > 5, `BM ${key} must be populated`);
+    assert.notEqual(PROFILE_EDITOR_EN[key], PROFILE_EDITOR_BM[key], `${key} must be translated`);
+  }
 });
+
 
 
 
