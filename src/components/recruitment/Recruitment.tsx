@@ -59,6 +59,45 @@ function poster(desk: Desk, j: Listing) {
   a.href = canvas.toDataURL();
   a.click();
 }
+export function VacancyAnnouncements({ desk }: { desk: Desk }) {
+  const { data, l, date } = desk;
+  if (!data?.enabled || data.role !== 'cedec_admin') return null;
+  return (
+    <details className="hire hire-panel">
+      <summary>
+        {l('Vacancy announcements', 'Hebahan kekosongan')} · {data.jobs.length}
+      </summary>
+      {!data.jobs.length && <Empty>{l('No active advertisements.', 'Tiada iklan aktif.')}</Empty>}
+      {data.jobs.map((j) => (
+        <div className="hire-row hire-detail" key={j.id}>
+          <div>
+            <strong>{j.data.title}</strong>
+            <small>
+              {j.company} · {j.data.location} · {date(j.data.deadline)}
+            </small>
+          </div>
+          <div className="hire-actions">
+            <a
+              target="_blank"
+              rel="noopener"
+              href={'#opportunity=' + encodeURIComponent(j.id)}
+              onClick={(event) => {
+                event.preventDefault();
+                window.prompt(
+                  l('Copy the graduate link', 'Salin pautan graduan'),
+                  event.currentTarget.href,
+                );
+              }}
+            >
+              {l('Share link', 'Kongsi pautan')}
+            </a>
+            <button onClick={() => poster(desk, j)}>{l('Download poster', 'Muat turun poster')}</button>
+          </div>
+        </div>
+      ))}
+    </details>
+  );
+}
 function JobInfo({
   desk,
   j,

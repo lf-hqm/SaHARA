@@ -12,7 +12,7 @@ export default defineConfig({
     channel: process.env.QA_BROWSER || 'chrome',
     headless: true,
     reducedMotion: 'reduce',
-    viewport: { width: 1440, height: 940 },
+    viewport: { width: 1440, height: 900 },
     screenshot: 'only-on-failure',
     actionTimeout: 7000,
   },

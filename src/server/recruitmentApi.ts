@@ -1,7 +1,13 @@
 import crypto from 'node:crypto';
 import type { Request } from 'express';
 import { db, getActiveDemoWorkspaceId } from './db.ts';
-import { directoryStages, recruitmentEnabled, rows, save } from './recruitmentStore.ts';
+import {
+  verifyRecruitmentSchema,
+  directoryStages,
+  recruitmentEnabled,
+  rows,
+  save,
+} from './recruitmentStore.ts';
 import type { StoredUser } from './seedData.ts';
 import type { GraduateProfile } from '../shared/types.ts';
 import { canReceiveReferral, containsSensitiveIdData } from '../shared/logic.ts';
@@ -140,7 +146,21 @@ async function workspace(user: Actor): Promise<Workspace | { enabled: false }> {
   const count = (state: Progress) =>
     applications.filter((a) => a.state === state).length +
     mine.filter((r) => referralProgress[r.status] === state).length;
+  // Preserve the category at submission even when the employer later edits the listing.
+  const isTraining = (type?: string) => type === 'Internship' || type === 'Industrial training';
+  const categories = new Map(jobs.map((job) => [job.id, job.data.opportunity]));
+  const linked = mine.filter((r) => r.status === 'Placed' && r.demand_id);
+  const requests = linked.length ? await db.listDemands() : [];
+  const requestTypes = new Map(requests.map((d) => [d.id, d.opportunity_type]));
   const metrics = {
+    trainingPlacements:
+      applications.filter(
+        (a) => a.state === 'Placed' && isTraining(a.data.opportunity ?? categories.get(a.job_id)),
+      ).length + linked.filter((r) => isTraining(requestTypes.get(r.demand_id!))).length,
+    awaitingReview: count('Submitted'),
+    reviewing: count('Under review'),
+    unsuccessful: count('Unsuccessful'),
+    withdrawn: count('Withdrawn'),
     vacancies: listings.filter((j) => j.active).reduce((sum, j) => sum + j.data.headcount, 0),
     applications: applications.length,
     referrals: mine.length,
@@ -159,7 +179,7 @@ async function workspace(user: Actor): Promise<Workspace | { enabled: false }> {
     relationships: Object.fromEntries(contacts.map((c) => [c.id, c.stage])),
     saved: saved.filter((s) => s.saved).map((s) => s.job_id),
     jobs: admin
-      ? []
+      ? listings.filter((j) => j.active)
       : listings
           .filter((j) => !profile || j.active)
           .sort((a, b) => b.updated_at.localeCompare(a.updated_at)),
@@ -282,6 +302,7 @@ async function apply(user: Actor, b: Record<string, unknown>) {
     data: {
       name: cv.data.full_name,
       title: job.data.title,
+      opportunity: job.data.opportunity,
       jobVersion: job.version,
       questions: job.data.questions,
       answers,
@@ -405,6 +426,7 @@ async function accessCV(user: Actor, kind: string, record: string) {
   return cv;
 }
 export async function recruitmentRequest(req: Request, user: Actor) {
+  await verifyRecruitmentSchema();
   if (req.method === 'GET' && req.path === '/') return workspace(user);
   check(recruitmentEnabled(), 'disabled', 403);
   if (req.method === 'GET') {
@@ -418,7 +440,8 @@ export async function recruitmentRequest(req: Request, user: Actor) {
   check(b && typeof b === 'object' && !Array.isArray(b));
   // A generated UUID can end in twelve decimal digits. Only skip structural UUIDs,
   // never user-entered questions, choices, answers, notes or other free text.
-  const generatedId = /^(?:[a-z]+-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+  const generatedId =
+    /^(?:[a-z]+-)?[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
   const scan = (key: string, value: unknown) =>
     ['id', 'job', 'company'].includes(key) && typeof value === 'string' && generatedId.test(value)
       ? undefined

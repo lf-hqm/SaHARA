@@ -56,6 +56,7 @@ test('advertise, request, refer, apply, review, interview and place', async ({ p
   await click('Manage recruitment');
   await click('New advertisement');
   await fill('Job title', title);
+  await p.getByLabel('Opportunity type').selectOption('Internship');
   await fill('Workplace location', 'Tawau');
   await fill('Application deadline', '2099-10-01');
   await fill('Job description', 'Install and test photovoltaic systems.');
@@ -72,12 +73,17 @@ test('advertise, request, refer, apply, review, interview and place', async ({ p
   await click('Publish');
   await expect(list(title)).toContainText('Published');
   await click('Hiring Requests');
+  await expect(p.locator('#req-lang')).toHaveCount(0);
   await p.locator('#req-title').fill('Plant technician');
   await p.locator('#req-intake').fill('2099-11-05');
   await fill('Workplace location', 'Tawau');
   await click('Submit');
   await expect(p.locator('h3').filter({ hasText: 'Plant technician' })).toBeVisible();
   await role(p, 'cedec_admin');
+  await p.getByText(/Vacancy announcements/).click();
+  const poster = p.waitForEvent('download');
+  await click('Download poster');
+  expect((await poster).suggestedFilename()).toMatch(/\.png$/);
   await p.locator('aside nav').getByText('Employer Requests').click();
   const task = p.locator('article').filter({ hasText: 'Plant technician' });
   await task.locator('summary').click();
@@ -146,6 +152,9 @@ test('advertise, request, refer, apply, review, interview and place', async ({ p
   await expect(
     p.locator('.hire-metrics div').filter({ hasText: 'Placements' }).locator('dd'),
   ).toHaveText('1');
+  await expect(p.locator('.hire-summary')).toContainText('Internship and training placements 1');
+  await p.getByText('Current recruitment stages').click();
+  await expect(p.locator('meter[aria-label="Placed"]')).toHaveAttribute('value','1');
   expect(problems).toEqual([]);
 });
 

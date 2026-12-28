@@ -1109,7 +1109,7 @@ const EN_DICT = {
       },
       grad_dashboard: {
         title: 'Your Graduate/Student Dashboard',
-        body: 'Track your profile completion percentage, current employment status, active career centre referrals, and Getting Started checklist at a glance.',
+        body: 'Track your profile completion percentage, current employment status, active career centre referrals, and Getting Started checklist at a glance. Use Opportunities to save vacancies, apply and track interviews.',
         tip: 'Tap any incomplete checklist item to jump directly to the profile tab that needs attention.',
       },
       grad_personal_academic: {
@@ -1149,7 +1149,7 @@ const EN_DICT = {
       },
       cedec_overview: {
         title: 'Dashboard Overview',
-        body: 'Monitor institutional headline metrics—total graduate profiles, active job seekers, referrals in progress, and companies awaiting verification—alongside today’s priority tasks.',
+        body: 'Monitor institutional headline metrics—total graduate profiles, active job seekers, referrals in progress, and companies awaiting verification—alongside today’s priority tasks. Open Employer Requests to compare skills and refer several candidates together.',
         tip: 'Click any item under What Needs Your Attention Today to jump straight to that queue.',
       },
       cedec_graduates: {
@@ -1200,7 +1200,7 @@ const EN_DICT = {
       emp_requirements: {
         title: 'Recruitment Requirements',
         body: 'Submit Hiring Requests with the job title, headcount, qualification, required technical skills, and expected intake date so career officers can match ready Sabah graduates and students.',
-        tip: 'Sharing intake needs early gives career centres time to shortlist and refer matching candidates.',
+        tip: 'Use Recruitment for advertisements and direct applications. Hiring Requests go privately to the career centre.',
       },
       emp_referrals: {
         title: 'Candidate Referrals',
@@ -2431,7 +2431,7 @@ const BM_DICT: TranslationDictionary = {
       },
       grad_dashboard: {
         title: 'Papan Pemuka Graduan/Pelajar Anda',
-        body: 'Pantau peratusan kelengkapan profil, status pekerjaan semasa, rujukan pusat kerjaya yang aktif serta Senarai Semak Permulaan dalam satu paparan ringkas.',
+        body: 'Pantau peratusan kelengkapan profil, status pekerjaan semasa, rujukan pusat kerjaya yang aktif serta Senarai Semak Permulaan dalam satu paparan ringkas. Buka Peluang untuk menyimpan iklan, memohon dan menyemak temu duga.',
         tip: 'Ketik mana-mana item senarai semak yang belum lengkap untuk terus ke tab profil berkaitan.',
       },
       grad_personal_academic: {
@@ -2471,7 +2471,7 @@ const BM_DICT: TranslationDictionary = {
       },
       cedec_overview: {
         title: 'Ringkasan Papan Pemuka',
-        body: 'Pantau statistik utama institusi—jumlah profil graduan, pencari kerja aktif, rujukan aktif dan syarikat menunggu pengesahan—bersama senarai tugasan keutamaan hari ini.',
+        body: 'Pantau statistik utama institusi—jumlah profil graduan, pencari kerja aktif, rujukan aktif dan syarikat menunggu pengesahan—bersama senarai tugasan keutamaan hari ini. Buka Permintaan Majikan untuk membandingkan kemahiran dan merujuk beberapa calon serentak.',
         tip: 'Klik mana-mana item di bawah Perkara yang Memerlukan Perhatian Hari Ini untuk terus ke senarai semakan berkaitan.',
       },
       cedec_graduates: {
@@ -2522,7 +2522,7 @@ const BM_DICT: TranslationDictionary = {
       emp_requirements: {
         title: 'Keperluan Pengambilan',
         body: 'Hantar Permintaan Bakat dengan tajuk jawatan, bilangan calon, kelayakan, kemahiran teknikal diperlukan dan tarikh jangkaan kemasukan supaya pegawai kerjaya dapat memadankan graduan dan pelajar Sabah yang bersedia.',
-        tip: 'Berkongsi keperluan pengambilan lebih awal memberi masa kepada pusat kerjaya menyenarai pendek dan merujuk calon yang sesuai.',
+        tip: 'Gunakan Pengambilan untuk iklan dan permohonan terus. Permintaan Bakat dihantar secara peribadi kepada pusat kerjaya.',
       },
       emp_referrals: {
         title: 'Rujukan Calon',

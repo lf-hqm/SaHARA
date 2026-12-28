@@ -1,3 +1,4 @@
+import { VacancyAnnouncements } from './recruitment/Recruitment';
 import { useRecruitment, Notice, Summary } from './recruitment/common';
 import { BatchReferrals, RelationshipField, RequestDetail, StageFilters } from './recruitment/Officer';
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
@@ -298,6 +299,8 @@ export function CareerCentrePortal({
   }>({});
 
   // Reports export filters
+  const [reportStage, setReportStage] = useState('');
+  const [reportPreference, setReportPreference] = useState('');
   const [reportYear, setReportYear] = useState('');
   const [reportProgramme, setReportProgramme] = useState('');
   const [reportQual, setReportQual] = useState('');
@@ -761,15 +764,20 @@ export function CareerCentrePortal({
 
   const filteredReportGraduates = useMemo(() => {
     return graduates.filter((g) => {
+      if (desk.data?.enabled && (reportStage || reportPreference)) {
+        const row = desk.data.stages.find(s => s.id === g.id);
+        if (reportStage && row?.academic_stage !== reportStage) return false;
+        if (reportPreference && row?.opportunity_preference !== reportPreference) return false;
+      }
       if (reportYear && String(g.graduation_year || '') !== reportYear) return false;
       if (reportProgramme && !g.programme.toLowerCase().includes(reportProgramme.toLowerCase())) {
         return false;
       }
       if (reportQual && g.qualification_level !== reportQual) return false;
-      if (reportStatus && g.employment_status !== reportStatus) return false;
+      if (reportStatus === 'Not Confirmed Yet' ? !!g.employment_status : reportStatus && g.employment_status !== reportStatus) return false;
       return true;
     });
-  }, [graduates, reportYear, reportProgramme, reportQual, reportStatus]);
+  }, [graduates, reportYear, reportProgramme, reportQual, reportStatus, reportStage, reportPreference, desk.data]);
 
   const handleExportCsv = async () => {
     setExportingCsv(true);
@@ -780,6 +788,7 @@ export function CareerCentrePortal({
         programme: reportProgramme,
         qualification: reportQual,
         status: reportStatus,
+        ...(desk.data?.enabled ? {stage: reportStage, preference: reportPreference} : {}),
       });
       const blob = new Blob([csvText], { type: 'text/csv;charset=utf-8;' });
       const url = URL.createObjectURL(blob);
@@ -1065,6 +1074,8 @@ export function CareerCentrePortal({
                     </div>
 
                     <Summary desk={desk}/>
+                    <VacancyAnnouncements desk={desk}/>
+                    {desk.data?.enabled === false && <p className="hire hire-inset" role="status">{desk.l('Recruitment is disabled for institutional accounts. Ask the administrator to verify the recruitment migration and enable SAHARA_RECRUITMENT.','Pengambilan dinyahaktifkan untuk akaun institusi. Minta pentadbir menyemak migrasi pengambilan dan mengaktifkan SAHARA_RECRUITMENT.')}</p>}
                     {/* Dismissible First-Time Officer Quick-Start Guide */}
                     {showOfficerGuide && (
                       <section className="rounded-2xl border border-[#BEECE8] bg-[#E6F7F5]/80 p-4 sm:p-5">
@@ -2631,7 +2642,7 @@ export function CareerCentrePortal({
                               <button
                                 type="button"
                                 onClick={() => {
-                                  clearGraduateFilters();setTarget(d.id);setFilterSkill(d.technical_skills[0] || '');
+                                  clearGraduateFilters();setTarget(d.id);
                                   setShowMoreFilters(true);
                                   selectCedecTab('graduates');
                                 }}
@@ -2715,6 +2726,7 @@ export function CareerCentrePortal({
                             </option>
                           ))}
                         </select>
+                        {desk.data?.enabled && <StageFilters desk={desk} stage={reportStage} setStage={setReportStage} preference={reportPreference} setPreference={setReportPreference}/>}
                       </div>
 
                       <div className="flex flex-col gap-3 border-t border-slate-100 pt-4 sm:flex-row sm:items-center sm:justify-between">

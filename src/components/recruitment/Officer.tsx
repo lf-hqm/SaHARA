@@ -113,6 +113,29 @@ export function BatchReferrals({ desk, people, companies, requests, initial, rel
   const demand = list.find((d) => d.id === target);
   const company = companyList.find((c) => c.id === (demand?.company_id || target));
   const job = demand?.job_title || position.trim();
+  const stages = new Map(desk.data?.stages.map((s) => [s.id, s]));
+  const candidates = people.map((person) => {
+    const skills = new Set(
+      [...(person.technical_skills || []), ...(person.practical_skills || [])].map((s) =>
+        s.trim().toLowerCase(),
+      ),
+    );
+    const matches =
+      demand?.technical_skills.filter((skill) => skills.has(skill.trim().toLowerCase())) || [];
+    const preference = stages.get(person.id)?.opportunity_preference;
+    const training = ['Industrial training', 'Internship'].includes(demand?.opportunity_type || '');
+    const qualification =
+      !!person.qualification_level &&
+      demand?.required_qualification?.toLowerCase().includes(person.qualification_level.toLowerCase());
+    const aligned = training && (preference === 'internship' || preference === 'open_to_multiple');
+    const reasons = [
+      ...matches,
+      qualification ? person.qualification_level : '',
+      aligned ? l('Open to training', 'Berminat latihan') : '',
+    ].filter(Boolean);
+    return { person, reasons };
+  });
+  if (demand) candidates.sort((a, b) => b.reasons.length - a.reasons.length);
   const chosen = people.filter((p) => selected.includes(p.id) && p.account_consent);
   useProtectDraft(!!notes || !!position || !!selected.length, locale);
   async function send() {
@@ -215,7 +238,15 @@ export function BatchReferrals({ desk, people, companies, requests, initial, rel
           </label>
         )}
         <div className="hire-checklist">
-          {people.map((g) => (
+          {demand && (
+            <p>
+              {l(
+                'Ordered by matching skills, qualification and training preference. Check availability before referring.',
+                'Disusun mengikut kemahiran, kelayakan dan pilihan latihan yang sepadan. Semak ketersediaan sebelum merujuk.',
+              )}
+            </p>
+          )}
+          {candidates.map(({ person: g, reasons }) => (
             <label className="hire-check" key={g.id}>
               <input
                 type="checkbox"
@@ -225,7 +256,15 @@ export function BatchReferrals({ desk, people, companies, requests, initial, rel
                   choose(e.target.checked ? [...selected, g.id] : selected.filter((k) => k !== g.id))
                 }
               />
-              {g.full_name} · {g.programme}
+              <span>
+                {g.full_name} · {g.programme}
+                {demand && (
+                  <small>
+                    {reasons.length ? reasons.join(' · ') : l('No exact match', 'Tiada padanan tepat')} ·{' '}
+                    {g.availability || l('Availability unknown', 'Ketersediaan tidak diketahui')}
+                  </small>
+                )}
+              </span>
               {!g.account_consent && l(' · Consent required', ' · Persetujuan diperlukan')}
             </label>
           ))}

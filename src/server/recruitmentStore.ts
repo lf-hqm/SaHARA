@@ -55,6 +55,30 @@ const columns: Record<Table, string> = {
   recruitment_contacts: 'id,version,stage',
   recruitment_saved: 'id,version,graduate_id,job_id,saved',
 };
+// A zero-row read checks PostgREST column visibility without fetching personal data.
+let schemaCheck: Promise<void> | undefined;
+export async function verifyRecruitmentSchema() {
+  if (resolveActiveStorageMode().mode === 'memory' || !recruitmentEnabled()) return;
+  if (!schemaCheck) {
+    const required = {
+      ...columns,
+      referrals: 'demand_id',
+      employer_demands: 'opportunity_type,workplace_location',
+      graduate_profiles: 'academic_stage,opportunity_preference',
+    };
+    schemaCheck = Promise.all(
+      Object.entries(required).map(([table, fields]) =>
+        supabaseFetch(table, { query: 'select=' + fields + '&limit=0' }),
+      ),
+    )
+      .then(() => undefined)
+      .catch((error) => {
+        schemaCheck = undefined;
+        throw error;
+      });
+  }
+  return schemaCheck;
+}
 // Only server-owned keys are used for filters. Never forward a client PostgREST expression.
 export async function rows<K extends Table>(
   table: K,

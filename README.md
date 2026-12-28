@@ -47,3 +47,18 @@ Keep signing and database secrets on the server. See `.env.example`. Set `NODE_E
 3. Once approved, apply `database/recruitment.sql` once. Run `database/recruitment_verify.sql`. Expect five tables with every check true, three new columns and three enabled triggers. The rollback fixture `database/recruitment_fixture.sql` is for a disposable local database only.
 4. Set `SAHARA_RECRUITMENT=1`, restart and test all three roles in staging before a live rollout. The app runs no automatic migrations.
 5. To disable persistent recruitment, set the flag to 0 and restart. Existing records and database triggers remain. For a full reversal, restore the backup to an isolated instance and reconcile subsequent writes before switching over.
+
+## Release walkthrough
+
+This single-institution MVP uses one server process for temporary demo sessions. A static host cannot run its Express API. Use a Node host with install command `npm ci`, build command `npm run build` and start command `npm start`. Configure JWT_SECRET before starting. Keep Supabase settings blank for a sample-only demonstration. Never collect real student data in temporary storage.
+
+For an existing AI Studio app, pull the updated branch in the existing project. Check the preview and the server secrets before publishing. The public page retains the original design. Select Try Live Demo to enter a role.
+
+1. In Employer → Recruitment, create an internship with a required question. Publish it and send a separate private hiring request.
+2. Switch to CEDeC in the same demo. Download the vacancy poster. Open Employer Requests, compare candidates and confirm a referral batch.
+3. Switch to Graduate → Opportunities. Save the listing, answer the question, review the CV and approve the application.
+4. Switch to Employer → Applicants and review the submitted answers and approved CV. Shortlist, schedule an interview, record an offer and then a placement.
+5. Open CEDeC reports. Check current stages, placements and filtered CSV. Training counts include typed applications and referrals linked to typed requests. Older applications without a type use the current listing. Untyped referrals count only toward total placements.
+6. For staging, use separate real test accounts. Check /api/health, restart the server, confirm saved records remain, and retest CV access after withdrawal. After publishing repeat the role checks and a PDF download against the published address.
+
+The server checks column availability before serving persistent recruitment. Database permissions, triggers and constraints require the SQL checks in section 4. The first successful schema check is cached until restart. This release adds matching explanations, stage charts, training totals, vacancy posters for officers and filtered reports to the previous recruitment workflows. Faculty and PKLI contributions remain staff-mediated via the current career centre. No separate institutional accounts are provisioned by the app.

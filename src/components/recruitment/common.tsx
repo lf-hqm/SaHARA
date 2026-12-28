@@ -296,6 +296,16 @@ export function Summary({ desk, open }: { desk: Desk; open?: () => void }) {
       ['fresh_graduate', 'experienced_alumni'].includes(s.academic_stage || '') &&
       ['full_time', 'part_time', 'open_to_multiple'].includes(s.opportunity_preference || ''),
   ).length;
+  const statuses: [string, number][] = [
+    [l('Awaiting first review', 'Menunggu semakan awal'), m.awaitingReview],
+    [l('Under review', 'Dalam semakan'), m.reviewing],
+    [l('Shortlisted', 'Disenarai pendek'), m.shortlisted],
+    [l('Interview scheduled', 'Temu duga dijadualkan'), m.interviews],
+    [l('Offers', 'Tawaran'), m.offers],
+    [l('Placed', 'Ditempatkan'), m.placed],
+    [l('Unsuccessful', 'Tidak berjaya'), m.unsuccessful],
+    [l('Withdrawn', 'Ditarik balik'), m.withdrawn],
+  ];
   const unread = w.applications.filter((a) => !a.data.readAt).length;
   const soon = w.jobs
     .filter((j) => j.active)
@@ -324,10 +334,50 @@ export function Summary({ desk, open }: { desk: Desk; open?: () => void }) {
           </div>
         ))}
       </dl>
+      {!student &&
+        (count ? (
+          <>
+            <p>
+              {l('Awaiting first review', 'Menunggu semakan awal')} <b>{m.awaitingReview}</b> ·{' '}
+              {l('Internship and training placements', 'Penempatan praktikal dan latihan industri')}{' '}
+              <b>{m.trainingPlacements}</b>
+            </p>
+            <details>
+              <summary>{l('Current recruitment stages', 'Peringkat pengambilan semasa')}</summary>
+              {statuses.map(([name, n]) => (
+                <div className="stage-row" key={name}>
+                  <span>{name}</span>
+                  <meter aria-label={name} min={0} max={count} value={n} />
+                  <b>{n}</b>
+                </div>
+              ))}
+            </details>
+          </>
+        ) : (
+          <p>{l('No applications or referrals yet.', 'Belum ada permohonan atau rujukan.')}</p>
+        ))}
       {admin && (
         <p>
           {l('Registered', 'Berdaftar')} <b>{w.stages.length}</b> ·{' '}
-          {l('Students seeking internships', 'Pelajar mencari praktikal')} <b>{internship}</b> ·{' '}
+          {l('Current students', 'Pelajar semasa')}{' '}
+          <b>
+            {
+              w.stages.filter((s) =>
+                ['active_student', 'final_year_student', 'continuing_studies'].includes(
+                  s.academic_stage || '',
+                ),
+              ).length
+            }
+          </b>{' '}
+          · {l('Graduates', 'Graduan')}{' '}
+          <b>
+            {
+              w.stages.filter((s) =>
+                ['fresh_graduate', 'experienced_alumni'].includes(s.academic_stage || ''),
+              ).length
+            }
+          </b>{' '}
+          · {l('Students seeking internships', 'Pelajar mencari praktikal')} <b>{internship}</b> ·{' '}
           {l('Graduates seeking jobs', 'Graduan mencari kerja')} <b>{seeking}</b>
         </p>
       )}

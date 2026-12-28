@@ -99,6 +99,7 @@ export interface SharedCV {
 }
 export type Event = { status: Progress; at: string };
 export interface ApplicationData {
+  opportunity?: JobInput['opportunity'];
   title: string;
   name: string;
   questions: Question[];
@@ -152,6 +153,11 @@ export interface Metrics {
   interviews: number;
   offers: number;
   placed: number;
+  trainingPlacements: number;
+  awaitingReview: number;
+  reviewing: number;
+  unsuccessful: number;
+  withdrawn: number;
 }
 export interface Workspace {
   enabled: boolean;

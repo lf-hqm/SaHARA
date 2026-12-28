@@ -1,3 +1,4 @@
+import { verifyRecruitmentSchema } from './recruitmentStore.ts';
 import test, { after, before } from 'node:test';
 import assert from 'node:assert/strict';
 import { once } from 'node:events';
@@ -104,7 +105,12 @@ test('Recruitment requires an authenticated actor, rejects wrong roles and enfor
   await call('', '/recruitment', undefined, 401);
   const numericTail = 'aaaaaaaa-bbbb-4ccc-8ddd-123456789012';
   await post(student, 'saved', { job: numericTail, saved: true }, 409);
-  const blocked = await post(employer, 'jobs', { ...job, data: { ...data, description: numericTail } }, 400);
+  const blocked = await post(
+    employer,
+    'jobs',
+    { ...job, data: { ...data, description: numericTail } },
+    400,
+  );
   assert.equal(blocked.code, 'privacy');
   await post(admin, 'jobs', job, 403);
   await post(student, 'jobs', job, 403);
@@ -283,4 +289,34 @@ test('Workspace isolation, demo reset and session exit', async () => {
   assert.equal((await desk(employer)).jobs.length, 0);
   await call(employer, '/auth/logout', {});
   await call(student, '/recruitment', undefined, 401);
+});
+
+test('Persistent schema check fails closed for missing tables and can retry after migration', async () => {
+  const previous = process.env.SAHARA_RECRUITMENT;
+  const fetchBefore = globalThis.fetch;
+  const checked = new Set<string>();
+  let missing = true;
+  try {
+    process.env.SAHARA_RECRUITMENT = '1';
+    process.env.SUPABASE_URL = 'https://abcdefghijklmnopqrst.supabase.co';
+    process.env.SUPABASE_SECRET_KEY = 'sb_secret_' + 'xYgC6uA9'.repeat(6);
+    globalThis.fetch = async (input) => {
+      const url = new URL(String(input));
+      assert.equal(url.searchParams.get('limit'), '0');
+      checked.add(url.pathname);
+      if (missing && url.pathname.endsWith('/recruitment_jobs'))
+        return Response.json({ code: 'PGRST205' }, { status: 404 });
+      return Response.json([]);
+    };
+    await assert.rejects(verifyRecruitmentSchema());
+    assert.equal(checked.size, 8);
+    missing = false;
+    await verifyRecruitmentSchema();
+  } finally {
+    globalThis.fetch = fetchBefore;
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_SECRET_KEY;
+    if (previous === undefined) delete process.env.SAHARA_RECRUITMENT;
+    else process.env.SAHARA_RECRUITMENT = previous;
+  }
 });

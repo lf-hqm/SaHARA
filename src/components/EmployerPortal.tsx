@@ -1147,36 +1147,6 @@ export function EmployerPortal({
                             message={resolveDemandFieldError('salary_range')}
                           />
                         </div>
-                        <div>
-                          <label htmlFor="req-lang" className="block text-sm font-semibold">
-                            {ep.langReqOptional}
-                          </label>
-                          <input
-                            id="req-lang"
-                            type="text"
-                            aria-invalid={
-                              Boolean(reqFieldErrors.language_requirements) || undefined
-                            }
-                            aria-describedby={
-                              reqFieldErrors.language_requirements ? 'req-lang-error' : undefined
-                            }
-                            value={reqForm.language_requirements}
-                            onChange={(e) =>
-                              updateReqField('language_requirements', e.target.value)
-                            }
-                            onBlur={() => handleReqBlur('language_requirements')}
-                            placeholder={ep.langReqPlaceholder}
-                            className={`mt-1.5 min-h-11 w-full rounded-lg border px-3.5 py-2 text-base ${
-                              reqFieldErrors.language_requirements
-                                ? 'border-[#C24141]'
-                                : 'border-[#CBD5E1]'
-                            }`}
-                          />
-                          <InlineFieldError
-                            id="req-lang-error"
-                            message={resolveDemandFieldError('language_requirements')}
-                          />
-                        </div>
                       </div>
 
                       <div>

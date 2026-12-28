@@ -456,3 +456,24 @@
     }
   }
 }
+
+@media screen {
+  .role-portal .stage-row {
+    display: grid;
+    grid-template-columns: minmax(0, 13rem) minmax(4rem, 1fr) 3rem;
+    align-items: center;
+    gap: 12px;
+    margin-block: 8px;
+    font-variant-numeric: tabular-nums;
+  }
+  .role-portal .stage-row meter {
+    width: 100%;
+    height: 1.35rem;
+  }
+  .role-portal .stage-row b {
+    text-align: right;
+  }
+  .role-portal .stage-row meter::-webkit-meter-optimum-value {
+    background: var(--sea);
+  }
+}

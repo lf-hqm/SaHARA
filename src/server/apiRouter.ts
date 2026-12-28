@@ -1,5 +1,5 @@
 import { recruitmentRequest, RecruitmentError } from './recruitmentApi.ts';
-import { recruitmentEnabled } from './recruitmentStore.ts';
+import { directoryStages, verifyRecruitmentSchema, recruitmentEnabled } from './recruitmentStore.ts';
 import { opportunities } from '../shared/recruitment.ts';
 import crypto from 'node:crypto';
 import express, { type NextFunction, type Request, type Response } from 'express';
@@ -297,6 +297,7 @@ export function createApiRouter(): express.Router {
   router.get('/health', async (_req, res) => {
     try {
       const health = await checkDatabaseHealth();
+      if (health.ok && !health.is_demo_mode && recruitmentEnabled()) await verifyRecruitmentSchema();
       res.status(health.ok ? 200 : 503).json(health);
     } catch {
       res.status(503).json({
@@ -2342,8 +2343,13 @@ export function createApiRouter(): express.Router {
       const qualification = String(req.query.qualification || '').trim().toLowerCase();
       const status = String(req.query.status || '').trim();
 
+      const stage = String(req.query.stage || '');
+      const preference = String(req.query.preference || '');
+      const stages = stage || preference ? new Map((await directoryStages()).map(s => [s.id,s])) : null;
       const filtered = graduates
         .filter((g) => {
+          if (stage && stages?.get(g.id)?.academic_stage !== stage) return false;
+          if (preference && stages?.get(g.id)?.opportunity_preference !== preference) return false;
           if (year && String(g.graduation_year || '') !== year) return false;
           if (programme && !g.programme.toLowerCase().includes(programme)) return false;
           if (qualification && g.qualification_level.toLowerCase() !== qualification) return false;

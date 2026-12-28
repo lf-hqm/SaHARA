@@ -63,10 +63,10 @@ for (const [label, email, password, role] of accounts) {
       await p.waitForLoadState('networkidle');
       await verifyViewport(p);
       for (const width of [320, 390, 768]) {
-        await p.setViewportSize({ width, height: 840 });
+        await p.setViewportSize({ width, height: width === 390 ? 844 : 840 });
         await verifyViewport(p);
       }
-      await p.setViewportSize({ width: 1440, height: 940 });
+      await p.setViewportSize({ width: 1440, height: 900 });
     }
     await nav.first().click();
     await p.locator('aside').getByText('BM', { exact: true }).click();
